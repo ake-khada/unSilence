@@ -13,6 +13,7 @@ import com.unsilence.app.data.zap.ZapCryptoTestFixture
 import dagger.Lazy
 import com.unsilence.app.domain.model.FeedFilter
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -700,6 +701,109 @@ class RelayRequestPacingTest {
     private fun release(f: Fixture, url: String, id: String) {
         RelayPool::class.java.getDeclaredMethod("handleEose", RelayConnection::class.java, String::class.java)
             .apply { isAccessible = true }.invoke(f.pool, connection(f, url), """["EOSE","$id"]""")
+    }
+
+    private suspend fun lookupOutcome(f: Fixture, url: String): OneShotOutcome? {
+        val id = "hint-batch-block-check"
+        val req = """["REQ","$id",{"kinds":[1],"limit":1}]"""
+        return f.pool.fetchOneShotOutcomes(id, listOf(url), req, timeoutMs = 5_000)[url]
+    }
+
+    @Test fun `relay guard skips an ephemeral lookup blocked while waiting for capacity`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://queued.test"
+            val permits = field(f.pool, "ephemeralSemaphore") as Semaphore
+            val capacity = permits.availablePermits
+            repeat(capacity) { permits.acquire() }
+            val lookup = async { lookupOutcome(f, url) }
+            try {
+                val opening = field(f.pool, "ephemeralLastOpenNanos") as Map<*, *>
+                f.until { url in opening }
+                f.pool.onBlockedRelaysChanged(setOf(url))
+            } finally {
+                repeat(capacity) { permits.release() }
+            }
+
+            assertEquals(OneShotOutcome.SKIPPED, lookup.await())
+            assertFalse(f.attempts.containsKey(url))
+            assertTrue(f.requests.isEmpty())
+            assertEquals(capacity, permits.availablePermits)
+        }
+    }
+
+    @Test fun `relay guard skips an ephemeral lookup blocked during its handshake`() = runBlocking {
+        val handshake = CountDownLatch(1)
+        Fixture(handshakeGate = handshake).use { f ->
+            val url = "wss://connecting.test"
+            val permits = field(f.pool, "ephemeralSemaphore") as Semaphore
+            val capacity = permits.availablePermits
+            val lookup = async { lookupOutcome(f, url) }
+            try {
+                f.until { f.attempts[url]?.get() == 1 }
+                f.pool.onBlockedRelaysChanged(setOf(url))
+            } finally {
+                handshake.countDown()
+            }
+
+            assertEquals(OneShotOutcome.SKIPPED, lookup.await())
+            f.until { f.opens[url]?.get() == 1 && f.active.get() == 0 }
+            assertTrue(f.requests.isEmpty())
+            assertEquals(capacity, permits.availablePermits)
+        }
+    }
+
+    @Test fun `relay guard preserves unblocked ephemeral lookup completion`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://allowed.test"
+            assertEquals(OneShotOutcome.EOSE, lookupOutcome(f, url))
+            assertEquals(listOf(url), f.requests.map { it.first })
+        }
+    }
+
+    @Test fun `relay guard leaves a blocked pooled handshake unable to send`() = runBlocking {
+        val handshake = CountDownLatch(1)
+        Fixture(handshakeGate = handshake).use { f ->
+            val url = "wss://pooled.test"
+            f.pool.connect(listOf(url))
+            f.until { f.attempts[url]?.get() == 1 }
+            val lookup = async(start = CoroutineStart.UNDISPATCHED) { send(f, url, "hint-batch-pooled-block") }
+            try {
+                assertFalse(lookup.isCompleted)
+                f.pool.onBlockedRelaysChanged(setOf(url))
+            } finally {
+                handshake.countDown()
+            }
+            lookup.await()
+            assertTrue(f.requests.isEmpty())
+        }
+    }
+
+    @Test fun `relay guard counts only registered targets toward lookup completion`() {
+        Fixture().use { f ->
+            val record = RelayPool::class.java.getDeclaredMethod(
+                "recordOneShotRelayCoverage", String::class.java, String::class.java, OneShotOutcome::class.java,
+            ).apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            val targets = field(f.pool, "oneShotSubTargets") as MutableMap<String, Set<String>>
+            val first = "wss://first.test"
+            val second = "wss://second.test"
+            for (outcome in listOf(OneShotOutcome.EOSE, OneShotOutcome.CLOSED)) {
+                val id = "coverage-$outcome"
+                val done = CompletableDeferred<Unit>()
+                f.pool.oneShotEoseCallbacks[id] = done
+                targets[id] = setOf(first, second)
+                record.invoke(f.pool, id, first, outcome)
+                record.invoke(f.pool, id, first, outcome)
+                record.invoke(f.pool, id, "wss://unrelated.test", outcome)
+                assertFalse(done.isCompleted)
+                record.invoke(f.pool, id, second, outcome)
+                assertTrue(done.isCompleted)
+            }
+            val legacy = CompletableDeferred<Unit>()
+            f.pool.oneShotEoseCallbacks["legacy"] = legacy
+            record.invoke(f.pool, "legacy", first, OneShotOutcome.EOSE)
+            assertTrue(legacy.isCompleted)
+        }
     }
 
     private fun limiter(f: Fixture, url: String): Any = (field(f.pool, "rateLimiters") as Map<*, *>)[url]!!

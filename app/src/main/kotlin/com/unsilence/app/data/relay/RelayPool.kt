@@ -1880,7 +1880,7 @@ class RelayPool @Inject constructor(
         ephemeralSemaphore.acquire()
         try {
             onAdmitted?.invoke(url)
-            if (socketTransportSuspended.get()) {
+            if (socketTransportSuspended.get() || url in blockedUrls) {
                 subIds.forEach { recordOneShotRelayCoverage(it, url, OneShotOutcome.SKIPPED) }
                 return
             }
@@ -1914,7 +1914,11 @@ class RelayPool @Inject constructor(
                     return
                 }
 
-                // Send all REQs
+                // A block can arrive while the temporary socket is connecting.
+                if (url in blockedUrls) {
+                    unfinishedOutcome = OneShotOutcome.SKIPPED
+                    return
+                }
                 val pendingSubs = mutableSetOf<String>()
                 readyReqs.forEach { req ->
                     val subId = extractReqSubId(req)
@@ -2401,6 +2405,7 @@ class RelayPool @Inject constructor(
             // No target set registered — fall back to old behavior (complete on first)
             oneShotEoseCallbacks.remove(subId)?.complete(Unit)
         } else {
+            if (relayUrl !in targets) return
             val eosed = oneShotSubEosed.computeIfAbsent(subId) { ConcurrentHashMap.newKeySet() }
             eosed.add(relayUrl)
             val covered = eosed.size
