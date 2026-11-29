@@ -8288,7 +8288,7 @@ internal fun NostrEvent.toEventEntity(): EventEntity = EventEntity(
 )
 
 /** Parse profile JSON once and return all string fields. Handles escaped chars, nulls, etc. */
-private fun parseProfileJson(content: String): Map<String, String?> {
+internal fun parseProfileJson(content: String): Map<String, String?> {
     return try {
         val obj = NostrJson.parseToJsonElement(content).jsonObject
         buildMap {

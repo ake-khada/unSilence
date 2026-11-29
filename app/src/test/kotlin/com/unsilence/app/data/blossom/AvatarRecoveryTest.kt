@@ -1,15 +1,12 @@
 package com.unsilence.app.data.blossom
 
-import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.unsilence.app.data.auth.MuteKeyProvider
 import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
-import com.unsilence.app.data.relay.RelayPreferencesStore
 import com.unsilence.app.data.relay.stubTimelineServiceProvider
 import dagger.Lazy
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.first
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -18,7 +15,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.net.InetSocketAddress
 import java.net.Proxy
-import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -29,17 +25,60 @@ class AvatarRecoveryTest {
     private val url = "https://original.example/$hash.gif"
     private val blob = AvatarFallbackPolicy.blob(url)!!
 
-    @Test fun `stored declared server failure falls through to selected fallback`() = fixture { f ->
-        f.store.insert(event("list", 10063, tags = listOf(listOf("server", "http://declared.onion"))))
-        f.preferences.setAvatarFallbackServers(listOf("http://chosen.onion"))
-        f.preferences.setAvatarFallbackEnabled(true)
-        f.preferences.avatarFallbackPreferences.first { it.enabled }
-        f.server.enqueue(MockResponse().setResponseCode(404))
+    private val mirror = "http://mirror.onion/copy"
+
+    private fun profile(tags: List<List<String>>, timestamp: Long = 1, picture: String = url) =
+        event("profile-$timestamp", 0, """{"picture":"$picture"}""", tags).copy(createdAt = timestamp)
+
+    @Test fun `profile mirror is tried before the author server`() = fixture { f ->
+        f.store.insert(profile(listOf(listOf("imeta", "url $url", "x ${hash.uppercase()}", "fallback $mirror"))))
+        f.store.insert(event("servers", 10063, tags = listOf(listOf("server", "http://declared.onion"))))
         f.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
-        assertArrayEquals(bytes, f.recovery.recover(author, url, blob)!!.bytes)
-        assertEquals("http://declared.onion/$hash.gif", f.server.takeRequest().path)
-        assertEquals("http://chosen.onion/$hash.gif", f.server.takeRequest().path)
-        assertEquals(2, f.server.requestCount)
+        assertArrayEquals(bytes, f.recovery.recover(author, url, blob)?.bytes)
+        assertEquals(mirror, f.server.takeRequest().path)
+        assertEquals(1, f.server.requestCount)
+    }
+
+    @Test fun `new signed mirror can recover after a miss and wrong bytes cannot win`() = fixture { f ->
+        f.store.insert(event("servers", 10063, tags = listOf(listOf("server", "http://old.onion"))))
+        f.server.enqueue(MockResponse().setResponseCode(404))
+        assertNull(f.recovery.recover(author, url, blob))
+        assertEquals("http://old.onion/$hash.gif", f.server.takeRequest().path)
+        val other = "http://other.onion/picture"
+        f.store.insert(profile(listOf(listOf("imeta", "url $url", "x $hash", "fallback $mirror", "fallback $other"))))
+        f.server.enqueue(MockResponse().setBody("incorrect bytes"))
+        f.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        assertArrayEquals(bytes, f.recovery.recover(author, url, blob)?.bytes)
+        assertEquals(mirror, f.server.takeRequest().path)
+        assertEquals(other, f.server.takeRequest().path)
+    }
+
+    @Test fun `unrelated ambiguous and incomplete image hints yield no requests`() = fixture { f ->
+        val tags = listOf(
+            listOf("imeta", "url $url", "fallback $mirror"),
+            listOf("imeta", "url $url", "x ${"0".repeat(64)}", "fallback $mirror"),
+            listOf("imeta", "url $url/other", "x $hash", "fallback $mirror"),
+            listOf("imeta", "url $url", "url $url/other", "x $hash", "fallback $mirror"),
+            listOf("imeta", "url $url", "x $hash", "x different", "fallback $mirror"),
+        )
+        f.store.insert(profile(tags))
+        assertNull(f.recovery.recover(author, url, blob))
+        f.store.insert(profile(listOf(listOf("imeta", "url $url", "x $hash", "fallback $mirror")), 2, "$url/new"))
+        assertNull(f.recovery.recover(author, url, blob))
+        assertEquals(0, f.server.requestCount)
+    }
+
+    @Test fun `mirror selection skips unsafe original and duplicate locations before counting the cap`() = fixture { f ->
+        val mirrorWithQuery = "$mirror?version=2"
+        val fields = listOf(url, "https://127.0.0.1/image", "https://user:pass@bad.example/image",
+            "https://bad.example/image#fragment", "http://clear.example/a", mirrorWithQuery, mirrorWithQuery,
+            "http://two.onion/image", "http://three.onion/image", "http://four.onion/image")
+        f.store.insert(profile(listOf(listOf("imeta", "url $url", "x $hash") + fields.map { "fallback $it" })))
+        repeat(3) { f.server.enqueue(MockResponse().setResponseCode(404)) }
+        assertNull(f.recovery.recover(author, url, blob))
+        assertEquals(3, f.server.requestCount)
+        assertEquals(listOf(mirrorWithQuery, "http://two.onion/image", "http://three.onion/image"),
+            List(3) { f.server.takeRequest().path })
     }
 
     @Test fun `failed attempt is not repeated and a later declared list can recover`() = fixture { f ->
@@ -52,18 +91,6 @@ class AvatarRecoveryTest {
         f.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
         assertArrayEquals(bytes, f.recovery.recover(author, url, blob)!!.bytes)
         assertEquals(2, f.server.requestCount)
-    }
-
-    @Test fun `default off never contacts configured public server and enabling recomputes`() = fixture { f ->
-        f.preferences.setAvatarFallbackServers(listOf("http://chosen.onion"))
-        f.preferences.avatarFallbackPreferences.first { it.servers == listOf("http://chosen.onion") }
-        assertNull(f.recovery.recover(author, url, blob))
-        assertEquals(0, f.server.requestCount)
-        f.preferences.setAvatarFallbackEnabled(true)
-        f.preferences.avatarFallbackPreferences.first { it.enabled }
-        f.server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
-        assertNotNull(f.recovery.recover(author, url, blob))
-        assertEquals("http://chosen.onion/$hash.gif", f.server.takeRequest().path)
     }
 
     @Test fun `simultaneous cards coalesce while account teardown cancels old work`() = fixture { f ->
@@ -118,16 +145,16 @@ class AvatarRecoveryTest {
 
     @Test fun `fast failures cannot exceed six candidate attempts`() = fixture { f ->
         f.store.insert(event("list", 10063, tags = (1..5).map { listOf("server", "http://declared$it.onion") }))
-        f.preferences.setAvatarFallbackServers((1..3).map { "http://selected$it.onion" })
-        f.preferences.setAvatarFallbackEnabled(true)
-        f.preferences.avatarFallbackPreferences.first { it.enabled }
+        f.store.insert(profile(listOf(listOf("imeta", "url $url", "x $hash") +
+            (1..5).map { "fallback http://mirror$it.onion/image" })))
         repeat(7) { f.server.enqueue(MockResponse().setResponseCode(404)) }
         assertNull(f.recovery.recover(author, url, blob))
         assertEquals(6, f.server.requestCount)
-        assertEquals("http://declared1.onion/$hash.gif", f.server.takeRequest().path)
+        assertEquals((1..3).map { "http://mirror$it.onion/image" } + (1..3).map { "http://declared$it.onion/$hash.gif" },
+            List(6) { f.server.takeRequest().path })
     }
 
-    @Test fun `loaded media and imeta do not supply recovery hints`() = fixture { f ->
+    @Test fun `loaded media and imeta without the digest do not supply recovery hints`() = fixture { f ->
         f.store.insert(event("media", 1, "https://inferred.example/$hash.gif"))
         f.store.insert(event("profile", 0, """{"picture":"$url"}""",
             listOf(listOf("imeta", "url $url", "fallback http://explicit.onion/$hash.gif"))))
@@ -138,20 +165,17 @@ class AvatarRecoveryTest {
     private fun event(id: String, kind: Int, content: String = "", tags: List<List<String>> = emptyList()) = NostrEvent(
         id, author, kind, content, 1L, tags, "", "wss://relay.example", null, null, false, null, 1L, mutableSetOf())
     private data class Fixture(val server: MockWebServer, val store: MemoryEventStore,
-        val preferences: RelayPreferencesStore, val gate: InitGate, val recovery: AvatarRecovery)
+        val gate: InitGate, val recovery: AvatarRecovery)
     private fun fixture(configure: OkHttpClient.Builder.() -> Unit = {}, block: suspend (Fixture) -> Unit) = runBlocking {
         MockWebServer().use { server ->
             server.start()
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val data = PreferenceDataStoreFactory.create(scope = scope, produceFile = { Files.createTempDirectory("avatar-prefs").resolve("prefs.preferences_pb").toFile() })
-            val prefs = RelayPreferencesStore(data, scope)
             val store = MemoryEventStore(object : MuteKeyProvider {}, stubTimelineServiceProvider())
             val gate = InitGate().apply { beginSession("test") }
             val client = OkHttpClient.Builder().proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", server.port)))
                 .dns { error("No external network") }.apply(configure).build()
-            val recovery = AvatarRecovery(Lazy { store }, prefs, gate, client)
-            try { withTimeout(10_000) { block(Fixture(server, store, prefs, gate, recovery)) } }
-            finally { recovery.clear(); scope.cancel(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdownNow() }
+            val recovery = AvatarRecovery(Lazy { store }, gate, client)
+            try { withTimeout(10_000) { block(Fixture(server, store, gate, recovery)) } }
+            finally { recovery.clear(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdownNow() }
         }
     }
 }

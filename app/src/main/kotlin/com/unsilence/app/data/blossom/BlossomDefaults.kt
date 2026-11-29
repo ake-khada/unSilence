@@ -14,6 +14,12 @@ data class BlossomServerInfo(
 // want Azzamo specifically can add it via "+ Add custom server".
 val DEFAULT_BLOSSOM_SERVERS = listOf(
     BlossomServerInfo(
+        url = "https://blossom.ditto.pub",
+        displayName = "Ditto Blossom",
+        freeTierNote = "",
+        isDefaultSelected = false,
+    ),
+    BlossomServerInfo(
         url = "https://blossom.primal.net",
         displayName = "Primal Blossom",
         freeTierNote = "Default for Primal users; limits per provider",

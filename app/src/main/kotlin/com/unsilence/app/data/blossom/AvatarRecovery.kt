@@ -1,8 +1,8 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.init.InitSession
 import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.memory.MemoryEventStore
-import com.unsilence.app.data.relay.RelayPreferencesStore
 import com.unsilence.app.di.ImageClient
 import dagger.Lazy
 import kotlinx.coroutines.Job
@@ -23,7 +23,6 @@ import javax.inject.Singleton
 @Singleton
 class AvatarRecovery @Inject constructor(
     private val mes: Lazy<MemoryEventStore>,
-    private val preferences: RelayPreferencesStore,
     private val gate: InitGate,
     @ImageClient imageClient: OkHttpClient,
 ) {
@@ -47,7 +46,7 @@ class AvatarRecovery @Inject constructor(
         val session = gate.currentSession
         repeat(2) {
             try {
-                return recoverOnce(author, original, blob)
+                return recoverOnce(session, author, original, blob)
             } catch (cancelled: CancellationException) {
                 currentCoroutineContext().ensureActive()
                 if (!gate.isCurrent(session)) throw cancelled
@@ -57,11 +56,11 @@ class AvatarRecovery @Inject constructor(
         return null
     }
 
-    private suspend fun recoverOnce(author: String, original: String, blob: AvatarBlob): VerifiedAvatar? = coroutineScope {
-        val session = gate.currentSession
-        val prefs = preferences.avatarFallbackPreferences.value
+    private suspend fun recoverOnce(session: InitSession, author: String, original: String, blob: AvatarBlob): VerifiedAvatar? = coroutineScope {
         val store = mes.get()
-        val key = "$session|$author|$original|$prefs|${store.blossomServersFor(author).take(3)}"
+        val candidates = AvatarFallbackPolicy.candidates(blob, original, store.getProfile(author), store.blossomServersFor(author))
+        if (candidates.isEmpty()) return@coroutineScope null
+        val key = "$session|$author|$original\n${candidates.joinToString("\n")}"
         val deferred: CompletableDeferred<VerifiedAvatar?>
         val leader: Boolean
         synchronized(lock) {
@@ -76,20 +75,15 @@ class AvatarRecovery @Inject constructor(
         synchronized(lock) { active.add(job) }
         try {
             val result = withAvatarAttemptBudget(permits) attempt@ {
-                fun current() = gate.isCurrent(session) && preferences.avatarFallbackPreferences.value == prefs
-                if (!current()) return@attempt null
-                val candidates = AvatarFallbackPolicy.candidates(blob, original, store.blossomServersFor(author), prefs)
-                var attempts = 0
                 for (url in candidates) {
-                    if (!current()) return@attempt null
+                    if (!gate.isCurrent(session)) return@attempt null
                     val attemptKey = "attempt:$session:${blob.hash}:$url"
                     if (failed.contains(attemptKey)) continue
-                    if (attempts++ == 6) break
                     val image = transport.fetch(url, blob.hash,
                         hostBlocked = { failed.contains("host:$session:$it") },
-                        onTransportFailure = { if (current()) failed.record("host:$session:$it") })
-                    if (image == null && current()) failed.record(attemptKey)
-                    if (image != null && current()) return@attempt image
+                        onTransportFailure = { if (gate.isCurrent(session)) failed.record("host:$session:$it") })
+                    if (image == null && gate.isCurrent(session)) failed.record(attemptKey)
+                    if (image != null && gate.isCurrent(session)) return@attempt image
                 }
                 null
             }

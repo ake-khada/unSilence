@@ -8,16 +8,6 @@ class AvatarFallbackPolicyTest {
     private val original = "https://original.example/$hash.gif"
     private val blob = AvatarFallbackPolicy.blob(original)!!
 
-    @Test fun `stored author servers precede opted in servers`() {
-        assertEquals(listOf("https://declared.example/$hash.gif", "https://chosen.example/$hash.gif"),
-            AvatarFallbackPolicy.candidates(blob, original, listOf("https://declared.example"),
-                AvatarFallbackPreferences(true, listOf("https://chosen.example"))))
-    }
-    @Test fun `default off applies only to local fallback and destinations are deduplicated`() {
-        assertFalse(AvatarFallbackPreferences().enabled)
-        assertEquals(listOf("https://author.example/$hash.gif"), AvatarFallbackPolicy.candidates(blob, original,
-            listOf("https://original.example", "https://author.example", "https://author.example"), AvatarFallbackPreferences()))
-    }
     @Test fun `hash is a complete filename and BUD10 URIs are outside this slice`() {
         assertEquals(hash, blob.hash)
         for (url in listOf("https://a.example/image?x=$hash", "https://a.example/prefix$hash.jpg",
@@ -31,8 +21,14 @@ class AvatarFallbackPolicyTest {
         }
         assertEquals("https://xn--bcher-kva.example", AvatarFallbackPolicy.server("https://bücher.example/"))
     }
-    @Test fun `untrusted lists never exceed six candidate budget`() {
+    @Test fun `avatar without a profile uses only distinct author servers`() {
+        assertEquals(listOf("https://author.example/$hash.gif"), AvatarFallbackPolicy.candidates(blob, original, null,
+            listOf("https://original.example", "https://author.example", "https://author.example")))
+        assertTrue(AvatarFallbackPolicy.candidates(blob, original, null, emptyList()).isEmpty())
+    }
+
+    @Test fun `only the first three author servers are eligible`() {
         val many = (1..100).map { "https://s$it.example" }
-        assertEquals(6, AvatarFallbackPolicy.candidates(blob, original, many, AvatarFallbackPreferences(true, many.reversed())).size)
+        assertEquals(many.take(3).map { "$it/$hash.gif" }, AvatarFallbackPolicy.candidates(blob, original, null, many))
     }
 }

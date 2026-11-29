@@ -73,7 +73,6 @@ fun MediaUploadSettingsScreen(
 ) {
     rememberWriteAwareDismiss(viewModel.pendingEdits, navigationOwnsBack, onDismiss)
 
-    val avatarPreferences by viewModel.avatarPreferences.collectAsStateWithLifecycle()
     val servers by viewModel.servers.collectAsStateWithLifecycle()
     val imageUploadTier by viewModel.imageUploadTier.collectAsStateWithLifecycle()
     val videoQuality by viewModel.videoQuality.collectAsStateWithLifecycle()
@@ -162,14 +161,6 @@ fun MediaUploadSettingsScreen(
 
                 Spacer(Modifier.height(Spacing.large))
                 HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                Spacer(Modifier.height(Spacing.large))
-
-            AvatarFallbackServersSection(
-                servers = avatarPreferences.servers,
-                configuredServers = servers.map { it.url },
-                enabled = avatarPreferences.enabled,
-                onChange = viewModel::setAvatarServers,
-            )
                 Spacer(Modifier.height(Spacing.large))
 
                 // ── Image upload section ─────────────────────────────────────
