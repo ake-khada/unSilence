@@ -2,81 +2,57 @@ package com.unsilence.app.data.memory
 
 import android.content.Context
 import android.util.Log
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.unsilence.app.data.storage.DeviceSecretRecordStore
+import com.unsilence.app.data.storage.SecretRecordStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private const val TAG = "PendingMuteJournal"
-private const val PREFS_FILE = "unsilence_pending_mutes"
-
-/**
- * Tiny, encrypted crash journal for unacknowledged kind-10000 edits.
- *
- * [persist] uses a synchronous commit deliberately: a mute action is not
- * reported as durable until Android has accepted the small encrypted write.
- * This avoids rewriting the multi-megabyte MES snapshot for every edit and
- * closes the force-stop window left by an asynchronous snapshot request.
- */
+/** Account-scoped journal of mute edits that have not been acknowledged by a relay. */
 @Singleton
-class PendingMuteJournalStore @Inject constructor(
-    @param:ApplicationContext private val context: Context,
-) {
-    private val prefs by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_FILE,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
+class PendingMuteJournalStore internal constructor(private val store: SecretRecordStore) {
+    @Inject constructor(@ApplicationContext context: Context) :
+        this(DeviceSecretRecordStore.open(context, "unsilence_pending_mutes"))
 
-    @Synchronized
-    internal fun load(ownerPubkey: String): PendingMutePublish? {
-        val encoded = runCatching { prefs.getString(key(ownerPubkey), null) }
-            .onFailure { Log.e(TAG, "Could not read pending mute journal", it) }
-            .getOrNull()
-            ?: return null
+    private var entries: Map<String, String>? = null
+    private fun current() = entries ?: store.read().also { entries = it }
+
+    @Synchronized internal fun load(ownerPubkey: String): PendingMutePublish? {
+        val encoded = try { current()[key(ownerPubkey)] } catch (_: Exception) {
+            Log.e("PendingMuteJournal", "Could not read pending mute journal")
+            return null
+        } ?: return null
         val decoded = PendingMuteJournalCodec.decode(encoded, ownerPubkey)
-        if (decoded == null) {
-            Log.e(TAG, "Discarding invalid pending mute journal")
-            clear(ownerPubkey)
-        }
+        if (decoded == null) clear(ownerPubkey)
         return decoded
     }
 
-    @Synchronized
-    internal fun persist(pending: PendingMutePublish): Boolean {
+    @Synchronized internal fun persist(pending: PendingMutePublish): Boolean {
         val encoded = PendingMuteJournalCodec.encode(pending) ?: return false
-        return runCatching {
-            prefs.edit().putString(key(pending.ownerPubkey), encoded).commit()
-        }.onFailure {
-            Log.e(TAG, "Could not persist pending mute journal", it)
-        }.getOrDefault(false)
+        return edit { it + (key(pending.ownerPubkey) to encoded) }
     }
 
-    @Synchronized
-    fun clear(ownerPubkey: String): Boolean = runCatching {
-        prefs.edit().remove(key(ownerPubkey)).commit()
-    }.onFailure {
-        Log.e(TAG, "Could not clear pending mute journal", it)
-    }.getOrDefault(false)
+    @Synchronized fun clear(ownerPubkey: String): Boolean = edit { it - key(ownerPubkey) }
 
-    /** Remove only the journal represented by the accepted publish. */
-    @Synchronized
-    internal fun clearIfMatches(expected: PendingMutePublish): Boolean {
-        val encoded = runCatching { prefs.getString(key(expected.ownerPubkey), null) }
-            .getOrNull()
-            ?: return true
-        val current = PendingMuteJournalCodec.decode(encoded, expected.ownerPubkey)
-        if (current != expected) return true
-        return clear(expected.ownerPubkey)
+    @Synchronized internal fun clearIfMatches(expected: PendingMutePublish): Boolean = edit { values ->
+        val key = key(expected.ownerPubkey)
+        val value = values[key]
+        if (value != null && PendingMuteJournalCodec.decode(value, expected.ownerPubkey) == expected)
+            values - key else values
     }
 
-    private fun key(ownerPubkey: String): String = "pending:$ownerPubkey"
+    private inline fun edit(update: (Map<String, String>) -> Map<String, String>): Boolean = try {
+        val previous = current()
+        val next = update(previous)
+        if (next != previous) {
+            store.write(next)
+            entries = next
+        }
+        true
+    } catch (_: Exception) {
+        Log.e("PendingMuteJournal", "Could not update pending mute journal")
+        false
+    }
+
+    private fun key(ownerPubkey: String) = "pending:$ownerPubkey"
 }

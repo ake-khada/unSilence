@@ -37,21 +37,23 @@ class SigningManager @Inject constructor(
     /** Launcher registrations that survive signer rebuilds (logout/relogin). */
     private val registeredLaunchers = CopyOnWriteArraySet<(Intent) -> Unit>()
 
-    @Synchronized
-    private fun getOrCreateSigner(): NostrSigner? {
+    private fun cachedSigner(pubkey: String): NostrSigner? = signer?.takeIf {
+        it.pubKey == pubkey && (it is NostrSignerExternal) == keyManager.isAmberMode
+    }
+
+    private suspend fun getOrCreateSigner(): NostrSigner? {
         val pubkey = keyManager.getPublicKeyHex() ?: return null
+        return cachedSigner(pubkey) ?: withContext(Dispatchers.IO) { createSigner(pubkey) }
+    }
 
-        val current = signer
-        if (current != null && current.pubKey == pubkey) {
-            val expectAmber = keyManager.isAmberMode
-            val isAmber = current is NostrSignerExternal
-            if (expectAmber == isAmber) return current
-        }
-
+    @Synchronized
+    private fun createSigner(pubkey: String): NostrSigner? {
+        if (keyManager.getPublicKeyHex() != pubkey) return null
+        cachedSigner(pubkey)?.let { return it }
         val newSigner = if (keyManager.isAmberMode) {
             NostrSignerExternal(pubkey, AmberSigner.AMBER_PACKAGE, contentResolver)
         } else {
-            val privKeyHex = keyManager.getPrivateKeyHex() ?: return null
+            val privKeyHex = keyManager.getPrivateKeyHex(pubkey) ?: return null
             NostrSignerInternal(KeyPair(privKey = privKeyHex.hexToByteArray()))
         }
 
@@ -73,7 +75,7 @@ class SigningManager @Inject constructor(
     fun getSignerSync(): NostrSignerSync? {
         val pubkey = keyManager.getPublicKeyHex() ?: return null
         signerSync?.let { if (it.pubKey == pubkey) return it }
-        val privKeyHex = keyManager.getPrivateKeyHex() ?: return null
+        val privKeyHex = keyManager.getPrivateKeyHex(pubkey) ?: return null
         return NostrSignerSync(KeyPair(privKey = privKeyHex.hexToByteArray()))
             .also { signerSync = it }
     }

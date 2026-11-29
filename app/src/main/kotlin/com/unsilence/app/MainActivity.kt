@@ -29,6 +29,8 @@ import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.network.Nip05Verifier
 import com.unsilence.app.data.relay.RelayPreferencesStore
 import kotlinx.coroutines.launch
+import androidx.activity.viewModels
+import com.unsilence.app.ui.onboarding.RootViewModel
 import com.unsilence.app.ui.onboarding.RootScreen
 import com.unsilence.app.ui.common.LocalNip05VerificationController
 import com.unsilence.app.ui.common.ProvideMinuteClock
@@ -73,8 +75,10 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        val root by viewModels<RootViewModel>()
+        splash.setKeepOnScreenCondition { root.opening }
         // unSilence is always dark, independently of the device's night-mode setting.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -127,7 +131,7 @@ class MainActivity : FragmentActivity() {
                     LocalMediaLoadPermissions provides mediaPermissions,
                     LocalNip05VerificationController provides nip05Verifier,
                 ) {
-                    ProvideMinuteClock { RootScreen(activityNotices = noticeFlow) }
+                    ProvideMinuteClock { RootScreen(activityNotices = noticeFlow, viewModel = root) }
                 }
             }
         }

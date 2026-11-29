@@ -20,6 +20,8 @@ import com.unsilence.app.data.model.EventModel
 import com.unsilence.app.data.model.ReportType
 import com.unsilence.app.data.model.resolveDisplayModel
 import com.unsilence.app.data.repository.MuteResult
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.LocalOpenRelayDetail
 import com.unsilence.app.ui.feed.PostActionsBottomSheet
@@ -55,7 +57,7 @@ fun PostActionsHost(
     row: FeedRow?,
     profileFlow: (String) -> CardDataFlow<UserEntity?>,
     canDelete: (FeedRow) -> Boolean,
-    onMuteUser: (String) -> MuteResult,
+    onMuteUser: suspend (String) -> MuteResult,
     onReport: (FeedRow, ReportType) -> Unit,
     onDelete: (FeedRow) -> Unit,
     eventModelProvider: ((String) -> EventModel?)? = null,
@@ -63,6 +65,7 @@ fun PostActionsHost(
     onDismiss: () -> Unit,
     showModerationActions: Boolean = true,
 ) {
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
     val showSnackbar = LocalShowSnackbar.current
@@ -103,12 +106,14 @@ fun PostActionsHost(
             relayItemsProvider = { relayProvenance(activeRow.id) },
             onRelayClick = openRelayDetail,
             onMuteUser = {
-                when (onMuteUser(activeRow.pubkey)) {
-                    MuteResult.Queued -> showSnackbar("Muted")
-                    MuteResult.PendingSync ->
-                        showSnackbar("Muted locally — will sync when the mute list is ready")
-                    MuteResult.Unavailable ->
-                        showSnackbar("Mute unavailable — try again")
+                scope.launch {
+                    when (onMuteUser(activeRow.pubkey)) {
+                        MuteResult.Queued -> showSnackbar("Muted")
+                        MuteResult.PendingSync ->
+                            showSnackbar("Muted locally — will sync when the mute list is ready")
+                        MuteResult.Unavailable ->
+                            showSnackbar("Mute unavailable — try again")
+                    }
                 }
             },
             onReport = {

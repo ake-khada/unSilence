@@ -173,8 +173,7 @@ internal class StartYourGraphViewModel @Inject constructor(
                     followFeedbackChannel.send("Couldn't publish follows. Try again.")
                     return@launch
                 }
-                keyManager.completeGraphOnboarding(hasFollows = follows.isNotEmpty())
-                landingChannel.send(graphLanding(follows))
+                finishOnboarding(follows)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -247,8 +246,7 @@ internal class StartYourGraphViewModel @Inject constructor(
             rebuildUi(loading = false)
             if (packs.isEmpty() && notablePubkeys.isEmpty()) {
                 val follows = materializeEmptyFollowsIfNeeded().orEmpty()
-                keyManager.completeGraphOnboarding(hasFollows = follows.isNotEmpty())
-                landingChannel.send(graphLanding(follows))
+                finishOnboarding(follows)
                 return
             }
 
@@ -276,10 +274,17 @@ internal class StartYourGraphViewModel @Inject constructor(
             rebuildUi(loading = false, error = "Couldn't load suggestions")
             if (packs.isEmpty() && notablePubkeys.isEmpty()) {
                 val follows = materializeEmptyFollowsIfNeeded().orEmpty()
-                keyManager.completeGraphOnboarding(hasFollows = follows.isNotEmpty())
-                landingChannel.send(graphLanding(follows))
+                finishOnboarding(follows)
             }
         }
+    }
+
+    private suspend fun finishOnboarding(follows: Set<String>) {
+        val saved = withContext(Dispatchers.IO) {
+            keyManager.completeGraphOnboarding(hasFollows = follows.isNotEmpty(), expectedOwner = ownPubkey)
+        }
+        if (saved) landingChannel.send(graphLanding(follows))
+        else followFeedbackChannel.send("Couldn’t save onboarding progress. Try again.")
     }
 
     private fun rebuildUi(

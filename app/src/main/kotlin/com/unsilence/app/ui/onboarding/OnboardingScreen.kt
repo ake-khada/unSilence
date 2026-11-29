@@ -37,6 +37,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +73,7 @@ private val NeutralBorder = BorderStroke(1.dp, BorderDefault)
 private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
 
 @Composable
-fun OnboardingScreen(keyManager: KeyManager, onComplete: () -> Unit) {
+fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryRead: () -> Unit = {}, onComplete: () -> Unit) {
     val showNotice = LocalShowSnackbar.current
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
@@ -78,16 +82,30 @@ fun OnboardingScreen(keyManager: KeyManager, onComplete: () -> Unit) {
     var importText      by remember { mutableStateOf("") }
     var importError     by remember { mutableStateOf<String?>(null) }
 
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    fun save(action: () -> Boolean, onFailure: () -> Unit, success: () -> Unit = {}) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                if (withContext(Dispatchers.IO) { action() }) {
+                    success()
+                    onComplete()
+                } else onFailure()
+            } finally { saving = false }
+        }
+    }
+
     // Amber login launcher
     val amberLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val pubkey = AmberSigner.parseLoginResult(result)
-        if (pubkey != null && keyManager.signInWithAmber(pubkey)) {
-            onComplete()
-        } else {
-            showNotice("Amber sign-in failed or was cancelled")
-        }
+        if (pubkey != null) {
+            save({ keyManager.signInWithAmber(pubkey, unreadable) },
+                { showNotice("Couldn’t save Amber sign-in. Try again.") })
+        } else showNotice("Amber sign-in failed or was cancelled")
     }
 
     Column(
@@ -143,12 +161,17 @@ fun OnboardingScreen(keyManager: KeyManager, onComplete: () -> Unit) {
         // 8. Subtitle → buttons
         Spacer(Modifier.height(Spacing.xxl))
 
+        if (unreadable) {
+            Text("The saved account could not be read. Try again, or restore your account with its backup key or Amber. Restoring replaces the saved account on this device.",
+                color = TextSecondary, style = AppTextStyles.body)
+            TextButton(onClick = retryRead, enabled = !saving) { Text("Try again", color = Brand) }
+        }
         // 9. PRIMARY — Create new identity
         Button(
             onClick = {
-                keyManager.generateNewKey()
-                onComplete()
+                save({ keyManager.generateNewKey() != null }, { showNotice("Couldn’t save the new identity. Try again.") })
             },
+            enabled = !saving && !unreadable,
             shape          = ButtonShape,
             contentPadding = ButtonPadding,
             colors         = ButtonDefaults.buttonColors(
@@ -223,14 +246,15 @@ fun OnboardingScreen(keyManager: KeyManager, onComplete: () -> Unit) {
                         overflow   = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     IconButton(onClick = {
-                        if (keyManager.importKey(importText)) {
-                            // Clear only after the key is persisted, before leaving onboarding.
-                            clipboardManager.setText(AnnotatedString(""))
+                        val input = importText
+                        save({ keyManager.importKey(input, unreadable) }, onFailure = {
                             importText = ""
-                            onComplete()
-                        } else {
+                            importError = "Invalid key or unable to save. Paste an nsec or 64-character hex key and retry."
+                        }) {
+                            try {
+                                if (clipboardManager.getText()?.text?.trim() == input) clipboardManager.setText(AnnotatedString(""))
+                            } catch (_: SecurityException) { /* The system can revoke clipboard access when backgrounded. */ }
                             importText = ""
-                            importError = "Invalid key or unable to save \u2014 retry with an nsec1\u2026 or 64-char hex key"
                         }
                     }) {
                         Icon(

@@ -86,6 +86,10 @@ import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Warn
+import androidx.compose.runtime.rememberCoroutineScope
+import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.data.repository.MuteResult
+import kotlinx.coroutines.launch
 
 private enum class MuteTab { USERS, WORDS, HASHTAGS }
 
@@ -111,6 +115,15 @@ fun FiltersScreen(
     var searchQuery by rememberSaveable(activeTab) { mutableStateOf("") }
     var addInput by remember(activeTab) { mutableStateOf("") }
     var showAdded by remember(activeTab) { mutableStateOf(false) }
+
+    val scope = rememberCoroutineScope()
+    val showNotice = LocalShowSnackbar.current
+    fun updateMute(edit: suspend () -> MuteResult, onSaved: () -> Unit = {}) {
+        scope.launch {
+            if (edit() == MuteResult.Unavailable) showNotice("Couldn’t save the mute change. Try again.")
+            else onSaved()
+        }
+    }
 
     // Auto-clear checkmark after 1.2s
     LaunchedEffect(showAdded) {
@@ -225,9 +238,10 @@ fun FiltersScreen(
                             onAdd = {
                                 val word = addInput.trim()
                                 if (word.isNotEmpty()) {
-                                    viewModel.muteWord(word)
-                                    addInput = ""
-                                    showAdded = true
+                                    updateMute({ viewModel.muteWord(word) }) {
+                                        if (addInput.trim().removePrefix("#") == word) addInput = ""
+                                        showAdded = true
+                                    }
                                 }
                             },
                             placeholder = "Add a word",
@@ -239,9 +253,10 @@ fun FiltersScreen(
                             onAdd = {
                                 val tag = addInput.trim().removePrefix("#")
                                 if (tag.isNotEmpty()) {
-                                    viewModel.muteHashtag(tag)
-                                    addInput = ""
-                                    showAdded = true
+                                    updateMute({ viewModel.muteHashtag(tag) }) {
+                                        if (addInput.trim().removePrefix("#") == tag) addInput = ""
+                                        showAdded = true
+                                    }
                                 }
                             },
                             placeholder = "Add a hashtag",
@@ -277,7 +292,7 @@ fun FiltersScreen(
                                     pubkey = pubkey,
                                     profile = profile,
                                     onOpenProfile = onOpenProfile,
-                                    onRemove = { viewModel.unmuteUser(pubkey) },
+                                    onRemove = { updateMute({ viewModel.unmuteUser(pubkey) }) },
                                 )
                             }
                         }
@@ -293,7 +308,7 @@ fun FiltersScreen(
                             items(allWords, key = { "w:$it" }) { word ->
                                 MutedTagRow(
                                     text = word,
-                                    onRemove = { viewModel.unmuteWord(word) },
+                                    onRemove = { updateMute({ viewModel.unmuteWord(word) }) },
                                 )
                             }
                         }
@@ -309,7 +324,7 @@ fun FiltersScreen(
                             items(allHashtags, key = { "t:$it" }) { tag ->
                                 MutedTagRow(
                                     text = "#$tag",
-                                    onRemove = { viewModel.unmuteHashtag(tag) },
+                                    onRemove = { updateMute({ viewModel.unmuteHashtag(tag) }) },
                                 )
                             }
                         }

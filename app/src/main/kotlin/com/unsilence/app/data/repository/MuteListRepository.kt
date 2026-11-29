@@ -21,6 +21,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
@@ -66,7 +67,10 @@ class MuteListRepository @Inject constructor(
 
     private val mutations = MuteMutationCoordinator(
         record = memoryEventStore::recordPendingMuteMutation,
-        persist = { pending -> pendingMuteJournalStore.persist(pending) },
+        persist = { pending ->
+            // Once the in-memory edit is visible, finish the disk write even if its screen closes.
+            withContext(NonCancellable + Dispatchers.IO) { pendingMuteJournalStore.persist(pending) }
+        },
         isPublishSafe = { _publishSafe.value && snapshotReady },
         requestPublish = { requestPublish(resetRetries = true) },
     )
@@ -194,12 +198,12 @@ class MuteListRepository @Inject constructor(
     /** Called from MES before handling a relay echo. Multiple IDs stay recognized. */
     fun isSelfPublished(eventId: String): Boolean = selfPublishedEvents.contains(eventId)
 
-    fun muteUser(targetPubkey: String): MuteResult = mutations.muteUser(targetPubkey)
-    fun unmuteUser(targetPubkey: String): MuteResult = mutations.unmuteUser(targetPubkey)
-    fun muteWord(word: String): MuteResult = mutations.muteWord(word)
-    fun unmuteWord(word: String): MuteResult = mutations.unmuteWord(word)
-    fun muteHashtag(tag: String): MuteResult = mutations.muteHashtag(tag)
-    fun unmuteHashtag(tag: String): MuteResult = mutations.unmuteHashtag(tag)
+    suspend fun muteUser(targetPubkey: String): MuteResult = mutations.muteUser(targetPubkey)
+    suspend fun unmuteUser(targetPubkey: String): MuteResult = mutations.unmuteUser(targetPubkey)
+    suspend fun muteWord(word: String): MuteResult = mutations.muteWord(word)
+    suspend fun unmuteWord(word: String): MuteResult = mutations.unmuteWord(word)
+    suspend fun muteHashtag(tag: String): MuteResult = mutations.muteHashtag(tag)
+    suspend fun unmuteHashtag(tag: String): MuteResult = mutations.unmuteHashtag(tag)
 
     private fun requestPublish(resetRetries: Boolean) {
         if (resetRetries) {

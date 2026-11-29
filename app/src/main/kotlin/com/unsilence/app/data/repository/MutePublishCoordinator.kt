@@ -6,6 +6,8 @@ import com.unsilence.app.data.memory.MutePublishSnapshot
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.memory.PendingMutePublish
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 enum class MuteResult {
     /** Local mutation is durable and an immediate sync attempt is queued. */
@@ -30,21 +32,23 @@ enum class MuteSyncState {
  */
 internal class MuteMutationCoordinator(
     private val record: (MuteMutation) -> PendingMutePublish?,
-    private val persist: (PendingMutePublish) -> Boolean,
+    private val persist: suspend (PendingMutePublish) -> Boolean,
     private val isPublishSafe: () -> Boolean,
     private val requestPublish: () -> Unit,
 ) {
-    fun muteUser(value: String): MuteResult = mutate(MuteMutationKind.User, value, true)
-    fun unmuteUser(value: String): MuteResult = mutate(MuteMutationKind.User, value, false)
-    fun muteWord(value: String): MuteResult = mutate(MuteMutationKind.Word, value, true)
-    fun unmuteWord(value: String): MuteResult = mutate(MuteMutationKind.Word, value, false)
-    fun muteHashtag(value: String): MuteResult = mutate(MuteMutationKind.Hashtag, value, true)
-    fun unmuteHashtag(value: String): MuteResult = mutate(MuteMutationKind.Hashtag, value, false)
+    private val edits = Mutex()
 
-    private fun mutate(kind: MuteMutationKind, value: String, muted: Boolean): MuteResult {
+    suspend fun muteUser(value: String): MuteResult = mutate(MuteMutationKind.User, value, true)
+    suspend fun unmuteUser(value: String): MuteResult = mutate(MuteMutationKind.User, value, false)
+    suspend fun muteWord(value: String): MuteResult = mutate(MuteMutationKind.Word, value, true)
+    suspend fun unmuteWord(value: String): MuteResult = mutate(MuteMutationKind.Word, value, false)
+    suspend fun muteHashtag(value: String): MuteResult = mutate(MuteMutationKind.Hashtag, value, true)
+    suspend fun unmuteHashtag(value: String): MuteResult = mutate(MuteMutationKind.Hashtag, value, false)
+
+    private suspend fun mutate(kind: MuteMutationKind, value: String, muted: Boolean): MuteResult = edits.withLock {
         val pending = record(MuteMutation(kind, value, muted)) ?: return MuteResult.Unavailable
         if (!persist(pending)) return MuteResult.Unavailable
-        return if (isPublishSafe()) {
+        if (isPublishSafe()) {
             requestPublish()
             MuteResult.Queued
         } else {

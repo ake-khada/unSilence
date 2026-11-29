@@ -92,6 +92,9 @@ import com.unsilence.app.ui.theme.TextSecondary
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip19Bech32.toNsec
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.isActive
 
 private val AuthenticatorFlags =
@@ -110,6 +113,8 @@ fun KeysScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var revealRead by remember { mutableStateOf<Job?>(null) }
     val revealMachine = remember { KeyRevealStateMachine() }
     var revealState by remember { mutableStateOf<KeyRevealState>(revealMachine.state) }
     var revealedSecret by remember { mutableStateOf<RevealedSecret?>(null) }
@@ -129,6 +134,7 @@ fun KeysScreen(
     }
 
     fun maskSecret() {
+        revealRead?.cancel()
         revealedSecret = null
         showSecretAsHex = false
         remainingRevealSeconds = 0L
@@ -136,19 +142,23 @@ fun KeysScreen(
     }
 
     fun revealSecret() {
-        val privateHex = viewModel.privateKeyHexForReveal()
-        if (privateHex == null) {
-            showNotice("No local secret key is stored on this device.")
-            maskSecret()
-            return
+        if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
+        revealRead?.cancel()
+        revealRead = scope.launch {
+            val privateHex = viewModel.privateKeyHexForReveal()
+            if (privateHex == null) {
+                showNotice("No local secret key is stored on this device.")
+                maskSecret()
+                return@launch
+            }
+            revealedSecret = RevealedSecret(
+                nsec = privateHex.hexToByteArray().toNsec(),
+                hex = privateHex,
+            )
+            val revealed = revealMachine.reveal(SystemClock.elapsedRealtime()) as KeyRevealState.Revealed
+            revealState = revealed
+            remainingRevealSeconds = remainingSeconds(revealed.expiresAtMillis)
         }
-        revealedSecret = RevealedSecret(
-            nsec = privateHex.hexToByteArray().toNsec(),
-            hex = privateHex,
-        )
-        val revealed = revealMachine.reveal(SystemClock.elapsedRealtime()) as KeyRevealState.Revealed
-        revealState = revealed
-        remainingRevealSeconds = remainingSeconds(revealed.expiresAtMillis)
     }
 
     fun startRevealFlow() {
@@ -210,6 +220,7 @@ fun KeysScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) {
+                revealRead?.cancel()
                 revealedSecret = null
                 remainingRevealSeconds = 0L
                 revealState = revealMachine.pause()

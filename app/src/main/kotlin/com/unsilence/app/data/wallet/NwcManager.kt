@@ -3,8 +3,8 @@ package com.unsilence.app.data.wallet
 import android.content.Context
 import android.util.Log
 import androidx.core.net.toUri
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.unsilence.app.data.storage.DeviceSecretRecordStore
+import com.unsilence.app.data.storage.SecretRecordStore
 import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.toEventJson
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -76,32 +76,23 @@ data class NwcConnection(
 data class NwcWalletState(
     val isConfigured: Boolean,
     val relayLabel: String?,
+    val storageUnavailable: Boolean = false,
 )
 
 /**
  * Manages the Nostr Wallet Connect (NIP-47) connection.
  *
- * Stores NWC credentials in EncryptedSharedPreferences and provides a single
+ * Stores NWC credentials in a Keystore-encrypted record and provides a single
  * [payInvoice] entry point that opens a one-shot WebSocket to the NWC relay,
  * sends a kind-23194 pay_invoice request, and waits for the kind-23195 response.
  */
 @Singleton
-class NwcManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+class NwcManager internal constructor(
+    private val store: SecretRecordStore,
     private val okHttpClient: OkHttpClient,
 ) {
-    private val prefs by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_FILE,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
+    @Inject constructor(@ApplicationContext context: Context, okHttpClient: OkHttpClient) :
+        this(DeviceSecretRecordStore.open(context, PREFS_FILE), okHttpClient)
 
     /** Ping-free client for genuinely one-shot sockets (balance query, ≤10s) —
      *  the base client's 25s pingInterval would schedule keepalives that never
@@ -121,84 +112,80 @@ class NwcManager @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Serialize persistence and notification, including background account-owner resets.
-    // Both lazy delegates are accessed only under this lock (lock before lazy initialization).
+    // Storage writers are serialized separately from the socket/UI lock. UI and payment
+    // lookups see only the last durably accepted connection for the active owner.
     private val configurationLock = Any()
-    private val _walletState by lazy { MutableStateFlow(readWalletState()) }
-    private val walletStateView by lazy { _walletState.asStateFlow() }
+    @Volatile internal var activeOwner: String? = null
+        private set
+    private var loaded = false
+    @Volatile private var savedConnection: NwcConnection? = null
+    private val _walletState = MutableStateFlow(NwcWalletState(false, null))
+    val walletState = _walletState.asStateFlow()
+    val isConfigured get() = savedConnection != null
+    fun connection(): NwcConnection? = savedConnection
 
-    /** Configuration is independent of whether the payment socket is currently open. */
-    val walletState: StateFlow<NwcWalletState>
-        get() = synchronized(configurationLock) { walletStateView }
-
-    private fun readWalletState() = NwcWalletState(
-        isConfigured = isConfigured,
-        relayLabel = prefs.getString(KEY_RELAY, null)
-            ?.removePrefix("wss://")?.substringBefore("/"),
-    )
-
-    val isConfigured: Boolean
-        get() = prefs.contains(KEY_PUBKEY)
-
-    /**
-     * Parse and persist a nostr+walletconnect:// URI.
-     * Returns true on success, false if the URI is malformed or missing required fields.
-     */
-    fun save(uri: String): Boolean {
-        val conn = parseUri(uri.trim()) ?: return false
-        persistConnection(conn)
-        return true
-    }
-
-    /** Persist the parsed connection and publish its non-secret UI state together. */
-    internal fun persistConnection(conn: NwcConnection) = synchronized(configurationLock) {
-        closePaymentSession("wallet changed")
-        prefs.edit()
-            .putString(KEY_PUBKEY, conn.walletPubkey)
-            .putString(KEY_RELAY,  conn.relayUrl)
-            .putString(KEY_SECRET, conn.secret)
-            .apply()
-        lastBalance.value = null
-        activeBalanceRequest = null
-        _walletState.value = readWalletState()
-        Log.d(TAG, "Saved NWC connection to ${conn.relayUrl}")
-        Unit
-    }
-
-    fun clear() = synchronized(configurationLock) {
-        closePaymentSession("wallet cleared")
-        prefs.edit().clear().apply()
-        lastBalance.value = null
-        activeBalanceRequest = null
-        _walletState.value = readWalletState()
-        Log.d(TAG, "NWC connection cleared")
-        Unit
-    }
-
-    /** Retire the persistent payment socket before Android suspends networking. */
-    fun suspendForBackground() {
-        closePaymentSession("app backgrounded")
-    }
-
-    /**
-     * Backstop for fast account switches where teardown can bail behind a newer
-     * bootstrap. Normal logout clears NWC credentials; this catches credentials
-     * that survive only because that teardown was intentionally skipped.
-     */
-    fun resetIfOwnerChanged(ownerPubkeyHex: String) = synchronized(configurationLock) {
-        val owner = ownerPubkeyHex.lowercase()
-        val stampedOwner = prefs.getString(KEY_OWNER, null)?.lowercase()
-        if (stampedOwner != null && stampedOwner != owner) {
-            clear()
+    private fun publishConnection(conn: NwcConnection?, unreadable: Boolean = false) {
+        synchronized(configurationLock) {
+            closePaymentSession("wallet changed")
+            savedConnection = conn
+            lastBalance.value = null
+            activeBalanceRequest = null
+            _walletState.value = NwcWalletState(conn != null,
+                conn?.relayUrl?.removePrefix("wss://")?.substringBefore("/"), unreadable)
         }
-        prefs.edit().putString(KEY_OWNER, owner).apply()
     }
 
-    fun connection(): NwcConnection? {
-        val pubkey = prefs.getString(KEY_PUBKEY, null) ?: return null
-        val relay  = prefs.getString(KEY_RELAY,  null) ?: return null
-        val secret = prefs.getString(KEY_SECRET, null) ?: return null
-        return NwcConnection(pubkey, relay, secret)
+    fun save(uri: String, expectedOwner: String? = activeOwner, replaceUnreadable: Boolean = false): Boolean {
+        val conn = parseUri(uri.trim()) ?: return false
+        return persistConnection(conn, expectedOwner, replaceUnreadable)
+    }
+
+    internal fun persistConnection(conn: NwcConnection, expectedOwner: String? = activeOwner, replaceUnreadable: Boolean = false): Boolean = synchronized(store) {
+        val owner = activeOwner ?: return false
+        if (owner != expectedOwner || (!loaded && !replaceUnreadable)) return false
+        try {
+            store.write(mapOf(KEY_OWNER to owner, KEY_PUBKEY to conn.walletPubkey, KEY_RELAY to conn.relayUrl,
+                KEY_SECRET to conn.secret), replaceUnreadable && !loaded)
+            loaded = true
+            publishConnection(conn)
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun clear(expectedOwner: String? = activeOwner, signingOut: Boolean = false): Boolean = synchronized(store) {
+        // Logout can immediately follow a saved identity, before its wallet has been loaded.
+        if (activeOwner != expectedOwner && !(signingOut && activeOwner == null)) return false
+        synchronized(configurationLock) { closePaymentSession("wallet cleared") }
+        try {
+            if (!loaded) store.read() // An automatic logout cannot overwrite unreadable credentials.
+            store.write(emptyMap())
+            if (signingOut) activeOwner = null
+            loaded = true
+            publishConnection(null)
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun suspendForBackground() = closePaymentSession("app backgrounded")
+
+    fun resetIfOwnerChanged(ownerPubkeyHex: String) = synchronized(store) {
+        val owner = ownerPubkeyHex.lowercase()
+        if (activeOwner == owner && loaded) return
+        if (activeOwner != owner) publishConnection(null)
+        activeOwner = owner
+        loaded = false
+        try {
+            val record = store.read()
+            val stamped = record[KEY_OWNER]?.lowercase()
+            val values = if (stamped == null || stamped == owner) record else emptyMap()
+            if (stamped != owner) store.write(values + (KEY_OWNER to owner))
+            val conn = if (KEY_PUBKEY in values) NwcConnection(values.getValue(KEY_PUBKEY),
+                values.getValue(KEY_RELAY), values.getValue(KEY_SECRET)) else null
+            publishConnection(conn)
+            loaded = true
+        } catch (_: Exception) {
+            publishConnection(null, unreadable = true)
+        }
     }
 
     internal class WarmSocket internal constructor(internal val sessionKey: String)

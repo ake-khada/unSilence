@@ -668,7 +668,7 @@ class NoteActionsViewModel @Inject constructor(
 
     fun isOwnPubkey(pubkey: String): Boolean = pubkeyHex == pubkey
 
-    fun muteUser(pubkey: String): MuteResult = muteListRepository.muteUser(pubkey)
+    suspend fun muteUser(pubkey: String): MuteResult = muteListRepository.muteUser(pubkey)
 
     fun reportEvent(eventId: String, authorPubkey: String, type: ReportType) {
         reportRepository.reportEvent(eventId, authorPubkey, type)
@@ -866,7 +866,11 @@ class NoteActionsViewModel @Inject constructor(
     }
 
     /** Parse and persist a nostr+walletconnect:// URI. Returns true on success. */
-    fun saveNwcUri(uri: String): Boolean = nwcManager.save(uri)
+    fun saveNwcUri(uri: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!nwcManager.save(uri, pubkeyHex)) _actionError.tryEmit("Couldn’t save the wallet connection.")
+        }
+    }
 
     // ── Lookups for NoteCard embedded content (mentions, quoted posts) ────────
 

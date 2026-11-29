@@ -15,7 +15,7 @@ import org.junit.Test
 class MuteListRepositoryTest {
 
     @Test
-    fun `all six unsafe entry points persist and remain pending without publishing`() {
+    fun `all six unsafe entry points persist and remain pending without publishing`() = runTest {
         val recorded = mutableListOf<MuteMutation>()
         var revision = 0L
         var persists = 0
@@ -56,7 +56,7 @@ class MuteListRepositoryTest {
     }
 
     @Test
-    fun `all six safe entry points persist and request publishing`() {
+    fun `all six safe entry points persist and request publishing`() = runTest {
         var revision = 0L
         var persists = 0
         var publishes = 0
@@ -82,7 +82,7 @@ class MuteListRepositoryTest {
     }
 
     @Test
-    fun `unavailable mutation neither persists nor publishes`() {
+    fun `unavailable mutation neither persists nor publishes`() = runTest {
         var persists = 0
         var publishes = 0
         val coordinator = MuteMutationCoordinator(
@@ -98,7 +98,7 @@ class MuteListRepositoryTest {
     }
 
     @Test
-    fun `journal failure is surfaced and cannot start publishing`() {
+    fun `journal failure is surfaced and cannot start publishing`() = runTest {
         var publishes = 0
         val coordinator = MuteMutationCoordinator(
             record = { PendingMutePublish(OWN, 1L) },

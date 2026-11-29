@@ -10,7 +10,6 @@ import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.work.BackgroundSyncWorker
 import com.unsilence.app.data.auth.SigningManager
 import com.unsilence.app.data.relay.RelayPreferencesStore
-import com.unsilence.app.data.wallet.NwcManager
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.memory.UserEmojiListEntity
@@ -168,7 +167,6 @@ class AppBootstrapper @Inject constructor(
     private val keyManager: KeyManager,
     private val eventProcessor: EventProcessor,
     private val signingManager: SigningManager,
-    private val nwcManager: NwcManager,
     private val sharedPlayerHolder: SharedPlayerHolder,
     private val relayPreferencesStore: RelayPreferencesStore,
     private val relayCapabilitiesStore: com.unsilence.app.data.relay.RelayCapabilitiesStore,
@@ -725,7 +723,6 @@ class AppBootstrapper @Inject constructor(
         zapPreferencesStore.selectOwner(pubkeyHex)
         blossomServersStore.selectOwner(pubkeyHex)
         settingsStore.selectOwner(pubkeyHex)
-        nwcManager.resetIfOwnerChanged(pubkeyHex)
     }
 
     private fun logWotCoverageCanary(ownerPubkey: String, provider: WotProviderDescriptor) {
@@ -759,7 +756,7 @@ class AppBootstrapper @Inject constructor(
      * 1. Cancel persistent subs (send CLOSE messages while connections are still alive)
      * 2. Disconnect all WebSockets
      * 3. Clear user-specific state — events/profiles/stats are reusable cache
-     * 4. Clear KeyManager, SigningManager, NwcManager credentials
+     * 4. Release the cached signer and preference owners after the root has cleared credentials
      * 5. Cancel child scopes (EventProcessor)
      * 6. Reset in-memory state (seenIds, connection map)
      *
@@ -813,13 +810,11 @@ class AppBootstrapper @Inject constructor(
             //     old user's events into MES on next bootstrap.
             snapshotScheduler.deleteSnapshot()
 
-            // 4. Clear credentials, cached signer, and account-scoped local preferences
+            // 4. Release cached signer and account-scoped preference owners
             zapPreferencesStore.clearActiveOwner()
             blossomServersStore.clearActiveOwner()
             settingsStore.clearActiveOwner()
-            keyManager.clear()
             signingManager.clear()
-            nwcManager.clear()
 
             // 5. Cancel child scopes (NOT this scope — it must survive for next login)
             eventProcessor.stop()

@@ -675,20 +675,22 @@ fun UserProfileScreen(
                                 onClick = {
                                     showProfileActions = false
                                     val wasMuted = isMuted
-                                    when (if (wasMuted) viewModel.unmuteUser() else viewModel.muteUser()) {
-                                        MuteResult.Queued ->
-                                            showSnackbar(if (wasMuted) "Unmuted" else "Muted")
-                                        MuteResult.PendingSync ->
-                                            showSnackbar(
-                                                if (wasMuted) {
-                                                    "Unmuted locally — will sync when the mute list is ready"
-                                                } else {
-                                                    "Muted locally — will sync when the mute list is ready"
-                                                },
-                                            )
-                                        MuteResult.Unavailable ->
-                                            showSnackbar("Mute action unavailable — try again")
-                                        null -> showSnackbar("Action unavailable")
+                                    scope.launch {
+                                        when (if (wasMuted) viewModel.unmuteUser() else viewModel.muteUser()) {
+                                            MuteResult.Queued ->
+                                                showSnackbar(if (wasMuted) "Unmuted" else "Muted")
+                                            MuteResult.PendingSync ->
+                                                showSnackbar(
+                                                    if (wasMuted) {
+                                                        "Unmuted locally — will sync when the mute list is ready"
+                                                    } else {
+                                                        "Muted locally — will sync when the mute list is ready"
+                                                    },
+                                                )
+                                            MuteResult.Unavailable ->
+                                                showSnackbar("Mute action unavailable — try again")
+                                            null -> showSnackbar("Action unavailable")
+                                        }
                                     }
                                 },
                             )

@@ -391,13 +391,13 @@ class UserProfileViewModel @Inject constructor(
 
     // ── User actions ─────────────────────────────────────────────────────
 
-    fun muteUser(): MuteResult? {
+    suspend fun muteUser(): MuteResult? {
         val targetPubkey = _pubkeyHex.value ?: return null
         if (targetPubkey == myPubkey) return null
         return muteListRepository.muteUser(targetPubkey)
     }
 
-    fun unmuteUser(): MuteResult? {
+    suspend fun unmuteUser(): MuteResult? {
         val targetPubkey = _pubkeyHex.value ?: return null
         if (targetPubkey == myPubkey) return null
         return muteListRepository.unmuteUser(targetPubkey)

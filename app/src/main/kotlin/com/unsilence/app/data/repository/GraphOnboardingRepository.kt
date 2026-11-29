@@ -11,6 +11,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
 
 data class GraphOnboardingPrompt(val autoOpen: Boolean = false, val showEmptyFollowing: Boolean = false)
@@ -35,7 +37,7 @@ class GraphOnboardingRepository @Inject constructor(
             if (keyManager.getPublicKeyHex() != owner) return@map GraphOnboardingPrompt()
             val current = store.getFollows(owner)
             if (current?.isNotEmpty() == true && !keyManager.isGraphOnboardingCompleted()) {
-                keyManager.completeGraphOnboarding(hasFollows = true)
+                withContext(Dispatchers.IO) { keyManager.completeGraphOnboarding(hasFollows = true, expectedOwner = owner) }
             }
             GraphOnboardingPrompt(
                 autoOpen = shouldAutoOpenStartGraph(

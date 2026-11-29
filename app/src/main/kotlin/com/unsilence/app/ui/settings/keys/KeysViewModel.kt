@@ -8,6 +8,8 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +35,9 @@ class KeysViewModel @Inject constructor(
         _uiState.update { it.copy(amberInstalled = AmberSigner.isInstalled(context)) }
     }
 
-    fun privateKeyHexForReveal(): String? = keyManager.getPrivateKeyHex()
+    suspend fun privateKeyHexForReveal(): String? = withContext(Dispatchers.IO) {
+        keyManager.getPrivateKeyHex(uiState.value.publicKeyHex)
+    }
 
     private fun buildState(): KeysUiState {
         val pubHex = keyManager.getPublicKeyHex()

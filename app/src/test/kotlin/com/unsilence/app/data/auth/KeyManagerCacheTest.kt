@@ -1,6 +1,6 @@
 package com.unsilence.app.data.auth
 
-import android.content.SharedPreferences
+import com.unsilence.app.data.storage.FakeSecretRecordStore
 import com.vitorpamplona.quartz.nip19Bech32.entities.NPub
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,62 +8,39 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.lang.reflect.Field
 
-/**
- * Verifies the pubkey caching contract in [KeyManager].
- *
- * KeyManager depends on EncryptedSharedPreferences (Android Keystore), so full
- * crypto integration requires instrumented testing. These tests bypass the
- * constructor and inject a stub SharedPreferences to verify cache invalidation.
- */
+
 class KeyManagerCacheTest {
-
-    private val cacheField: Field = KeyManager::class.java
-        .getDeclaredField("cachedPubKeyHex").apply { isAccessible = true }
+    private val stores = mutableMapOf<KeyManager, FakeSecretRecordStore>()
 
     private fun createKeyManager(commitSucceeds: Boolean = true): KeyManager {
-        // Allocate without constructor via Java's internal Unsafe
-        val unsafeClass = Class.forName("sun.misc.Unsafe")
-        val theUnsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
-        val allocMethod = unsafeClass.getMethod("allocateInstance", Class::class.java)
-        val km = allocMethod.invoke(theUnsafe, KeyManager::class.java) as KeyManager
-
-        // Inject stub prefs via the lazy delegate field
-        val prefsField = KeyManager::class.java.getDeclaredField("prefs\$delegate")
-        prefsField.isAccessible = true
-        prefsField.set(km, lazy<SharedPreferences> { StubSharedPreferences(commitSucceeds) })
-        return km
-    }
-
-    /** Reads back the (stub) SharedPreferences injected into [km] so tests can
-     *  assert raw marker state without going through crypto-deriving getters. */
-    @Suppress("UNCHECKED_CAST")
-    private fun prefsOf(km: KeyManager): SharedPreferences {
-        val f = KeyManager::class.java.getDeclaredField("prefs\$delegate").apply { isAccessible = true }
-        return (f.get(km) as Lazy<SharedPreferences>).value
+        val store = FakeSecretRecordStore(writable = commitSucceeds)
+        return KeyManager(store).also { stores[it] = store }
     }
 
     @Test
-    fun `getPublicKeyHex returns cached value without derivation`() {
+    fun `getPublicKeyHex reuses public state across repeated reads`() {
         val km = createKeyManager()
-        cacheField.set(km, "abc123")
-        assertEquals("abc123", km.getPublicKeyHex())
+        assertTrue(km.savePrivateKey("ab".repeat(32)))
+        val pubkey = km.getPublicKeyHex()
+        assertNotNull(pubkey)
+        val reads = stores.getValue(km).reads
+        assertEquals(pubkey, km.getPublicKeyHex())
+        assertTrue(km.hasKey())
+        assertEquals(reads, stores.getValue(km).reads)
     }
 
     @Test
-    fun `getPublicKeyHex returns null when no key stored and cache empty`() {
-        val km = createKeyManager()
-        assertNull(km.getPublicKeyHex())
-        assertNull(cacheField.get(km))
+    fun `getPublicKeyHex returns null when no key stored`() {
+        assertNull(createKeyManager().getPublicKeyHex())
     }
 
     @Test
-    fun `savePrivateKey invalidates cache`() {
+    fun `savePrivateKey replaces the cached public key`() {
         val km = createKeyManager()
-        cacheField.set(km, "should-be-cleared")
-        km.savePrivateKey("a".repeat(64))
-        assertNull("Cache must be invalidated after savePrivateKey", cacheField.get(km))
+        km.saveAmberLogin("bb".repeat(32))
+        km.savePrivateKey("aa".repeat(32))
+        assertTrue(km.getPublicKeyHex() != null && km.getPublicKeyHex() != "bb".repeat(32))
     }
 
     @Test
@@ -83,6 +60,22 @@ class KeyManagerCacheTest {
     }
 
     @Test
+    fun `failed import cannot bootstrap a session`() {
+        val km = createKeyManager(commitSucceeds = false)
+        assertFalse(km.importKey("23".repeat(32)))
+        assertFalse(km.hasKey())
+        assertNull(km.getPrivateKeyHex())
+    }
+
+    @Test
+    fun `failed identity creation cannot complete onboarding`() {
+        val km = createKeyManager(commitSucceeds = false)
+        assertNull(km.generateNewKey())
+        assertFalse(km.hasKey())
+        assertFalse(km.isGraphOnboardingPending())
+    }
+
+    @Test
     fun `invalid import leaves the stored key unchanged`() {
         val km = createKeyManager()
         val key = "a".repeat(64)
@@ -95,25 +88,10 @@ class KeyManagerCacheTest {
     @Test
     fun `clear invalidates cache`() {
         val km = createKeyManager()
-        cacheField.set(km, "should-be-cleared")
-        km.clear()
-        assertNull("Cache must be invalidated after clear", cacheField.get(km))
+        km.saveAmberLogin("bb".repeat(32))
+        assertTrue(km.clear())
+        assertNull(km.getPublicKeyHex())
     }
-
-    // ── Cross-mode marker hygiene ──────────────────────────────────────────
-    // A prior session's signer markers must not survive a key save, or the
-    // resolved identity (isAmberMode / getPublicKeyHex / getPrivateKeyHex) is
-    // wrong. State is seeded via the real save* APIs (not raw prefs).
-    //
-    // These assert on the markers only (isAmberMode, getPrivateKeyHex, the raw
-    // pub_hex pref) — NOT on secp256k1 pubkey derivation, which is a Quartz crypto
-    // class compiled for a newer JDK than the JDK-17 unit-test runtime (documented
-    // JDK-mismatch test debt; getPublicKeyHex() in internal mode would throw
-    // UnsupportedClassVersionError here). The derivation/identity path is covered by
-    // device regression. generateNewKey() is intentionally untested here for the
-    // same reason — it calls KeyPair() (crypto) before its pref write, so it can't
-    // run under JDK 17. It uses the identical .remove(KEY_PUB_HEX)/.remove(
-    // KEY_SIGNER_TYPE) pattern proven by `savePrivateKey clears stale Amber markers`.
 
     @Test
     fun `savePrivateKey clears stale Amber markers`() {
@@ -128,7 +106,7 @@ class KeyManagerCacheTest {
         assertEquals("new private key stored", "a".repeat(64), km.getPrivateKeyHex())
         assertNull(
             "stale Amber pubkey must be removed (else internal mode could surface it)",
-            prefsOf(km).getString("pub_hex", null),
+            stores.getValue(km).values["pub_hex"],
         )
     }
 
@@ -163,13 +141,13 @@ class KeyManagerCacheTest {
         val km = createKeyManager()
         km.savePrivateKey("12".repeat(32))
         km.completeGraphOnboarding(hasFollows = false)
-        val before = prefsOf(km).all
+        val before = stores.getValue(km).values
         val npub = NPub.create("ab".repeat(32))
         val brokenChecksum = npub.dropLast(1) + if (npub.last() == 'q') 'p' else 'q'
         for (input in listOf("", "01", "g".repeat(64), "０".repeat(64), "npub1invalid",
             brokenChecksum, npub + ".", npub.replaceFirst("npub", "NPub"), NPub.create("ab"))) {
             assertFalse(km.saveAmberLogin(input))
-            assertEquals(before, prefsOf(km).all)
+            assertEquals(before, stores.getValue(km).values)
         }
     }
 
@@ -186,9 +164,9 @@ class KeyManagerCacheTest {
         val km = createKeyManager()
         assertTrue(km.importKey("34".repeat(32)))
         km.completeGraphOnboarding(hasFollows = false)
-        val before = prefsOf(km).all
+        val before = stores.getValue(km).values
         assertFalse(km.signInWithAmber("12".repeat(32)))
-        assertEquals(before, prefsOf(km).all)
+        assertEquals(before, stores.getValue(km).values)
     }
 
     @Test
@@ -210,37 +188,5 @@ class KeyManagerCacheTest {
         km.completeGraphOnboarding(hasFollows = true)
         assertFalse(km.isGraphKnownEmpty())
         assertTrue(km.isGraphOnboardingCompleted())
-    }
-
-    /** Minimal SharedPreferences stub — all reads return null/false/0. */
-    private class StubSharedPreferences(private val commitSucceeds: Boolean) : SharedPreferences {
-        private val data = mutableMapOf<String, Any?>()
-        override fun getString(key: String?, defValue: String?) = data[key] as? String ?: defValue
-        override fun contains(key: String?) = data.containsKey(key)
-        override fun getAll(): Map<String, *> = data.toMap()
-        override fun getInt(key: String?, defValue: Int) = defValue
-        override fun getLong(key: String?, defValue: Long) = defValue
-        override fun getFloat(key: String?, defValue: Float) = defValue
-        override fun getBoolean(key: String?, defValue: Boolean) = data[key] as? Boolean ?: defValue
-        override fun getStringSet(key: String?, dv: MutableSet<String>?) = dv
-        override fun edit(): SharedPreferences.Editor = StubEditor(data, commitSucceeds)
-        override fun registerOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
-        override fun unregisterOnSharedPreferenceChangeListener(l: SharedPreferences.OnSharedPreferenceChangeListener?) {}
-    }
-
-    private class StubEditor(
-        private val data: MutableMap<String, Any?>,
-        private val commitSucceeds: Boolean,
-    ) : SharedPreferences.Editor {
-        override fun putString(key: String?, value: String?) = apply { data[key!!] = value }
-        override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { data[key!!] = values }
-        override fun putInt(key: String?, value: Int) = apply { data[key!!] = value }
-        override fun putLong(key: String?, value: Long) = apply { data[key!!] = value }
-        override fun putFloat(key: String?, value: Float) = apply { data[key!!] = value }
-        override fun putBoolean(key: String?, value: Boolean) = apply { data[key!!] = value }
-        override fun remove(key: String?) = apply { data.remove(key) }
-        override fun clear() = apply { data.clear() }
-        override fun commit() = commitSucceeds
-        override fun apply() {}
     }
 }

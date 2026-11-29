@@ -155,7 +155,7 @@ dependencies {
     implementation(libs.media3.datasource.okhttp)
 
     // Other
-    implementation(libs.security.crypto)    // NWC key storage (Android Keystore)
+    implementation(libs.security.crypto)    // Compatibility reader for legacy encrypted preferences
     implementation(libs.splashscreen)
     // Explicit for sideloaded/F-Droid builds; do not rely on a transitive edge.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")

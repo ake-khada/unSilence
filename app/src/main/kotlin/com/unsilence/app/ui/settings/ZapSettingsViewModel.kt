@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 @HiltViewModel
@@ -23,6 +25,7 @@ class ZapSettingsViewModel @Inject constructor(
 
     val preferences: StateFlow<ZapPreferences> = zapPreferencesStore.state
 
+    private val owner = nwcManager.activeOwner
     val walletState = nwcManager.walletState
 
     val balanceSats = nwcManager.cachedBalanceMsats
@@ -45,13 +48,13 @@ class ZapSettingsViewModel @Inject constructor(
         }
     }
 
-    fun saveNwcUri(uri: String): Boolean {
-        val saved = nwcManager.save(uri)
+    suspend fun saveNwcUri(uri: String, replaceUnreadable: Boolean): Boolean {
+        val saved = withContext(Dispatchers.IO) { nwcManager.save(uri, owner, replaceUnreadable) }
         if (saved) refreshBalance()
         return saved
     }
 
-    fun disconnectWallet() {
-        nwcManager.clear()
+    suspend fun disconnectWallet(): Boolean = withContext(Dispatchers.IO) {
+        nwcManager.clear(owner)
     }
 }

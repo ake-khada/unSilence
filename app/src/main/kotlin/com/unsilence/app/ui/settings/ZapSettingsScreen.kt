@@ -64,6 +64,8 @@ import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 
 private const val PRESET_SAVE_DEBOUNCE_MS = 350L
 
@@ -76,6 +78,8 @@ fun ZapSettingsScreen(
     rememberWriteAwareDismiss(vm.pendingEdits, navigationOwnsBack, onDismiss)
     val showSnackbar = LocalShowSnackbar.current
     val state by vm.preferences.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var walletBusy by remember { mutableStateOf(false) }
     val wallet by vm.walletState.collectAsStateWithLifecycle()
     val balanceSats by vm.balanceSats.collectAsStateWithLifecycle()
     var showConnectWallet by remember { mutableStateOf(false) }
@@ -108,6 +112,7 @@ fun ZapSettingsScreen(
         }
 
         SectionLabel("Wallet")
+        if (wallet.storageUnavailable) HelperText("The saved connection could not be read. Connecting a wallet will replace it.")
         WalletCard(
             connected = wallet.isConfigured,
             label = wallet.relayLabel,
@@ -156,10 +161,18 @@ fun ZapSettingsScreen(
     if (showConnectWallet) {
         ConnectWalletDialog(
             onConnect = { uri ->
-                if (vm.saveNwcUri(uri)) {
-                    showSnackbar("Wallet connected")
+                if (!walletBusy) {
+                    walletBusy = true
+                    val replace = wallet.storageUnavailable
+                    scope.launch {
+                        try {
+                            if (vm.saveNwcUri(uri, replace)) {
+                                showConnectWallet = false
+                                showSnackbar("Wallet connected")
+                            } else showSnackbar("Couldn’t save the wallet connection. Check the URI and try again.")
+                        } finally { walletBusy = false }
+                    }
                 }
-                showConnectWallet = false
             },
             onDismiss = { showConnectWallet = false },
         )
@@ -172,9 +185,14 @@ fun ZapSettingsScreen(
             title = { Text("Disconnect wallet", color = Color.White) },
             text = { Text("One-tap zaps will stop working until you reconnect.", color = TextSecondary) },
             confirmButton = {
-                TextButton(onClick = {
-                    vm.disconnectWallet()
-                    showConfirmDisconnect = false
+                TextButton(enabled = !walletBusy, onClick = {
+                    walletBusy = true
+                    scope.launch {
+                        try {
+                            if (vm.disconnectWallet()) showConfirmDisconnect = false
+                            else showSnackbar("Couldn’t disconnect the wallet. Try again.")
+                        } finally { walletBusy = false }
+                    }
                 }) { Text("Disconnect", color = Like) }
             },
             dismissButton = {

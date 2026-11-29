@@ -17,7 +17,7 @@ import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.hasValidCanonicalSignature
 import com.unsilence.app.data.relay.stubTimelineServiceProvider
 import com.unsilence.app.data.relay.toNostrEvent
-import com.unsilence.app.data.wallet.FakeSharedPreferences
+import com.unsilence.app.data.storage.FakeSecretRecordStore
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -40,10 +40,7 @@ import org.junit.Test
 
 class BackgroundSigningOwnerTest {
     private val context = object : ContextWrapper(null) {}
-    private val keys = KeyManager(context).also {
-        KeyManager::class.java.getDeclaredField("prefs\$delegate").apply { isAccessible = true }
-            .set(it, lazyOf(FakeSharedPreferences()))
-    }
+    private val keys = KeyManager(FakeSecretRecordStore())
     private val signing = SigningManager(keys, object : ContentResolver(context) {})
     private val memory = MemoryEventStore(keys, stubTimelineServiceProvider())
     private val sent = mutableListOf<Pair<EventDto, List<String>>>()

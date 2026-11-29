@@ -1540,7 +1540,7 @@ class FeedViewModel @Inject constructor(
 
     // ── Mute / Report actions ──────────────────────────────────────────────
 
-    fun muteUser(pubkey: String): MuteResult = muteListRepository.muteUser(pubkey)
+    suspend fun muteUser(pubkey: String): MuteResult = muteListRepository.muteUser(pubkey)
 
     fun reportEvent(eventId: String, authorPubkey: String, type: ReportType) =
         reportRepository.reportEvent(eventId, authorPubkey, type)

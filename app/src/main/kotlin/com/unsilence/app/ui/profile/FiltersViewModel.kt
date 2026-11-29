@@ -68,12 +68,12 @@ class FiltersViewModel @Inject constructor(
 
     fun getProfile(pubkey: String): UserEntity? = memoryEventStore.getUserEntity(pubkey)
 
-    fun unmuteUser(pubkey: String): MuteResult = muteListRepository.unmuteUser(pubkey)
+    suspend fun unmuteUser(pubkey: String): MuteResult = muteListRepository.unmuteUser(pubkey)
 
-    fun muteWord(word: String): MuteResult = muteListRepository.muteWord(word)
-    fun unmuteWord(word: String): MuteResult = muteListRepository.unmuteWord(word)
-    fun muteHashtag(tag: String): MuteResult = muteListRepository.muteHashtag(tag)
-    fun unmuteHashtag(tag: String): MuteResult = muteListRepository.unmuteHashtag(tag)
+    suspend fun muteWord(word: String): MuteResult = muteListRepository.muteWord(word)
+    suspend fun unmuteWord(word: String): MuteResult = muteListRepository.unmuteWord(word)
+    suspend fun muteHashtag(tag: String): MuteResult = muteListRepository.muteHashtag(tag)
+    suspend fun unmuteHashtag(tag: String): MuteResult = muteListRepository.unmuteHashtag(tag)
 
     fun setSensitiveContentMode(mode: SensitiveContentMode) {
         pendingEdits.launch { relayPreferencesStore.setSensitiveContentMode(mode) }

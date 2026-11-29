@@ -1,8 +1,8 @@
 package com.unsilence.app.data.auth
 
 import android.content.Context
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.unsilence.app.data.storage.DeviceSecretRecordStore
+import com.unsilence.app.data.storage.SecretRecordStore
 import com.vitorpamplona.quartz.nip01Core.core.toHexKey
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
@@ -54,174 +54,118 @@ interface MuteKeyProvider {
 }
 
 @Singleton
-class KeyManager @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : MuteKeyProvider {
-    /** Cached derived pubkey — avoids secp256k1 math on every getPublicKeyHex() call. */
-    @Volatile private var cachedPubKeyHex: String? = null
+class KeyManager internal constructor(private val storage: SecretRecordStore) : MuteKeyProvider {
+    @Inject constructor(@ApplicationContext context: Context) :
+        this(DeviceSecretRecordStore.open(context, PREFS_FILE))
 
-    private val prefs by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_FILE,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
-    }
+    private data class PublicState(val pubkey: String?, val amber: Boolean, val pending: Boolean,
+        val completed: Boolean, val knownEmpty: Boolean)
 
-    /** True when logged in via Amber (pubkey only — no private key stored). */
-    override val isAmberMode: Boolean
-        get() = prefs.getString(KEY_SIGNER_TYPE, null) == SIGNER_AMBER
+    private var publicState: PublicState? = null
+    private var generation = -1L
+    private var unreadable = false
 
-    /** Returns true if the user is logged in (either internal key or Amber). */
-    fun hasKey(): Boolean = prefs.contains(KEY_PRIV_HEX) || prefs.contains(KEY_PUB_HEX)
-
-    /** True only for an identity created in unSilence whose graph step is unfinished. */
-    fun isGraphOnboardingPending(): Boolean =
-        prefs.getBoolean(KEY_GRAPH_ONBOARDING_PENDING, false)
-
-    fun isGraphKnownEmpty(): Boolean = prefs.getBoolean(KEY_GRAPH_KNOWN_EMPTY, false)
-    fun isGraphOnboardingCompleted(): Boolean =
-        prefs.getBoolean(KEY_GRAPH_ONBOARDING_COMPLETED, false)
-
-    fun completeGraphOnboarding(hasFollows: Boolean) {
-        prefs.edit()
-            .remove(KEY_GRAPH_ONBOARDING_PENDING)
-            .putBoolean(KEY_GRAPH_ONBOARDING_COMPLETED, true)
-            .apply {
-                if (hasFollows) remove(KEY_GRAPH_KNOWN_EMPTY)
-                else putBoolean(KEY_GRAPH_KNOWN_EMPTY, true)
+    private fun state(values: Map<String, String>): PublicState {
+        val secret = values[KEY_PRIV_HEX]
+        val amber = values[KEY_SIGNER_TYPE] == SIGNER_AMBER
+        val publicKey = if (amber) {
+            requireNotNull(normalizeAmberPubkey(values.getValue(KEY_PUB_HEX)))
+        } else {
+            secret?.let {
+                require(isValidPrivateKeyScalar(it))
+                KeyPair(privKey = it.hexToByteArray()).pubKey.toHexKey()
             }
-            .apply()
-    }
-
-    /** Returns the stored private key as a 64-char lowercase hex string, or null. Null in Amber mode. */
-    override fun getPrivateKeyHex(): String? = prefs.getString(KEY_PRIV_HEX, null)
-
-    /** Returns the public key hex: derived from privkey for internal mode, or stored directly for Amber. */
-    fun getPublicKeyHex(): String? {
-        if (isAmberMode) return prefs.getString(KEY_PUB_HEX, null)
-        cachedPubKeyHex?.let { return it }
-        val privHex = getPrivateKeyHex() ?: return null
-        return KeyPair(privKey = privHex.hexToByteArray()).pubKey.toHexKey()
-            .also { cachedPubKeyHex = it }
-    }
-
-    /**
-     * Stores a private key (hex). Derives and caches nothing — pubkey is derived on demand.
-     * Overwrites any existing key; returns whether the encrypted preferences were committed.
-     */
-    fun savePrivateKey(hexKey: String): Boolean {
-        require(isValidPrivateKeyScalar(hexKey)) {
-            "Private key must be a valid 32-byte secp256k1 scalar"
         }
-        cachedPubKeyHex = null
-        // Establish a clean internal-signer state: remove any Amber markers from a
-        // prior session, else isAmberMode stays true and getPublicKeyHex() returns
-        // the OLD Amber pubkey instead of deriving from this key. commit() (not
-        // apply()) — bootstrap reads auth state immediately after and it must
-        // survive process death.
-        return prefs.edit()
-            .putString(KEY_PRIV_HEX, hexKey.lowercase())
-            .remove(KEY_PUB_HEX)
-            .remove(KEY_SIGNER_TYPE)
-            .remove(KEY_GRAPH_ONBOARDING_PENDING)
-            .remove(KEY_GRAPH_ONBOARDING_COMPLETED)
-            .remove(KEY_GRAPH_KNOWN_EMPTY)
-            .commit()
+        return PublicState(publicKey, amber, values[KEY_GRAPH_ONBOARDING_PENDING].toBoolean(),
+            values[KEY_GRAPH_ONBOARDING_COMPLETED].toBoolean(), values[KEY_GRAPH_KNOWN_EMPTY].toBoolean())
     }
 
-    /**
-     * Generates a fresh secp256k1 keypair via Quartz, persists the private key,
-     * and returns the public key hex.
-     */
-    fun generateNewKey(): String {
-        val keyPair = KeyPair()  // no args → Nip01.privKeyCreate() + pubKeyCreate()
-        cachedPubKeyHex = null
-        // Clean internal-signer state — drop any prior Amber markers (see savePrivateKey).
-        prefs.edit()
-            .putString(KEY_PRIV_HEX, keyPair.privKey!!.toHexKey())
-            .remove(KEY_PUB_HEX)
-            .remove(KEY_SIGNER_TYPE)
-            .putBoolean(KEY_GRAPH_ONBOARDING_PENDING, true)
-            .remove(KEY_GRAPH_ONBOARDING_COMPLETED)
-            .remove(KEY_GRAPH_KNOWN_EMPTY)
-            .commit()
-        val pubHex = keyPair.pubKey.toHexKey()
-        cachedPubKeyHex = pubHex
-        return pubHex
-    }
-
-    /**
-     * Accepts either a 64-char hex private key or an nsec1… bech32 string.
-     * Returns true only after a valid key is committed; false for invalid input or a failed save.
-     */
-    fun importKey(input: String): Boolean {
-        val trimmed = input.trim()
-        val hexKey: String? = when {
-            // Raw hex — 64 lowercase/uppercase hex chars
-            trimmed.length == 64 && trimmed.all(Char::isHexDigit) ->
-                trimmed.lowercase()
-            // nsec1… bech32 — let Quartz decode it
-            trimmed.startsWith("nsec1", ignoreCase = true) -> {
-                val parsed = Nip19Parser.uriToRoute(trimmed)
-                (parsed?.entity as? NSec)?.hex
+    private fun readState(): PublicState? = synchronized(storage) {
+        if (generation != storage.generation || (publicState == null && !unreadable)) {
+            try {
+                publicState = state(storage.read())
+                unreadable = false
+            } catch (_: Exception) {
+                publicState = null
+                unreadable = true
             }
+            generation = storage.generation
+        }
+        publicState
+    }
+
+    fun retryRead() = synchronized(storage) { generation = -1L; readState() != null }
+    fun isStorageUnreadable() = readState() == null
+    override val isAmberMode: Boolean get() = readState()?.amber == true
+    fun hasKey(): Boolean = getPublicKeyHex() != null
+    fun isGraphOnboardingPending() = readState()?.pending == true
+    fun isGraphKnownEmpty() = readState()?.knownEmpty == true
+    fun isGraphOnboardingCompleted() = readState()?.completed == true
+    fun getPublicKeyHex(): String? = readState()?.pubkey
+    override fun getPrivateKeyHex(): String? = getPrivateKeyHex(getPublicKeyHex())
+    internal fun getPrivateKeyHex(expectedPubkey: String?): String? = synchronized(storage) {
+        if (expectedPubkey == null || readState()?.let { it.pubkey == expectedPubkey && !it.amber } != true) return null
+        try { storage.read()[KEY_PRIV_HEX] } catch (_: Exception) { null }
+    }
+
+    private fun persist(values: Map<String, String>, replaceUnreadable: Boolean = false): Boolean {
+        if (readState() == null && !replaceUnreadable) return false
+        return try {
+            val next = state(values)
+            storage.write(values, replaceUnreadable && unreadable)
+            publicState = next
+            generation = storage.generation
+            unreadable = false
+            true
+        } catch (_: Exception) { false }
+    }
+
+    fun completeGraphOnboarding(hasFollows: Boolean, expectedOwner: String? = getPublicKeyHex()): Boolean = synchronized(storage) {
+        if (getPublicKeyHex() != expectedOwner || unreadable) return false
+        try {
+            val values = storage.read().toMutableMap()
+            values.remove(KEY_GRAPH_ONBOARDING_PENDING)
+            values[KEY_GRAPH_ONBOARDING_COMPLETED] = "true"
+            if (hasFollows) values.remove(KEY_GRAPH_KNOWN_EMPTY) else values[KEY_GRAPH_KNOWN_EMPTY] = "true"
+            persist(values)
+        } catch (_: Exception) { false }
+    }
+
+    fun savePrivateKey(hexKey: String): Boolean = synchronized(storage) {
+        require(isValidPrivateKeyScalar(hexKey))
+        persist(mapOf(KEY_PRIV_HEX to hexKey.lowercase()))
+    }
+
+    fun generateNewKey(): String? = synchronized(storage) {
+        if (readState()?.pubkey != null || unreadable) return null
+        val key = KeyPair()
+        if (persist(mapOf(KEY_PRIV_HEX to key.privKey!!.toHexKey(), KEY_GRAPH_ONBOARDING_PENDING to "true")))
+            publicState?.pubkey else null
+    }
+
+    /** A replacement is permitted only from the explicit unreadable-storage recovery action. */
+    fun importKey(input: String, replaceUnreadable: Boolean = false): Boolean = synchronized(storage) {
+        if (readState()?.pubkey != null) return false
+        val trimmed = input.trim()
+        val hex = when {
+            trimmed.length == 64 -> trimmed.lowercase()
+            trimmed.startsWith("nsec1", ignoreCase = true) -> (Nip19Parser.uriToRoute(trimmed)?.entity as? NSec)?.hex
             else -> null
         }
-        // Quartz normally returns canonical hex for nsec, but validate the decoded
-        // value instead of trusting that implementation detail. The helper is
-        // deliberately non-throwing for malformed decoder output.
-        if (hexKey == null || !isValidPrivateKeyScalar(hexKey)) return false
-        return savePrivateKey(hexKey)
+        if (hex == null || !isValidPrivateKeyScalar(hex)) return false
+        persist(mapOf(KEY_PRIV_HEX to hex), replaceUnreadable)
     }
 
-    /** Finish a signed-out onboarding request. A late result cannot replace an active account. */
-    fun signInWithAmber(pubkey: String): Boolean {
-        try {
-            if (hasKey()) return false
-            if (saveAmberLogin(pubkey)) return true
-            // Even a failed disk commit changes SharedPreferences in memory. Bootstrap reads
-            // hasKey() when the activity reopens, so restore the signed-out state here.
-            clear()
-        } catch (_: Exception) {
-            // The encrypted store can also be unavailable during lookup or cleanup.
-        }
-        return false
-    }
-
-    internal fun saveAmberLogin(pubkey: String): Boolean {
+    fun signInWithAmber(pubkey: String, replaceUnreadable: Boolean = false): Boolean = synchronized(storage) {
+        if (hasKey()) return false
         val hex = normalizeAmberPubkey(pubkey) ?: return false
-        cachedPubKeyHex = null
-        return try {
-            prefs.edit()
-                .putString(KEY_PUB_HEX, hex)
-                .putString(KEY_SIGNER_TYPE, SIGNER_AMBER)
-                .remove(KEY_PRIV_HEX)
-                .remove(KEY_GRAPH_ONBOARDING_PENDING)
-                .remove(KEY_GRAPH_ONBOARDING_COMPLETED)
-                .remove(KEY_GRAPH_KNOWN_EMPTY)
-                .commit()
-        } catch (_: Exception) {
-            false
-        }
+        persist(mapOf(KEY_PUB_HEX to hex, KEY_SIGNER_TYPE to SIGNER_AMBER), replaceUnreadable)
     }
 
-    /** Removes all stored credentials (logout). Uses commit() so the write is
-     *  guaranteed to flush to disk before exitProcess(0) kills the process. */
-    fun clear() {
-        cachedPubKeyHex = null
-        prefs.edit()
-            .remove(KEY_PRIV_HEX)
-            .remove(KEY_PUB_HEX)
-            .remove(KEY_SIGNER_TYPE)
-            .remove(KEY_GRAPH_ONBOARDING_PENDING)
-            .remove(KEY_GRAPH_ONBOARDING_COMPLETED)
-            .remove(KEY_GRAPH_KNOWN_EMPTY)
-            .commit()
+    internal fun saveAmberLogin(pubkey: String): Boolean = synchronized(storage) {
+        val hex = normalizeAmberPubkey(pubkey) ?: return false
+        persist(mapOf(KEY_PUB_HEX to hex, KEY_SIGNER_TYPE to SIGNER_AMBER))
     }
+
+    fun clear(): Boolean = synchronized(storage) { persist(emptyMap()) }
 }
