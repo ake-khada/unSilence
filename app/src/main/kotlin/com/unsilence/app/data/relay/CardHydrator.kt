@@ -308,6 +308,7 @@ class CardHydrator @Inject constructor(
         maxOgFetches: Int = 2,
         maxVideoThumbnails: Int = 8,
         maxProfileFetches: Int = 16,
+        fromFeed: Boolean = false,
         maxReferenceFetches: Int = 4,
         maxArticleFetches: Int = 2,
         quotedMediaPolicy: () -> QuotedMediaPolicy = { QuotedMediaPolicy() },
@@ -402,7 +403,7 @@ class CardHydrator @Inject constructor(
             val pubkeys = batch.map { it.key }
             val hintsByPubkey = batch.associate { it.key to it.value }
             backfillScope.launch {
-                userRepository.fetchMissingProfiles(pubkeys, hintsByPubkey)
+                userRepository.fetchMissingProfiles(pubkeys, hintsByPubkey, fromFeed)
             }
         }
 

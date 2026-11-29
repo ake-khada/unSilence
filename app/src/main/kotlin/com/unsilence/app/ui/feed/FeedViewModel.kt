@@ -753,6 +753,7 @@ class FeedViewModel @Inject constructor(
             events = warmRows,
             cardWidthPx = viewport.cardWidthPx,
             maxRows = ASSET_WARM_MAX_ROWS,
+            fromFeed = true,
             maxImagePrefetches = ASSET_WARM_IMAGE_CAP,
             maxOgFetches = ASSET_WARM_OG_CAP,
             quotedMediaPolicy = { _filter.value.quotedMediaPolicy() },

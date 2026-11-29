@@ -59,7 +59,7 @@ class AvatarMirrorDecodeTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val recovery = AvatarRecovery(Lazy { store }, InitGate().apply { beginSession("fixture") }, client)
         val loader = ImageLoader.Builder(context).diskCache(null).components {
-            add(NetworkFetcher.Factory(networkClient = { AvatarNetworkClient(primary, recovery::recover) }))
+            add(NetworkFetcher.Factory(networkClient = { AvatarNetworkClient(primary, recover = recovery::recover) }))
             add(DirectBufferAnimatedImageDecoderFactory())
         }.build()
         try {

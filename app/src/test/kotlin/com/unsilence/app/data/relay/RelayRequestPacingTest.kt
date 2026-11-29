@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.unsilence.app.data.auth.*
+import com.unsilence.app.data.blossom.FeedAvatarFailures
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.network.Nip05VerificationCacheEntry
@@ -186,6 +187,48 @@ class RelayRequestPacingTest {
                 assertEquals("visit $visit", expected, withTimeout(10_000) { f.pool.fetchOpenedProfile(pubkey) })
                 f.until { f.requests.size >= expected.size * (visit + 1) }
                 assertEquals(expected.associateWith { visit + 1 }, f.requests.groupingBy { it.first }.eachCount())
+            }
+        }
+    }
+
+    @Test fun `a dead picture traverses the usual relay phases only for an admitted feed author`() = runBlocking {
+        Fixture(bridgeLoopback = true).use { f ->
+            val locality = "wss://card.test"
+            val indexer = "wss://index.test"
+            val outbox = "wss://author.test"
+            val old = "https://images.test/deleted.jpg"
+            val fresh = "https://images.test/replacement.jpg"
+            f.preferences.setIndexerUrls(listOf(indexer))
+            f.preferences.indexerRelayUrlsFlow().first { it == listOf(indexer) }
+            val crypto = ZapCryptoTestFixture()
+            val author = crypto.sender.pubkey
+            val stale = crypto.signedEvent(crypto.sender, 0, emptyList(), """{"picture":"$old"}""", createdAt = 100)
+            val replacement = crypto.signedEvent(crypto.sender, 0, emptyList(), """{"picture":"$fresh"}""", createdAt = 101)
+            f.store.insert(stale.toNostrEvent(locality))
+            val routes = crypto.signedEvent(crypto.sender, 10002, listOf(listOf("r", outbox, "write")), "")
+            f.store.insert(routes.toNostrEvent(outbox))
+            f.remote[locality] = listOf(stale)
+            f.remote[indexer] = listOf(stale)
+            f.remote[outbox] = listOf(replacement)
+            f.processor.start()
+            val failures = FeedAvatarFailures()
+            val resolver = ProfileResolver(f.store, Lazy { f.pool }, failures)
+            val hints = mapOf(author to listOf(locality))
+            try {
+                failures.session.recordGone(author, old)
+                resolver.requestMissing(listOf(author), hints, fromFeed = false)
+                assertTrue("A non-feed lookup of a fresh populated profile stays idle",
+                    (field(resolver, "queued") as Set<*>).isEmpty())
+                resolver.requestMissing(listOf(author), hints, fromFeed = true)
+                f.until { f.store.getUserEntity(author)?.picture == fresh }
+                assertEquals(listOf(locality, indexer, outbox), f.requests.map { it.first })
+                assertNull(failures.session.eligiblePicture(author))
+                failures.session.recordGone(author, fresh)
+                resolver.requestMissing(listOf(author), hints, fromFeed = true)
+                assertTrue((field(resolver, "queued") as Set<*>).isEmpty())
+            } finally {
+                resolver.clear()
+                (field(resolver, "scope") as CoroutineScope).cancel()
             }
         }
     }

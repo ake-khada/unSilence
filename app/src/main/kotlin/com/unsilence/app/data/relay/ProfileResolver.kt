@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import android.util.Log
+import com.unsilence.app.data.blossom.FeedAvatarFailures
 import com.unsilence.app.data.memory.MemoryEventStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,6 +34,7 @@ private const val TAG = "ProfileResolver"
 class ProfileResolver @Inject constructor(
     private val memoryEventStore: MemoryEventStore,
     private val relayPool: dagger.Lazy<RelayPool>,
+    private val avatarFailures: FeedAvatarFailures = FeedAvatarFailures(),
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -41,6 +43,7 @@ class ProfileResolver @Inject constructor(
     /** Pubkeys already waiting in the batch channel. Prevents repeated card
      *  recompositions from filling the queue with duplicate work. */
     private val queued: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val pendingAvatarRepairs = ConcurrentHashMap<String, FeedAvatarFailures.Window>()
     private val pendingRelayHints = ConcurrentHashMap<String, List<String>>()
 
     private var requestChannel = Channel<String>(capacity = Channel.UNLIMITED)
@@ -81,6 +84,7 @@ class ProfileResolver @Inject constructor(
         pubkeys: List<String>,
         relayHintsByPubkey: Map<String, List<String>> = emptyMap(),
     ) {
+        if (pubkeys.isEmpty()) return
         startInternal()
         for (pk in pubkeys) {
             val hints = relayHintsByPubkey[pk].orEmpty()
@@ -135,6 +139,22 @@ class ProfileResolver @Inject constructor(
         }
     }
 
+    /** Only the normal feed warm pass can extend a lookup for a populated picture. */
+    internal fun requestMissing(pubkeys: List<String>, hints: Map<String, List<String>>, fromFeed: Boolean) {
+        val ordinary = filterUnresolved(pubkeys.toSet())
+        if (!fromFeed) {
+            request(ordinary.toList(), hints)
+            return
+        }
+        val session = avatarFailures.session
+        val candidates = pubkeys.filter { pk ->
+            val failed = session.eligiblePicture(pk) ?: return@filter false
+            failed == memoryEventStore.getUserEntity(pk)?.picture
+        }
+        candidates.forEach { pendingAvatarRepairs[it] = session }
+        request((ordinary + candidates).toList(), hints)
+    }
+
     /** Cancel work, drain queued requests, clear caches. Called on logout. */
     @Synchronized
     fun clear() {
@@ -148,6 +168,8 @@ class ProfileResolver @Inject constructor(
         inFlight.clear()
         queued.clear()
         pendingRelayHints.clear()
+        pendingAvatarRepairs.clear()
+        avatarFailures.clear()
         Log.d(TAG, "Cleared: jobs cancelled, channel reset, in-flight cleared")
     }
 
@@ -183,6 +205,7 @@ class ProfileResolver @Inject constructor(
                 batch.forEach { pubkey ->
                     queued.remove(pubkey)
                     pendingRelayHints.remove(pubkey)
+                    pendingAvatarRepairs.remove(pubkey)
                 }
             }
         }
@@ -203,23 +226,15 @@ class ProfileResolver @Inject constructor(
         }
         if (notInFlight.isEmpty()) return
 
-        // 2. MemoryEventStore staleness check — skip profiles cached locally within 6 hours
-        //    Profiles with no picture get a shorter 1-hour retry window
-        val staleThreshold = now - STALE_THRESHOLD_SECONDS * 1000
-        val noPictureThreshold = now - 3600_000L
-        val toFetch = mutableListOf<String>()
+        val ordinary = filterUnresolved(notInFlight.toSet())
+        val session = avatarFailures.session
+        val failedPictures = mutableMapOf<String, String>()
         for (pk in notInFlight) {
-            val lastUpdated = memoryEventStore.getProfileLastUpdated(pk)
-            if (lastUpdated < staleThreshold) {
-                toFetch.add(pk)
-            } else {
-                val user = memoryEventStore.getUserEntity(pk)
-                if (user == null || (profileMissingPicture(user) && lastUpdated < noPictureThreshold)) {
-                    toFetch.add(pk)
-                }
-            }
+            if (pendingAvatarRepairs[pk] !== session) continue
+            val failed = session.eligiblePicture(pk) ?: continue
+            if (memoryEventStore.getUserEntity(pk)?.picture == failed) failedPictures[pk] = failed
         }
-
+        val toFetch = notInFlight.filter { it in ordinary || it in failedPictures }
         if (toFetch.isEmpty()) {
             Log.d(TAG, "Batch ${pubkeys.size} → all fresh, skipping")
             return
@@ -230,8 +245,11 @@ class ProfileResolver @Inject constructor(
 
         val windowStr = if (windowMs >= 0) " collected in ${windowMs}ms" else ""
         Log.d(TAG, "Batch ${pubkeys.size}$windowStr → ${toFetch.size} to fetch (${pubkeys.size - toFetch.size} fresh/in-flight)")
-        relayPool.get().fetchProfiles(
+        relayPool.get().fetchWarmProfiles(
             pubkeys = toFetch,
+            ordinary = ordinary,
+            failedPictures = failedPictures,
+            failures = session,
             maxRelays = maxRelays,
             relayHintsByPubkey = relayHintsByPubkey.filterKeys(toFetch.toSet()::contains),
         )

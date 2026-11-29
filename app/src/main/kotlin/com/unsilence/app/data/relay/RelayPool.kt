@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import android.util.Log
+import com.unsilence.app.data.blossom.FeedAvatarFailures
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -4307,6 +4308,26 @@ class RelayPool @Inject constructor(
         startProfileFetch(pubkeys, maxRelays, relayHintsByPubkey)
     }
 
+    internal fun fetchWarmProfiles(
+        pubkeys: List<String>,
+        maxRelays: Int,
+        relayHintsByPubkey: Map<String, List<String>>,
+        ordinary: Set<String>,
+        failedPictures: Map<String, String>,
+        failures: FeedAvatarFailures.Window,
+    ) {
+        if (failedPictures.isEmpty()) {
+            fetchProfiles(pubkeys, maxRelays, relayHintsByPubkey)
+            return
+        }
+        val admitted = mutableMapOf<String, String>()
+        startProfileFetch(pubkeys, maxRelays, relayHintsByPubkey, failedPictures = admitted, admit = { pk ->
+            val picture = failedPictures[pk]
+            if (picture != null && failures.reserve(pk, picture)) admitted[pk] = picture
+            pk in ordinary || pk in admitted
+        })
+    }
+
     /** One intentional visit can revalidate a populated profile after an ordinary lookup missed. */
     internal suspend fun fetchOpenedProfile(pubkey: String): Set<String> {
         val mes = memoryEventStore.get()
@@ -4330,6 +4351,8 @@ class RelayPool @Inject constructor(
         relayHintsByPubkey: Map<String, List<String>>,
         openedProfileRelays: List<String>? = null,
         primary: CompletableDeferred<Set<String>>? = null,
+        failedPictures: Map<String, String> = emptyMap(),
+        admit: (String) -> Boolean = { true },
     ) {
         if (pubkeys.isEmpty()) return
         val now = System.currentTimeMillis()
@@ -4338,7 +4361,7 @@ class RelayPool @Inject constructor(
             val negCached = profileFallbackNegCache[pk]
             if (negCached != null && (now - negCached) < PROFILE_FALLBACK_NEG_TTL) return@filter false
             val lastAttempt = profileFetchAttempted[pk]
-            lastAttempt == null || (now - lastAttempt) > 120_000 // 2 min TTL
+            (lastAttempt == null || now - lastAttempt > 120_000) && admit(pk)
         }
         if (novel.isEmpty()) return
         novel.forEach { profileFetchAttempted[it] = now }
@@ -4375,9 +4398,13 @@ class RelayPool @Inject constructor(
             }
 
             val mes = memoryEventStore.get()
+            fun needsPicture(pk: String): Boolean {
+                val user = mes.getUserEntity(pk)
+                return profileMissingPicture(user) || (pk in failedPictures && user?.picture == failedPictures[pk])
+            }
             suspend fun awaitPictures() = awaitProfilePhaseSettlement(
                 profileSignal = mes.profileSignalFlow,
-                allPicturesReady = { novel.all { !profileMissingPicture(mes.getUserEntity(it)) } },
+                allPicturesReady = { novel.none(::needsPicture) },
                 deadlineMs = COLD_LANE_FLUSH_MS,
             )
 
@@ -4404,7 +4431,7 @@ class RelayPool @Inject constructor(
             val indexerPubkeys = if (hintGroups.isEmpty()) {
                 novel
             } else {
-                novel.filter { profileMissingPicture(mes.getUserEntity(it)) }
+                novel.filter(::needsPicture)
             }
             if (indexerPubkeys.isNotEmpty() && targetUrls.isNotEmpty()) {
                 val admitted = primary?.let { ConcurrentHashMap.newKeySet<String>() }
@@ -4421,7 +4448,7 @@ class RelayPool @Inject constructor(
             }
 
             // ── Fallback: indexers incomplete → author's own relays (H19b) ─
-            val stillIncomplete = novel.filter { profileMissingPicture(mes.getUserEntity(it)) }
+            val stillIncomplete = novel.filter(::needsPicture)
             if (stillIncomplete.isEmpty()) {
                 releaseUnselectedAttempts()
                 return@launch
@@ -4464,7 +4491,7 @@ class RelayPool @Inject constructor(
 
             // Final miss tier: one lookup-only bridge relay, deduped against every
             // locality, indexer/global, and author relay already attempted.
-            val bridgePks = novel.filter { profileMissingPicture(mes.getUserEntity(it)) }
+            val bridgePks = novel.filter(::needsPicture)
             val bridgeTargets = bridgeFallbackRelayTargets(triedRelays + fbRelayUrls)
             if (bridgePks.isNotEmpty() && bridgeTargets.isNotEmpty()) {
                 val selected = fetchProfilePhase(

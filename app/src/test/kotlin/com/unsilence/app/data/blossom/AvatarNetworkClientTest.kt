@@ -62,6 +62,50 @@ class AvatarNetworkClientTest {
         catch (expected: IOException) { assertEquals("avatar unavailable", expected.message) }
     }
 
+    @Test fun onlyDefinitiveFailuresOfMarkedOrdinaryAvatarsEnableMetadataRefresh() = runBlocking {
+        val failures = FeedAvatarFailures()
+        val original = "https://origin.example/photos/avatar.jpg"
+        val marked = NetworkRequest(original, extras = Extras.Builder().apply {
+            set(AvatarRequestKey, AvatarRequest("author", original))
+        }.build())
+        suspend fun load(code: Int, image: NetworkRequest = marked) {
+            AvatarNetworkClient(fake(NetworkResponse(code)), failures) { _, _, _ -> error("No hash") }
+                .executeRequest(image) { assertEquals(code, it.code) }
+        }
+        for (code in listOf(403, 429, 500, 503)) load(code)
+        load(404, NetworkRequest(original))
+        val offline = object : NetworkClient {
+            override suspend fun <T> executeRequest(request: NetworkRequest, block: suspend (NetworkResponse) -> T): T {
+                throw IOException("Offline")
+            }
+        }
+        try {
+            AvatarNetworkClient(offline, failures) { _, _, _ -> error("No hash") }.executeRequest(marked) { }
+            fail("Transport failure must propagate")
+        } catch (expected: IOException) { assertEquals("Offline", expected.message) }
+        assertNull(failures.session.eligiblePicture("author"))
+        for (code in listOf(404, 410)) {
+            load(code)
+            assertEquals(original, failures.session.eligiblePicture("author"))
+            load(200)
+            assertNull(failures.session.eligiblePicture("author"))
+        }
+    }
+
+    @Test fun hashAvatarMustExhaustMirrorsBeforeRecordingAConfirmedGoneOrigin() = runBlocking {
+        val failures = FeedAvatarFailures()
+        val author = "cd".repeat(32)
+        for (code in listOf(503, 404)) {
+            val unavailable = AvatarNetworkClient(fake(NetworkResponse(code)), failures) { _, _, _ -> null }
+            try { unavailable.executeRequest(request) { }; fail("Expected failed recovery") }
+            catch (expected: IOException) { assertEquals("avatar unavailable", expected.message) }
+            assertEquals(if (code == 404) url else null, failures.session.eligiblePicture(author))
+        }
+        AvatarNetworkClient(fake(NetworkResponse(410)), failures) { _, _, _ -> VerifiedAvatar(byteArrayOf(1), null) }
+            .executeRequest(request) { assertEquals(200, it.code) }
+        assertNull(failures.session.eligiblePicture(author))
+    }
+
     private fun fake(response: NetworkResponse) = object : NetworkClient {
         override suspend fun <T> executeRequest(request: NetworkRequest, block: suspend (NetworkResponse) -> T): T = block(response)
     }

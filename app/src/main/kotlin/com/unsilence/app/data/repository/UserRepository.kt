@@ -33,13 +33,9 @@ class UserRepository @Inject constructor(
     suspend fun fetchMissingProfiles(
         pubkeys: List<String>,
         relayHintsByPubkey: Map<String, List<String>> = emptyMap(),
+        fromFeed: Boolean = false,
     ) {
-        val stale = profileResolver.filterUnresolved(pubkeys.toSet())
-        if (stale.isEmpty()) return
-        profileResolver.request(
-            pubkeys = stale.toList(),
-            relayHintsByPubkey = relayHintsByPubkey.filterKeys(stale::contains),
-        )
+        profileResolver.requestMissing(pubkeys, relayHintsByPubkey, fromFeed)
     }
 
     /** Profile screen variant: hits up to [maxRelays] indexer relays for better coverage.

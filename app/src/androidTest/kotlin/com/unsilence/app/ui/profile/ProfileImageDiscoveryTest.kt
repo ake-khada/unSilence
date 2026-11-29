@@ -5,24 +5,41 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.network.NetworkClient
+import coil3.network.NetworkFetcher
+import coil3.network.NetworkRequest
+import coil3.network.NetworkResponse
 import com.unsilence.app.MainActivity
+import com.unsilence.app.UnsilenceApp
 import com.unsilence.app.data.auth.SignatureVerifier
+import com.unsilence.app.data.blossom.AvatarNetworkClient
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.network.Nip05HttpClient
 import com.unsilence.app.data.network.Nip05ResolutionCoordinator
 import com.unsilence.app.data.network.Nip05VerificationStatus
+import com.unsilence.app.data.relay.CardHydrator
 import com.unsilence.app.data.relay.EventDto
 import com.unsilence.app.data.relay.EventProcessor
 import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.RelayConnection
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.toNostrEvent
+import com.unsilence.app.ui.feed.AvatarImage
+import com.unsilence.app.ui.feed.FeedViewModel
 import com.unsilence.app.ui.navigation.DeepLinkTarget
 import com.unsilence.app.ui.navigation.resolveDeepLink
 import com.unsilence.app.ui.theme.UnsilenceTheme
@@ -32,6 +49,10 @@ import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
+import dagger.hilt.android.EntryPointAccessors
+import java.io.File
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,13 +66,11 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.WebSocket
 import okio.ByteString
 import org.json.JSONArray
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 
 class ProfileImageDiscoveryTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
@@ -192,6 +211,108 @@ class ProfileImageDiscoveryTest {
             banner.delete()
         }
     }
+    @Test fun feedCardReplacesGoneAvatarWithoutOpeningProfile() = warmFeedCard(newerProfile = true)
+
+    @Test fun feedCardWithUnchangedGoneAvatarStaysOnPlaceholder() = warmFeedCard(newerProfile = false)
+
+    @OptIn(coil3.annotation.DelicateCoilApi::class, coil3.annotation.ExperimentalCoilApi::class)
+    private fun warmFeedCard(newerProfile: Boolean) {
+        val activity = ui.activity
+        check(Build.HARDWARE in listOf("ranchu", "goldfish") && activity.packageName.endsWith(".dev"))
+        val feed = ui.runOnUiThread { ViewModelProvider(activity)[FeedViewModel::class.java] }
+        fun field(name: String) = FeedViewModel::class.java.getDeclaredField(name).apply { isAccessible = true }.get(feed)
+        val memory = field("memoryEventStore") as MemoryEventStore
+        val hydrator = field("cardHydrator") as CardHydrator
+        val pool = field("relayPool") as RelayPool
+        val signer = NostrSignerInternal(KeyPair())
+        val author = signer.pubKey
+        val origin = "https://pictures.invalid/$author/avatar.jpg"
+        val relay = "wss://feed-avatar.invalid"
+        val requests = CopyOnWriteArrayList<String>()
+        val socket = recordingRelay(relay, author, requests)
+        @Suppress("UNCHECKED_CAST")
+        val pooled = RelayPool::class.java.getDeclaredMethod("getConnections").apply { isAccessible = true }
+            .invoke(pool) as MutableMap<String, RelayConnection>
+        val completed = AtomicInteger()
+        val endpoint = object : NetworkClient {
+            override suspend fun <T> executeRequest(request: NetworkRequest, block: suspend (NetworkResponse) -> T): T {
+                check(request.url == origin)
+                return try { block(NetworkResponse(410)) } finally { completed.incrementAndGet() }
+            }
+        }
+        val previous = SingletonImageLoader.get(activity)
+        val app = EntryPointAccessors.fromApplication(activity, UnsilenceApp.ImageClientEntryPoint::class.java)
+        val loader = ImageLoader.Builder(activity).diskCache(null).components {
+            add(NetworkFetcher.Factory(networkClient = { AvatarNetworkClient(endpoint, app.feedAvatarFailures(), app.avatarRecovery()::recover) }))
+        }.build()
+        val processor = EventProcessor(memory, SignatureVerifier())
+        val avatar = File(activity.cacheDir, "feed-avatar-$author.png")
+        fun signed(time: Long, kind: Int, content: String) = runBlocking {
+            signer.sign(EventTemplate<Event>(time, kind, emptyArray(), content))
+        }
+        try {
+            val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(Color.RED)
+            avatar.outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            bmp.recycle()
+            val url = Uri.fromFile(avatar).toString()
+            val old = signed(100, 0, """{"name":"Feed author","picture":"$origin"}""")
+            val post = signed(100, 1, "A post with a stale avatar")
+            for (event in listOf(old, post)) {
+                memory.insert(NostrJson.decodeFromString<EventDto>(event.toJson()).toNostrEvent(relay))
+            }
+            val row = memory.feedRowsByIds(setOf(post.id)).single()
+            socket.connect()
+            check(pooled.putIfAbsent(relay, socket) == null)
+            SingletonImageLoader.setUnsafe(loader)
+            ui.runOnUiThread {
+                activity.setContent {
+                    val profile by remember(author) { memory.userEntityFlow(author) }.collectAsState(initial = null)
+                    AvatarImage(author, profile?.picture, Modifier.size(64.dp))
+                }
+            }
+            ui.waitUntil("Original avatar returned HTTP 410", 10_000) { completed.get() > 0 }
+            assertTrue("Image failures alone must not query relays", requests.isEmpty())
+            fun warm() = hydrator.warmUpcomingAssets(listOf(row), 600, fromFeed = true)
+            repeat(4) { warm() }
+            ui.waitUntil("Normal card warm-up requests this author's metadata", 10_000) { requests.isNotEmpty() }
+            if (!newerProfile) {
+                // Return exactly the record the card already has. The existing image error
+                // remains visible and a later warm pass cannot spend another repair slot.
+                runBlocking { processor.process("""["EVENT","${requests.single()}",${old.toJson()}]""", socket) }
+                ui.waitForIdle()
+                val placeholder = ui.onRoot().captureToImage().asAndroidBitmap()
+                repeat(4) { warm() }
+                ui.waitForIdle()
+                assertTrue(placeholder.sameAs(ui.onRoot().captureToImage().asAndroidBitmap()))
+                assertEquals(origin, memory.feedRowsByIds(setOf(post.id)).single().authorPicture)
+                assertEquals(1, requests.size)
+                assertEquals(1, completed.get())
+                assertNull(app.feedAvatarFailures().session.eligiblePicture(author))
+                return
+            }
+            val fresh = signed(101, 0, """{"name":"Feed author","picture":"$url","banner":"$url"}""")
+            runBlocking { processor.process("""["EVENT","${requests.first()}",${fresh.toJson()}]""", socket) }
+            ui.waitUntil("New avatar rendered on the card", 10_000) {
+                val bmp = ui.onRoot().captureToImage().asAndroidBitmap()
+                (0 until bmp.height step 8).any { y ->
+                    (0 until bmp.width step 8).count { x -> bmp.getPixel(x, y) == Color.RED } >= 3
+                }
+            }
+            repeat(4) { warm() }
+            assertEquals(1, requests.size)
+            assertEquals(url, memory.feedRowsByIds(setOf(post.id)).single().authorPicture)
+            assertEquals(url, memory.getUserEntity(author)?.banner)
+        } finally {
+            SingletonImageLoader.setUnsafe(previous)
+            loader.shutdown()
+            pooled.remove(relay, socket)
+            socket.close()
+            processor.stop()
+            avatar.delete()
+        }
+    }
+
     private fun recordingRelay(relay: String, author: String, requests: MutableList<String>): RelayConnection =
         RelayConnection(relay, WebSocket.Factory { request, listener ->
             val socket = object : WebSocket {

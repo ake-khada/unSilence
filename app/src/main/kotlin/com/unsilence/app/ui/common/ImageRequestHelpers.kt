@@ -75,14 +75,18 @@ fun rememberAvatarImageRequest(
     val density = LocalDensity.current
     val px = with(density) { sizeDp.roundToPx() }
     val blob = remember(pubkey, url) { if (pubkey != null && url != null) AvatarFallbackPolicy.blob(url) else null }
-    if (pubkey == null || url == null || blob == null) return rememberSizedImageRequest(url, px, px)
+    if (pubkey == null || url == null) return rememberSizedImageRequest(url, px, px)
     val context = LocalContext.current
     val session = LocalAppSessionKey.current
     return remember(context, url, px, pubkey, session) {
         ImageRequest.Builder(context)
             .data(url)
-            .diskCacheKey(url)
-            .memoryCacheKeyExtra("avatar-owner", "$session|$pubkey")
+            .apply {
+                if (blob != null) {
+                    diskCacheKey(url)
+                    memoryCacheKeyExtra("avatar-owner", "$session|$pubkey")
+                }
+            }
             .size(px, px)
             .apply { extras[AvatarRequestKey] = AvatarRequest(pubkey, url) }
             .build()

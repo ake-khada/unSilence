@@ -15,6 +15,7 @@ import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
+import com.unsilence.app.data.blossom.FeedAvatarFailures
 import com.unsilence.app.data.blossom.AvatarRecovery
 import com.unsilence.app.data.blossom.AvatarNetworkClient
 import coil3.gif.GifDecoder
@@ -48,6 +49,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
     @InstallIn(SingletonComponent::class)
     interface ImageClientEntryPoint {
         @ImageClient fun imageClient(): OkHttpClient
+        fun feedAvatarFailures(): FeedAvatarFailures
         fun avatarRecovery(): AvatarRecovery
     }
 
@@ -144,7 +146,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
             .crossfade(120)
             .components {
                 add(NetworkFetcher.Factory(networkClient = {
-                    AvatarNetworkClient(imageClient.asNetworkClient(), entryPoint.avatarRecovery()::recover)
+                    AvatarNetworkClient(imageClient.asNetworkClient(), entryPoint.feedAvatarFailures(), entryPoint.avatarRecovery()::recover)
                 }))
                 if (Build.VERSION.SDK_INT >= 28) {
                     add(DirectBufferAnimatedImageDecoderFactory())
