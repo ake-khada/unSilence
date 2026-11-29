@@ -5386,19 +5386,24 @@ class MemoryEventStore @Inject constructor(
             .distinctUntilChanged()
             .flowOn(Dispatchers.Default)
 
+    internal fun verifiedProfileRelayHints(pubkey: String, nip05: String?): List<String> {
+        val key = nip05?.let { nip05VerificationCacheKey(pubkey, it) } ?: return emptyList()
+        val entry = nip05VerificationCache[key] ?: return emptyList()
+        return if (entry.status == Nip05VerificationStatus.VERIFIED && entry.isValidAt(System.currentTimeMillis())) {
+            entry.relayHints
+        } else emptyList()
+    }
+
     /** A resumed profile can receive its verified relay hints before or after its metadata. */
     internal fun missingPictureRelayHints(pubkey: String): Flow<List<String>> =
         combine(userEntityFlow(pubkey), nip05VerificationSignal) { user, _ ->
             if (!profileMissingPicture(user)) return@combine emptyList()
-            val key = user?.nip05?.let { nip05VerificationCacheKey(pubkey, it) } ?: return@combine emptyList()
-            val entry = nip05VerificationCache[key] ?: return@combine emptyList()
-            if (entry.status != Nip05VerificationStatus.VERIFIED || entry.relayHints.isEmpty() ||
-                !entry.isValidAt(System.currentTimeMillis())
-            ) return@combine emptyList()
+            val hints = verifiedProfileRelayHints(pubkey, user?.nip05)
+            if (hints.isEmpty()) return@combine emptyList()
             val profile = getProfile(pubkey) ?: return@combine emptyList()
             val seen = (sequenceOf(profile.relayUrl) + profile.relaysSeen.asSequence())
                 .mapNotNull(::normalizeNip05RelayHint).toSet()
-            entry.relayHints.filterNot(seen::contains)
+            hints.filterNot(seen::contains)
         }.distinctUntilChanged()
 
     internal fun nip05VerificationFlow(

@@ -58,6 +58,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
@@ -315,10 +316,16 @@ class UserProfileViewModel @Inject constructor(
             }
         }
         viewModelScope.launch(Dispatchers.IO) {
-            _pubkeyHex.filterNotNull().collectLatestWhileActive(screenActive) { pubkey ->
-                if (pubkey != myPubkey) {
-                    memoryEventStore.missingPictureRelayHints(pubkey).collect { hints ->
-                        if (hints.isNotEmpty()) relayPool.fetchVerifiedProfileHints(pubkey, hints)
+            _pubkeyHex.filterNotNull().collectLatest { pubkey ->
+                if (pubkey == myPubkey) {
+                    userRepository.fetchProfilesWithFanout(listOf(pubkey))
+                    return@collectLatest
+                }
+                val queried = relayPool.fetchOpenedProfile(pubkey)
+                screenActive.collectLatest { active ->
+                    if (active) memoryEventStore.missingPictureRelayHints(pubkey).collect { hints ->
+                        val newHints = hints.filterNot(queried::contains)
+                        if (newHints.isNotEmpty()) relayPool.fetchVerifiedProfileHints(pubkey, newHints)
                     }
                 }
             }
@@ -355,11 +362,6 @@ class UserProfileViewModel @Inject constructor(
         } else FeedContentFilter.NOTES_ONLY
         _wotSubjects.value = setOf(pubkey)
         wotHydrationCoalescer.requestProfileHydration(pubkey)
-
-        // Fetch profile metadata via NIP-65 fanout
-        viewModelScope.launch {
-            userRepository.fetchProfilesWithFanout(listOf(pubkey))
-        }
 
         // Fetch the integrity-checked follower count (MES-cached and pipeline-deduped).
         viewModelScope.launch(Dispatchers.IO) {

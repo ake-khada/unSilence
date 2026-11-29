@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import com.unsilence.app.data.auth.*
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
+import com.unsilence.app.data.network.Nip05VerificationCacheEntry
+import com.unsilence.app.data.network.Nip05VerificationStatus
+import com.unsilence.app.data.network.nip05VerificationCacheKey
 import com.unsilence.app.data.zap.ZapCryptoTestFixture
 import dagger.Lazy
 import com.unsilence.app.domain.model.FeedFilter
@@ -144,6 +147,47 @@ class RelayRequestPacingTest {
         val before = owner.children.toSet()
         request()
         return owner.children.firstOrNull { it !in before }
+    }
+
+    @Test fun `a deliberate open shares four targets between author relays and indexers after an ordinary miss`() = runBlocking {
+        Fixture(bridgeLoopback = true).use { f ->
+            val indexers = (1..4).map { "wss://index-$it.test" }
+            f.preferences.setIndexerUrls(indexers)
+            f.preferences.indexerRelayUrlsFlow().first { it == indexers }
+            val crypto = ZapCryptoTestFixture()
+            val address = "alice@identity.test"
+            val profile = crypto.signedEvent(crypto.sender, 0, emptyList(),
+                """{"nip05":"$address","picture":"https://images.test/old.jpg"}""")
+            val pubkey = profile.pubkey
+            val ordinary = profilePass(f) { f.pool.fetchProfiles(listOf(pubkey), 1) }
+            withTimeout(15_000) { requireNotNull(ordinary).join() }
+            assertTrue((field(f.pool, "profileFallbackNegCache") as Map<*, *>).containsKey(pubkey))
+
+            val outbox = "wss://author.test"
+            val blocked = "wss://blocked.test"
+            val readOnly = "wss://read-only.test"
+            val hints = listOf(outbox, "wss://hint-1.test", "wss://hint-2.test")
+            f.store.insert(profile.toNostrEvent(outbox))
+            val tags = listOf(listOf("r", readOnly, "read"), listOf("r", blocked), listOf("r", outbox, "write"))
+            f.store.insert(crypto.signedEvent(crypto.sender, 10002, tags, "").toNostrEvent(outbox))
+            val key = requireNotNull(nip05VerificationCacheKey(pubkey, address))
+            assertTrue(f.store.storeNip05Verification(Nip05VerificationCacheEntry(
+                key, Nip05VerificationStatus.VERIFIED, System.currentTimeMillis(), pubkey, relayHints = hints,
+            )))
+            f.pool.onBlockedRelaysChanged(setOf(blocked))
+            f.pool.activeSingleRelayFeedUrl = outbox
+            f.requests.clear()
+            assertNull(profilePass(f) { f.pool.fetchProfiles(listOf(pubkey), 1) })
+            val expected = (hints + indexers.first()).toSet()
+            repeat(2) { visit ->
+                // Cover a cold open and a revisit on warm sockets. Immediate ephemeral
+                // reconnects have their own transport cooldown, which this path respects.
+                if (visit == 1) f.pool.connectAndAwait(expected.toList(), 5_000)
+                assertEquals("visit $visit", expected, withTimeout(10_000) { f.pool.fetchOpenedProfile(pubkey) })
+                f.until { f.requests.size >= expected.size * (visit + 1) }
+                assertEquals(expected.associateWith { visit + 1 }, f.requests.groupingBy { it.first }.eachCount())
+            }
+        }
     }
 
     private suspend fun skippedProfileRetry(suspended: Boolean) {

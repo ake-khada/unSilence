@@ -4304,9 +4304,36 @@ class RelayPool @Inject constructor(
         maxRelays: Int = 5,
         relayHintsByPubkey: Map<String, List<String>> = emptyMap(),
     ) {
+        startProfileFetch(pubkeys, maxRelays, relayHintsByPubkey)
+    }
+
+    /** One intentional visit can revalidate a populated profile after an ordinary lookup missed. */
+    internal suspend fun fetchOpenedProfile(pubkey: String): Set<String> {
+        val mes = memoryEventStore.get()
+        val verified = mes.verifiedProfileRelayHints(pubkey, mes.getUserEntity(pubkey)?.nip05)
+        fun eligible(relays: List<String>) = relays.asSequence()
+            .mapNotNull(::normalizeRelayUrl)
+            .distinct()
+            .filter { it !in blockedUrls && !relayCapabilitiesStore.shouldSkipRequest(it, RelayRequestClass.GENERAL) }
+            .take(MAX_SEEN_RELAY_HINTS)
+            .toList()
+        // Reserve room for both kinds of authority and an ordinary indexer.
+        val preferred = boundedSeenRelayHints(eligible(mes.writeRelaysFor(pubkey)), eligible(verified))
+        val primary = if (preferred.isEmpty()) null else CompletableDeferred<Set<String>>()
+        startProfileFetch(listOf(pubkey), 4, emptyMap(), preferred, primary)
+        return primary?.await().orEmpty()
+    }
+
+    private fun startProfileFetch(
+        pubkeys: List<String>,
+        maxRelays: Int,
+        relayHintsByPubkey: Map<String, List<String>>,
+        openedProfileRelays: List<String>? = null,
+        primary: CompletableDeferred<Set<String>>? = null,
+    ) {
         if (pubkeys.isEmpty()) return
         val now = System.currentTimeMillis()
-        val novel = pubkeys.filter { pk ->
+        val novel = if (openedProfileRelays != null) pubkeys else pubkeys.filter { pk ->
             // Suppress recently incomplete chains that selected at least one target.
             val negCached = profileFallbackNegCache[pk]
             if (negCached != null && (now - negCached) < PROFILE_FALLBACK_NEG_TTL) return@filter false
@@ -4317,12 +4344,13 @@ class RelayPool @Inject constructor(
         novel.forEach { profileFetchAttempted[it] = now }
 
         val hintGroups = groupProfileHintFetches(novel, relayHintsByPubkey)
-        val hintedUrls = hintGroups.keys.flatten().toSet()
+        val hintedUrls = openedProfileRelays?.toSet() ?: hintGroups.keys.flatten().toSet()
+        val indexerBudget = maxRelays - openedProfileRelays.orEmpty().size
         val indexerUrls = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
             .mapNotNull(::normalizeRelayUrl)
             .filterNot(hintedUrls::contains)
-        val minTargets = minOf(maxRelays, 3)
-        val targetUrls = indexerUrls.take(maxRelays).let { indexers ->
+        val minTargets = minOf(indexerBudget, 3)
+        val indexerTargets = indexerUrls.take(indexerBudget).let { indexers ->
             if (indexers.size >= minTargets) indexers
             else {
                 val extras = connections.keys
@@ -4332,6 +4360,10 @@ class RelayPool @Inject constructor(
             }
         }.ifEmpty {
             connections.keys.filterNot(hintedUrls::contains).take(minTargets).toList()
+        }
+
+        val targetUrls = if (openedProfileRelays == null) indexerTargets else {
+            openedProfileRelays + oneShotRelayTargets(indexerTargets, activeSingleRelayFeedUrl, includeActiveFeedRelay = false)
         }
 
         scope.launch {
@@ -4375,11 +4407,15 @@ class RelayPool @Inject constructor(
                 novel.filter { profileMissingPicture(mes.getUserEntity(it)) }
             }
             if (indexerPubkeys.isNotEmpty() && targetUrls.isNotEmpty()) {
+                val admitted = primary?.let { ConcurrentHashMap.newKeySet<String>() }
                 val selected = fetchProfilePhase(
                     pubkeys = indexerPubkeys,
                     targetUrls = targetUrls,
                     subIdPrefix = "profiles",
+                    includeActiveFeedRelay = !openedProfileRelays.isNullOrEmpty(),
+                    onAdmitted = if (admitted == null) null else { url -> admitted.add(url) },
                 )
+                primary?.complete(admitted.orEmpty())
                 if (selected.isNotEmpty()) selectedAuthors.addAll(indexerPubkeys)
                 awaitPictures()
             }
@@ -4451,6 +4487,9 @@ class RelayPool @Inject constructor(
             if (finalIncomplete.isNotEmpty()) {
                 Log.w(TAG, "PROFFB: ${finalIncomplete.size} pk(s) still incomplete after bridge fallback")
             }
+        }.also { job ->
+            // Wake the observer even if transport or session teardown cancels this pass.
+            if (primary != null) job.invokeOnCompletion { primary.complete(emptySet()) }
         }
         Log.d(
             TAG,

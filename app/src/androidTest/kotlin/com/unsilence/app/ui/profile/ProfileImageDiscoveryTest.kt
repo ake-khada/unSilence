@@ -46,7 +46,6 @@ import okhttp3.WebSocket
 import okio.ByteString
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -57,7 +56,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class ProfileImageDiscoveryTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
 
-    @Test fun bareKeyRecoversBothImagesFromLateVerifiedIdentityHint() {
+    private enum class Route { LATE_IDENTITY, CACHED_IDENTITY, SIGNED_OUTBOX }
+
+    @Test fun bareKeyRecoversBothImagesFromLateVerifiedIdentityHint() = openProfile(Route.LATE_IDENTITY)
+
+    @Test fun bareKeyRefreshesStaleImagesFromCachedVerifiedRelay() = openProfile(Route.CACHED_IDENTITY)
+
+    @Test fun bareKeyRefreshesStaleImagesFromSignedWriteRelay() = openProfile(Route.SIGNED_OUTBOX)
+
+    private fun openProfile(route: Route) {
         val activity = ui.activity
         check(Build.HARDWARE in listOf("ranchu", "goldfish") && activity.packageName.endsWith(".dev"))
         val signer = NostrSignerInternal(KeyPair())
@@ -104,9 +111,39 @@ class ProfileImageDiscoveryTest {
             }
             jpeg(avatar, Color.RED)
             jpeg(banner, Color.BLUE)
-            val partial = signed(100, "")
+            val stale = route != Route.LATE_IDENTITY
+            val oldPicture = if (stale) Uri.fromFile(File(activity.cacheDir, "obsolete-picture.jpg")).toString() else null
+            val oldFields = if (stale) ""","picture":"$oldPicture","banner":"$oldPicture"""" else ""
+            val partial = signed(100, oldFields)
             memory.ownPubkey = "ab".repeat(32)
-            memory.insert(NostrJson.decodeFromString<EventDto>(partial.toJson()).toNostrEvent("wss://source.invalid"))
+            val source = if (stale) relay else "wss://source.invalid"
+            memory.insert(NostrJson.decodeFromString<EventDto>(partial.toJson()).toNostrEvent(source))
+            val note = runBlocking { signer.sign(EventTemplate<Event>(100, 1, emptyArray(), "Fixture note")) }
+            memory.insert(NostrJson.decodeFromString<EventDto>(note.toJson()).toNostrEvent(source))
+            assertEquals(oldPicture, memory.feedRowsByIds(setOf(note.id)).single().authorPicture)
+            pool.onBlockedRelaysChanged(previousBlocks + blocked)
+            fun verifyIdentity() {
+                verification.markProfileOpened(link.pubkey)
+                repeat(2) {
+                    assertEquals(Nip05VerificationStatus.VERIFIED, runBlocking { verification.resolveNowForTest(link.pubkey, address) })
+                }
+                assertEquals(1, calls.get())
+            }
+            if (stale) {
+                // An ordinary lookup just ran for this author. It must not suppress a deliberate open.
+                pool.fetchProfiles(listOf(link.pubkey), maxRelays = 1)
+                if (route == Route.CACHED_IDENTITY) {
+                    verifyIdentity()
+                } else {
+                    val tags = arrayOf(arrayOf("r", blocked, "write"), arrayOf("r", relay, "write"))
+                    val list = runBlocking { signer.sign(EventTemplate<Event>(99, 10002, tags, "")) }
+                    memory.insert(NostrJson.decodeFromString<EventDto>(list.toJson()).toNostrEvent(source))
+                }
+            }
+            blockedSocket.connect()
+            check(pooled.putIfAbsent(blocked, blockedSocket) == null)
+            hintSocket.connect()
+            check(pooled.putIfAbsent(relay, hintSocket) == null)
             ui.runOnUiThread {
                 activity.setContent {
                     UnsilenceTheme {
@@ -115,20 +152,14 @@ class ProfileImageDiscoveryTest {
                 }
             }
             ui.waitUntil("Partial profile visible", 12_000) { ui.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
-            assertNull(memory.getUserEntity(link.pubkey)?.picture)
-            pool.onBlockedRelaysChanged(previousBlocks + blocked)
-            blockedSocket.connect()
-            check(pooled.putIfAbsent(blocked, blockedSocket) == null)
-            hintSocket.connect()
-            check(pooled.putIfAbsent(relay, hintSocket) == null)
-            verification.markProfileOpened(link.pubkey)
-            repeat(2) {
-                assertEquals(Nip05VerificationStatus.VERIFIED, runBlocking { verification.resolveNowForTest(link.pubkey, address) })
+            assertEquals(oldPicture, memory.getUserEntity(link.pubkey)?.picture)
+            if (route == Route.LATE_IDENTITY) verifyIdentity()
+            ui.waitUntil("One kind-0 request to the author's relay", 12_000) { requests.isNotEmpty() }
+            ui.runOnUiThread { vm.loadProfile(link.pubkey) }
+            if (route == Route.LATE_IDENTITY) {
+                // Another observer of the same incomplete claim shares the pending attempt.
+                runBlocking { pool.fetchVerifiedProfileHints(link.pubkey, listOf(blocked, relay)) }
             }
-            assertEquals(1, calls.get())
-            ui.waitUntil("One kind-0 request to the verified hint", 12_000) { requests.isNotEmpty() }
-            // Another resumed collector observing the same incomplete claim must share the attempt.
-            runBlocking { pool.fetchVerifiedProfileHints(link.pubkey, listOf(blocked, relay)) }
             val imageFields = ",\"picture\":\"${Uri.fromFile(avatar)}\",\"banner\":\"${Uri.fromFile(banner)}\""
             val full = signed(101, imageFields)
             runBlocking { processor.process("""["EVENT","${requests.single()}",${full.toJson()}]""", hintSocket) }
@@ -145,6 +176,7 @@ class ProfileImageDiscoveryTest {
                 }
                 red > 20 && blue > 80
             }
+            assertEquals(Uri.fromFile(avatar).toString(), memory.feedRowsByIds(setOf(note.id)).single().authorPicture)
             assertEquals(1, requests.size)
             assertTrue(blockedRequests.isEmpty())
         } finally {
