@@ -40,10 +40,12 @@ class FiltersViewModel @Inject constructor(
     val sensitiveContentMode: StateFlow<SensitiveContentMode> =
         relayPreferencesStore.sensitiveContentMode
 
+    private val filterOwner = keyManager.getPublicKeyHex()
     val wotScoreFilter = relayPreferencesStore.wotScoreFilter
 
     fun setMinimumWotScore(minimum: Int) {
-        pendingEdits.launch { relayPreferencesStore.setMinimumWotScore(minimum) }
+        val owner = filterOwner ?: return
+        pendingEdits.launch { relayPreferencesStore.setMinimumWotScore(owner, minimum) }
     }
 
     val hashtagCap: StateFlow<Int?> =

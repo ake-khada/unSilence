@@ -14,8 +14,6 @@ import com.unsilence.app.data.memory.WotScoreSnapshot
 import com.unsilence.app.ui.navigation.DeepLinkTarget
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import com.unsilence.app.ui.theme.UnsilenceTheme
@@ -56,13 +54,16 @@ class SearchPeopleControlsTest {
         val provider = store.activeWotProvider().providerPubkey
         val oldOwner = store.ownPubkey
         val prefs = activity.relayPreferencesStore
-        val initial = runBlocking { prefs.wotScoreFilter.filterNotNull().first() }
+        val initial = runBlocking {
+            prefs.ensureWotPrefsOwner(owner)
+            checkNotNull(prefs.wotScoreFilter.value)
+        }
         try {
             store.ownPubkey = owner
             store.restoreWotScores(WotScoreSnapshot(owner, provider, listOf(
                 WotAssertionEntity(author, provider, 12, confirmedAt = System.currentTimeMillis()),
             )))
-            runBlocking { prefs.setMinimumWotScore(25) }
+            runBlocking { prefs.setMinimumWotScore(owner, 25) }
             ui.runOnUiThread {
                 activity.setContent { UnsilenceTheme {
                     SearchScreen(onArticleClick = {}, controlsVisible = true, onShowControls = {}, viewModel = vm)
@@ -83,15 +84,16 @@ class SearchPeopleControlsTest {
             clear.performClick()
             field.performTextInput("3".repeat(64))
             ui.onNodeWithText("No current WoT score", substring = true).assertIsDisplayed()
-            runBlocking { prefs.setMinimumWotScore(0) }
+            runBlocking { prefs.setMinimumWotScore(owner, 0) }
             ui.waitUntil { ui.onAllNodesWithContentDescription("People filter, minimum WoT score 25").fetchSemanticsNodes().isEmpty() }
             ui.onNodeWithText("Open profile").assertDoesNotExist()
         } finally {
             ui.activityRule.scenario.close()
             store.ownPubkey = oldOwner
             runBlocking {
-                prefs.setMinimumWotScore(initial.minimum)
-                if (!initial.enabled) prefs.setMinimumWotScore(0)
+                prefs.setMinimumWotScore(owner, initial.minimum)
+                if (!initial.enabled) prefs.setMinimumWotScore(owner, 0)
+                prefs.clearActiveWotFilter()
             }
         }
     }

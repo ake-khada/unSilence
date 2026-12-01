@@ -21,7 +21,6 @@ import com.unsilence.app.data.relay.WotScoreFilter
 import com.unsilence.app.data.relay.toNostrEvent
 import com.unsilence.app.ui.common.ProvideMinuteClock
 import com.unsilence.app.ui.theme.UnsilenceTheme
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -39,7 +38,6 @@ class ThreadScoreOpeningTest {
         val store = ThreadViewModel::class.java.getDeclaredField("memoryEventStore")
             .apply { isAccessible = true }.get(vm) as MemoryEventStore
         val prefs = activity.relayPreferencesStore
-        val initial = runBlocking { prefs.wotScoreFilter.filterNotNull().first() }
         val previousOwner = store.ownPubkey
         val event = EventDto(id = "a".repeat(64), pubkey = "b".repeat(64), kind = 1,
             content = "Cached post at the threshold", createdAt = 100, tags = emptyList(), sig = "0".repeat(128)).toNostrEvent("")
@@ -57,6 +55,10 @@ class ThreadScoreOpeningTest {
                 override val lifecycle = LifecycleRegistry(this).apply { currentState = Lifecycle.State.CREATED }
             }
         }
+        val initial = runBlocking {
+            prefs.ensureWotPrefsOwner(owner)
+            checkNotNull(prefs.wotScoreFilter.value)
+        }
         try {
             store.ownPubkey = owner
             store.insertBatch(listOf(event, accepted, below, unknown))
@@ -66,7 +68,7 @@ class ThreadScoreOpeningTest {
                 WotAssertionEntity(below.pubkey, provider, 49, confirmedAt = System.currentTimeMillis()),
             )))
             runBlocking {
-                prefs.setMinimumWotScore(50)
+                prefs.setMinimumWotScore(owner, 50)
                 prefs.wotScoreFilter.first { it == WotScoreFilter(true, 50) }
             }
             ui.runOnUiThread {
@@ -105,8 +107,9 @@ class ThreadScoreOpeningTest {
         } finally {
             ui.activityRule.scenario.close()
             runBlocking {
-                prefs.setMinimumWotScore(initial.minimum)
-                if (!initial.enabled) prefs.setMinimumWotScore(0)
+                prefs.setMinimumWotScore(owner, initial.minimum)
+                if (!initial.enabled) prefs.setMinimumWotScore(owner, 0)
+                prefs.clearActiveWotFilter()
             }
             store.ownPubkey = previousOwner
         }

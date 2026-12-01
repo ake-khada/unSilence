@@ -25,6 +25,8 @@ import com.unsilence.app.ui.theme.UnsilenceTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -73,6 +75,7 @@ class FeedLiveTailTest {
         val activity = ui.activity
         check(Build.HARDWARE in listOf("ranchu", "goldfish") && activity.packageName.endsWith(".dev"))
         check(activity.keyManager.getPublicKeyHex() == null)
+        runBlocking { activity.relayPreferencesStore.ensureWotPrefsOwner(owner) }
         ui.runOnUiThread {
             activity.setContent {
                 UnsilenceTheme {
@@ -100,6 +103,11 @@ class FeedLiveTailTest {
             feedCallback("handleHistory", List::class.java, rows)
         }
         assertAtTopWith(48)
+    }
+
+    @After fun closeFollowingFeed() {
+        val prefs = ui.activity.relayPreferencesStore
+        runBlocking { prefs.clearActiveWotFilter() }
     }
 
     private fun readAndBuffer() {

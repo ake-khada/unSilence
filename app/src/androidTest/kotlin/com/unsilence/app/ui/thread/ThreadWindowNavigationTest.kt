@@ -29,6 +29,7 @@ import com.unsilence.app.ui.navigation.*
 import com.unsilence.app.ui.onboarding.SessionContent
 import com.unsilence.app.ui.profile.UserProfileScreen
 import com.unsilence.app.ui.theme.UnsilenceTheme
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.*
 import org.junit.Rule
@@ -91,14 +92,17 @@ class ThreadWindowNavigationTest {
                 event((nextId++).toString(16).padStart(64, '0'), "9".repeat(64), "Unrelated content")
             })
         }
+        val activity = compose.activity
+        assertNull("Requires the account-free isolated emulator", activity.keyManager.getPublicKeyHex())
+        val owner = "a".repeat(64)
         try {
+            runBlocking { activity.relayPreferencesStore.ensureWotPrefsOwner(owner) }
             compose.runOnUiThread {
                 dispatcher.addInput(backInput)
-                assertNull("Requires the account-free isolated emulator", compose.activity.keyManager.getPublicKeyHex())
                 val dependency = ViewModelProvider(compose.activity)[ThreadViewModel::class.java]
                 store = field(dependency, "memoryEventStore").get(dependency) as MemoryEventStore
                 previousOwner = store.ownPubkey
-                store.ownPubkey = "a".repeat(64)
+                store.ownPubkey = owner
                 assertTrue(store.insert(event(rootId, "5".repeat(64), "Window fixture root")))
                 replies.forEachIndexed { i, id ->
                     assertTrue(store.insert(event(id, (i + 5).toString().repeat(64), "Window fixture reply $i")
@@ -221,6 +225,7 @@ class ThreadWindowNavigationTest {
             clientField.set(factory, originalClient)
             store.clear()
             store.ownPubkey = previousOwner
+            runBlocking { activity.relayPreferencesStore.clearActiveWotFilter() }
         }
     }
 }

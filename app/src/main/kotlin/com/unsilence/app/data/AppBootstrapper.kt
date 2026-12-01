@@ -811,6 +811,7 @@ class AppBootstrapper @Inject constructor(
             snapshotScheduler.deleteSnapshot()
 
             // 4. Release cached signer and account-scoped preference owners
+            relayPreferencesStore.clearActiveWotFilter()
             zapPreferencesStore.clearActiveOwner()
             blossomServersStore.clearActiveOwner()
             settingsStore.clearActiveOwner()

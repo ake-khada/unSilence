@@ -9,6 +9,7 @@ import com.unsilence.app.data.relay.EventDto
 import com.unsilence.app.data.relay.toNostrEvent
 import com.unsilence.app.ui.shared.DisplayWindowReporter
 import com.unsilence.app.ui.thread.ThreadViewModel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -26,8 +27,10 @@ class FeedProjectionRecencyTest {
                 .get(thread) as MemoryEventStore
         }
         val previousOwner = store.ownPubkey
-        store.ownPubkey = "2".repeat(64)
+        val owner = "2".repeat(64)
+        store.ownPubkey = owner
         try {
+            runBlocking { activity.relayPreferencesStore.ensureWotPrefsOwner(owner) }
             val feed = ui.runOnIdle { ViewModelProvider(activity)[FeedViewModel::class.java].apply {
                 setFeedType(FeedType.Following)
             } }
@@ -60,6 +63,7 @@ class FeedProjectionRecencyTest {
         } finally {
             ui.activityRule.scenario.close()
             store.ownPubkey = previousOwner
+            runBlocking { activity.relayPreferencesStore.clearActiveWotFilter() }
         }
     }
 }

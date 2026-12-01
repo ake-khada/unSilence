@@ -25,8 +25,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -147,17 +149,25 @@ class RelayPreferencesStore internal constructor(
         dataStore.data.first().toWotProviderPrefs()
 
     /**
-     * Selects the provider preferences owned by [currentPubkey] before bootstrap reads them.
-     *
-     * Only the provider declaration and its fetch stamps are identity-scoped. Feed filters,
-     * the Global lens, display mode, and relay selections intentionally remain device UX prefs.
+     * Selects the owner's provider and score threshold together. The Global lens,
+     * score display mode and relay selections remain device preferences.
      */
     suspend fun ensureWotPrefsOwner(currentPubkey: String): WotProviderPrefs = editMutex.withLock {
         val normalizedCurrent = requireNotNull(normalizeHexPubkey(currentPubkey)) {
             "WoT preferences owner must be a 64-character hex pubkey"
         }
-        dataStore.edit { prefs ->
+        activeScoreFilter.value = null
+        val selected = dataStore.edit { prefs ->
             val storedOwner = prefs[KEY_WOT_PREFS_OWNER]
+            val previousOwner = normalizeHexPubkey(storedOwner)
+            if (previousOwner != normalizedCurrent) {
+                if (previousOwner != null) {
+                    prefs[accountFilterEnabledKey(previousOwner)] = prefs[KEY_WOT_FILTER_ENABLED] ?: false
+                    prefs[accountFilterMinimumKey(previousOwner)] = prefs[KEY_WOT_FILTER_MINIMUM] ?: 1
+                }
+                prefs[KEY_WOT_FILTER_ENABLED] = prefs[accountFilterEnabledKey(normalizedCurrent)] ?: false
+                prefs[KEY_WOT_FILTER_MINIMUM] = prefs[accountFilterMinimumKey(normalizedCurrent)] ?: 1
+            }
             if (shouldResetWotPrefs(storedOwner, normalizedCurrent)) {
                 // Preserve the outgoing account's declaration so a later relogin restores it.
                 normalizeHexPubkey(storedOwner)?.let { owner ->
@@ -166,16 +176,18 @@ class RelayPreferencesStore internal constructor(
 
                 // A first-seen identity always starts on NosFabrica. Returning identities get
                 // their own declaration, never the account that happened to use the device last.
-                val selected = prefs.accountWotProviderPrefs(normalizedCurrent)
+                val provider = prefs.accountWotProviderPrefs(normalizedCurrent)
                     ?: defaultWotProviderPrefs()
-                prefs.writeActiveWotProviderPrefs(selected)
+                prefs.writeActiveWotProviderPrefs(provider)
                 prefs.remove(KEY_LAST_WOT_FETCH)
                 prefs.remove(KEY_LAST_WOT_TARGETS_HASH)
             }
 
             prefs[KEY_WOT_PREFS_OWNER] = normalizedCurrent
             prefs.writeAccountWotProviderPrefs(normalizedCurrent, prefs.toWotProviderPrefs())
-        }.toWotProviderPrefs()
+        }
+        activeScoreFilter.value = selected.toScoreFilter()
+        selected.toWotProviderPrefs()
     }
 
     suspend fun setWotProvider(pubkey: String, relay: String, source: WotProviderSource) =
@@ -284,18 +296,28 @@ class RelayPreferencesStore internal constructor(
             }
             .distinctUntilChanged()
 
-    // Wait for DataStore before presenting rows that a persisted threshold could exclude.
-    val wotScoreFilter: StateFlow<WotScoreFilter?> = dataStore.data.map { prefs ->
-        WotScoreFilter(prefs[KEY_WOT_FILTER_ENABLED] ?: false, (prefs[KEY_WOT_FILTER_MINIMUM] ?: 1).coerceIn(1, 100))
-    }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, null)
+    // Null until bootstrap selects this session's owner. Signed-out screens cannot edit it.
+    private val activeScoreFilter = MutableStateFlow<WotScoreFilter?>(null)
+    val wotScoreFilter = activeScoreFilter.asStateFlow()
 
-    suspend fun setMinimumWotScore(value: Int) {
+    suspend fun clearActiveWotFilter() = editMutex.withLock {
+        activeScoreFilter.value = null
+    }
+
+    suspend fun setMinimumWotScore(expectedOwner: String, value: Int) = editMutex.withLock {
         require(value in 0..100)
-        dataStore.edit { prefs ->
+        val owner = normalizeHexPubkey(expectedOwner) ?: return@withLock
+        if (activeScoreFilter.value == null) return@withLock
+        val updated = dataStore.edit { prefs ->
+            if (prefs[KEY_WOT_PREFS_OWNER] != owner) return@edit
             prefs[KEY_WOT_FILTER_ENABLED] = value > 0
             if (value > 0) prefs[KEY_WOT_FILTER_MINIMUM] = value
         }
+        if (updated[KEY_WOT_PREFS_OWNER] == owner) activeScoreFilter.value = updated.toScoreFilter()
     }
+
+    private fun Preferences.toScoreFilter() =
+        WotScoreFilter(this[KEY_WOT_FILTER_ENABLED] ?: false, (this[KEY_WOT_FILTER_MINIMUM] ?: 1).coerceIn(1, 100))
 
     suspend fun setSensitiveContentMode(mode: SensitiveContentMode) {
         dataStore.edit { prefs -> prefs[KEY_SENSITIVE_CONTENT_MODE] = mode.name }
@@ -400,3 +422,9 @@ private fun accountWotProviderRelayKey(owner: String) =
 
 private fun accountWotProviderSourceKey(owner: String) =
     stringPreferencesKey("$ACCOUNT_WOT_PREFS_PREFIX${owner}_source")
+
+private fun accountFilterEnabledKey(owner: String) =
+    booleanPreferencesKey("$ACCOUNT_WOT_PREFS_PREFIX${owner}_filter_enabled")
+
+private fun accountFilterMinimumKey(owner: String) =
+    intPreferencesKey("$ACCOUNT_WOT_PREFS_PREFIX${owner}_filter_minimum")

@@ -68,6 +68,7 @@ class InlineDraftJourneyTest {
         lateinit var nav: AppNavigator
         try {
             keys.saveAmberLogin(owner)
+            runBlocking { activity.relayPreferencesStore.ensureWotPrefsOwner(owner) }
             val drafts = ui.runOnIdle { ViewModelProvider(activity)[DraftsViewModel::class.java] }
             val store = DraftsViewModel::class.java.getDeclaredField("draftStore").let {
                 it.isAccessible = true
@@ -232,6 +233,7 @@ class InlineDraftJourneyTest {
             assertNotNull(store.draft(owner, standalone.key))
         } finally {
             ui.activityRule.scenario.close()
+            runBlocking { activity.relayPreferencesStore.clearActiveWotFilter() }
             storage?.let { store -> runBlocking {
                 store.draftsFor(owner).forEach { store.delete(owner, it.key).await().getOrThrow() }
             } }

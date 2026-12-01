@@ -1,5 +1,8 @@
 package com.unsilence.app.data.relay
 
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
@@ -9,6 +12,7 @@ import java.nio.file.Files
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,6 +98,65 @@ class RelayPreferencesStoreTest {
         assertEquals(0L, store.lastWotFetchAt())
         assertEquals("", store.lastWotTargetsHash())
         assertEquals(accountA, dataStore.data.first()[stringPreferencesKey("wot_prefs_owner")])
+    }
+
+    @Test
+    fun `returning account restores its threshold and a new account starts off`() = runTest {
+        val store = RelayPreferencesStore(newDataStore(), backgroundScope)
+        val a = "a".repeat(64)
+        val b = "b".repeat(64)
+        store.ensureWotPrefsOwner(a)
+        store.setMinimumWotScore(a, 67)
+        assertEquals(WotScoreFilter(true, 67), store.wotScoreFilter.value)
+
+        store.ensureWotPrefsOwner(b)
+        assertEquals(WotScoreFilter(false, 1), store.wotScoreFilter.value)
+        store.setMinimumWotScore(b, 12)
+        store.ensureWotPrefsOwner(a)
+        assertEquals(WotScoreFilter(true, 67), store.wotScoreFilter.value)
+    }
+
+    @Test
+    fun `upgrade preserves stamped threshold and remembers disabled minimum on return`() = runTest {
+        val data = newDataStore()
+        val a = "a".repeat(64)
+        val b = "b".repeat(64)
+        data.edit {
+            it[stringPreferencesKey("wot_prefs_owner")] = a
+            it[booleanPreferencesKey("wot_filter_enabled")] = true
+            it[intPreferencesKey("wot_filter_minimum")] = 91
+        }
+        val store = RelayPreferencesStore(data, backgroundScope)
+        assertNull(store.wotScoreFilter.value)
+        store.ensureWotPrefsOwner(a.uppercase())
+        assertEquals(WotScoreFilter(true, 91), store.wotScoreFilter.value)
+        store.setMinimumWotScore(a, 0)
+        store.clearActiveWotFilter()
+        assertNull(store.wotScoreFilter.value)
+        store.setMinimumWotScore(a, 22)
+        store.ensureWotPrefsOwner(b)
+        store.setMinimumWotScore(a, 37)
+        assertEquals(WotScoreFilter(), store.wotScoreFilter.value)
+        store.setMinimumWotScore(b, 74)
+
+        val reopened = RelayPreferencesStore(data, backgroundScope)
+        assertNull(reopened.wotScoreFilter.value)
+        reopened.ensureWotPrefsOwner(a)
+        assertEquals(WotScoreFilter(false, 91), reopened.wotScoreFilter.value)
+        reopened.ensureWotPrefsOwner(b)
+        assertEquals(WotScoreFilter(true, 74), reopened.wotScoreFilter.value)
+    }
+
+    @Test
+    fun `unattributed legacy threshold does not attach to first login`() = runTest {
+        val data = newDataStore()
+        data.edit {
+            it[booleanPreferencesKey("wot_filter_enabled")] = true
+            it[intPreferencesKey("wot_filter_minimum")] = 99
+        }
+        val store = RelayPreferencesStore(data, backgroundScope)
+        store.ensureWotPrefsOwner("a".repeat(64))
+        assertEquals(WotScoreFilter(), store.wotScoreFilter.value)
     }
 
     private fun kotlinx.coroutines.test.TestScope.newDataStore() =
