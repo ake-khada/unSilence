@@ -166,7 +166,7 @@ fun FeedScreen(
     val scoreFilter by viewModel.wotScoreFilter.collectAsStateWithLifecycle()
     val trustedHiddenCount by viewModel.trustedHiddenCount.collectAsStateWithLifecycle()
     val globalDropCounters by viewModel.globalFeedDropCounters.collectAsStateWithLifecycle()
-    val reactedIds    by actionsViewModel.reactedEventIds.collectAsStateWithLifecycle()
+    val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
     val repostedIds   by actionsViewModel.repostedEventIds.collectAsStateWithLifecycle()
     val zappedIds     by actionsViewModel.zappedEventIds.collectAsStateWithLifecycle()
     val zapLoadingIds by actionsViewModel.zapLoading.collectAsStateWithLifecycle()
@@ -276,9 +276,10 @@ fun FeedScreen(
     )
 
     // ── Shared callbacks + engagement snapshot ────────────────────────────────
-    val engagement = remember(reactedIds, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
+    val engagement = remember(reactions, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
         EngagementSnapshot(
-            reactedIds = reactedIds,
+            reactedIds = reactions.confirmed,
+            pendingReactionIds = reactions.pending,
             repostedIds = repostedIds,
             zappedIds = zappedIds,
             isNwcConfigured = isNwcConfigured,

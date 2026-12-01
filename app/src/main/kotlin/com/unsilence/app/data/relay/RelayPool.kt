@@ -5331,11 +5331,15 @@ class RelayPool @Inject constructor(
      * refused attempt; cf. H18.4b). Only the target relays receive the event; partial
      * success (≥1 relay accepts) is handled by the caller's per-relay OK tracking.
      */
-    suspend fun publish(eventJson: String, targetRelays: List<String>) {
+    suspend fun publish(
+        eventJson: String,
+        targetRelays: List<String>,
+        canSend: () -> Boolean = { true },
+    ): Set<String> {
         val targets = targetRelays.mapNotNull { normalizeRelayUrl(it) }.distinct()
         if (targets.isEmpty()) {
             Log.w(TAG, "PUBLISH dispatch: no target relays — nothing sent")
-            return
+            return emptySet()
         }
         val parsed = NostrJson.parseToJsonElement(eventJson)
         val cmd = buildJsonArray {
@@ -5355,14 +5359,23 @@ class RelayPool @Inject constructor(
         // send() enqueues on OkHttp even while a socket is still handshaking (flushes on
         // open), so a slow-connecting target still receives the event within the caller's
         // OK deadline. false = no live socket → unreachable this attempt.
-        var sent = 0
+        if (!canSend()) return emptySet()
+        val sent = mutableSetOf<String>()
         val unreachable = mutableListOf<String>()
         for (url in targets) {
             val conn = connections[url]
-            if (conn != null && conn.send(cmd)) sent++ else unreachable.add(url)
+            val enqueued = try {
+                conn?.send(cmd) == true
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "Failed to queue publish for $url", e)
+                false
+            }
+            if (enqueued) sent.add(url) else unreachable.add(url)
         }
-        Log.w(TAG, "PUBLISH dispatch: kind=$kind targets=$targets sent=$sent" +
+        Log.w(TAG, "PUBLISH dispatch: kind=$kind targets=$targets sent=${sent.size}" +
             if (unreachable.isNotEmpty()) " unreachable=$unreachable" else "")
+        return sent
     }
 
     /**

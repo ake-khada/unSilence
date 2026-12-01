@@ -68,6 +68,11 @@ class InitGate @Inject constructor() {
         return current.token == session && (owner == null || current.owner == owner)
     }
 
+    /** Complete a local write before teardown, or discard a result from an earlier login. */
+    internal fun ifCurrent(session: InitSession, owner: String, action: () -> Unit) = synchronized(lock) {
+        if (isCurrent(session, owner)) action()
+    }
+
     /** Signals that kind-3 discovery completed, including a verified empty result. */
     fun signalFollowsReady(session: InitSession) = signal(session) { it.follows }
 

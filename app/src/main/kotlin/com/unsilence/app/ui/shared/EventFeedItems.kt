@@ -70,6 +70,7 @@ fun NoteActionsViewModel.pollActionCallbacks() = PollActionCallbacks(
 @androidx.compose.runtime.Immutable
 data class EngagementSnapshot(
     val reactedIds: Set<String> = emptySet(),
+    val pendingReactionIds: Set<String> = emptySet(),
     val repostedIds: Set<String> = emptySet(),
     val zappedIds: Set<String> = emptySet(),
     val isNwcConfigured: Boolean = false,
@@ -84,6 +85,7 @@ data class EngagementSnapshot(
 @androidx.compose.runtime.Immutable
 data class EventEngagementSnapshot(
     val hasReacted: Boolean = false,
+    val reactionPending: Boolean = false,
     val hasReposted: Boolean = false,
     val hasZapped: Boolean = false,
     val isNwcConfigured: Boolean = false,
@@ -95,6 +97,7 @@ data class EventEngagementSnapshot(
 internal fun EngagementSnapshot.forEvent(eventId: String): EventEngagementSnapshot =
     EventEngagementSnapshot(
         hasReacted = eventId in reactedIds,
+        reactionPending = eventId in pendingReactionIds,
         hasReposted = eventId in repostedIds,
         hasZapped = eventId in zappedIds,
         isNwcConfigured = isNwcConfigured,

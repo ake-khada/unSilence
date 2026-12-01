@@ -154,7 +154,7 @@ fun UserProfileScreen(
     val sensitiveMode   by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
     val selectedTab     by viewModel.selectedTab.collectAsStateWithLifecycle()
     val isLoadingPosts  by viewModel.isLoadingPosts.collectAsStateWithLifecycle()
-    val reactedIds      by actionsViewModel.reactedEventIds.collectAsStateWithLifecycle()
+    val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
     val repostedIds     by actionsViewModel.repostedEventIds.collectAsStateWithLifecycle()
     val zappedIds       by actionsViewModel.zappedEventIds.collectAsStateWithLifecycle()
     val zapLoadingIds   by actionsViewModel.zapLoading.collectAsStateWithLifecycle()
@@ -223,9 +223,10 @@ fun UserProfileScreen(
     )
 
     // ── Shared callbacks + engagement snapshot ────────────────────────────────
-    val engagement = remember(reactedIds, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
+    val engagement = remember(reactions, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
         EngagementSnapshot(
-            reactedIds = reactedIds,
+            reactedIds = reactions.confirmed,
+            pendingReactionIds = reactions.pending,
             repostedIds = repostedIds,
             zappedIds = zappedIds,
             isNwcConfigured = isNwcConfigured,

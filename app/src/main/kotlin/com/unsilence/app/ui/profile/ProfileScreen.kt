@@ -162,7 +162,7 @@ fun ProfileScreen(
     val wotProvenance   by viewModel.wotProvenance.collectAsStateWithLifecycle()
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
     val isLoadingPosts  by viewModel.isLoadingPosts.collectAsStateWithLifecycle()
-    val reactedIds      by actionsViewModel.reactedEventIds.collectAsStateWithLifecycle()
+    val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
     val repostedIds     by actionsViewModel.repostedEventIds.collectAsStateWithLifecycle()
     val zappedIds       by actionsViewModel.zappedEventIds.collectAsStateWithLifecycle()
     val zapLoadingIds   by actionsViewModel.zapLoading.collectAsStateWithLifecycle()
@@ -228,9 +228,10 @@ fun ProfileScreen(
     )
 
     // ── Shared callbacks + engagement snapshot ────────────────────────────────
-    val engagement = remember(reactedIds, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
+    val engagement = remember(reactions, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
         EngagementSnapshot(
-            reactedIds = reactedIds,
+            reactedIds = reactions.confirmed,
+            pendingReactionIds = reactions.pending,
             repostedIds = repostedIds,
             zappedIds = zappedIds,
             isNwcConfigured = isNwcConfigured,

@@ -129,6 +129,7 @@ fun ArticleReaderScreen(
     onZap: (request: ZapRequest) -> Unit = {},
     onSaveNwcUri: (String) -> Unit = {},
     hasReacted: Boolean = false,
+    reactions: ReactionState = ReactionState(),
     hasReposted: Boolean = false,
     hasZapped: Boolean = false,
     isNwcConfigured: Boolean = false,
@@ -652,6 +653,7 @@ fun ArticleReaderScreen(
                             reactionCount    = reactionCount,
                             zapTotalSats     = zapTotalSats,
                             hasReacted       = hasReacted,
+                            reactionPending = model.engagementId in reactions.pending,
                             hasReposted      = hasReposted,
                             hasZapped        = hasZapped,
                             isNwcConfigured  = isNwcConfigured,
@@ -762,6 +764,8 @@ fun ArticleReaderScreen(
                                             row = comment,
                                             role = CardRole.Reply,
                                             engagement = EventEngagementSnapshot(
+                                                hasReacted = cModel.engagementId in reactions.confirmed,
+                                                reactionPending = cModel.engagementId in reactions.pending,
                                                 isNwcConfigured = isNwcConfigured,
                                             ),
                                             host = commentCardHost.withRelayHints(

@@ -24,7 +24,7 @@ import com.unsilence.app.ui.common.ProvideAvatarViewport
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -190,6 +190,7 @@ internal fun ImmersiveEngagementSheet(
                             reactionCount = liveStats?.reactionCount ?: row.reactionCount,
                             zapTotalSats = liveStats?.zapTotalSats ?: row.zapTotalSats,
                             hasReacted = eventEngagement.hasReacted,
+                            reactionPending = eventEngagement.reactionPending,
                             hasReposted = eventEngagement.hasReposted,
                             hasZapped = eventEngagement.hasZapped,
                             isNwcConfigured = eventEngagement.isNwcConfigured,
@@ -304,7 +305,7 @@ internal fun ImmersiveEngagementSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Filled.Chat,
+                            Icons.AutoMirrored.Outlined.Chat,
                             contentDescription = null,
                             tint = Brand,
                             modifier = Modifier.size(20.dp),

@@ -2,7 +2,11 @@ package com.unsilence.app.ui.feed
 
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,11 +25,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,9 +42,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -77,6 +84,7 @@ internal fun EventActionBar(
     reactionCount: Int,
     zapTotalSats: Long,
     hasReacted: Boolean,
+    reactionPending: Boolean = false,
     hasReposted: Boolean,
     hasZapped: Boolean,
     isNwcConfigured: Boolean,
@@ -125,7 +133,7 @@ internal fun EventActionBar(
         // 5 action slots: reply · repost/quote · react · zap · dropdown chevron
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             EventActionButton(
-                icon               = Icons.AutoMirrored.Filled.Chat,
+                icon               = Icons.AutoMirrored.Outlined.Chat,
                 count              = replyCount,
                 contentDescription = "Replies",
                 onClick            = onComment,
@@ -180,6 +188,7 @@ internal fun EventActionBar(
             EventReactButton(
                 count            = reactionCount,
                 hasReacted       = hasReacted,
+                reactionPending  = reactionPending,
                 onTap            = onReact,
                 onOpenFullPicker = onReactLongPress,
                 pinnedEmojis     = pinnedEmojis,
@@ -304,6 +313,7 @@ internal fun EventActionButton(
 internal fun EventReactButton(
     count: Int,
     hasReacted: Boolean,
+    reactionPending: Boolean = false,
     onTap: () -> Unit,
     onOpenFullPicker: () -> Unit,
     pinnedEmojis: List<com.unsilence.app.data.memory.CustomEmoji> = emptyList(),
@@ -319,6 +329,7 @@ internal fun EventReactButton(
             modifier              = Modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .combinedClickable(
+                    enabled = !reactionPending,
                     onClick     = onTap,
                     onLongClick = {
                         if (pinnedEmojis.isNotEmpty()) showStrip = true
@@ -326,12 +337,16 @@ internal fun EventReactButton(
                     },
                 ),
         ) {
-            Icon(
-                imageVector        = Icons.Filled.Favorite,
-                contentDescription = "Reactions",
-                tint               = tint,
-                modifier           = Modifier.size(Sizing.actionIcon),
-            )
+            if (reactionPending) {
+                PendingReactionHeart(hasReacted)
+            } else {
+                Icon(
+                    imageVector = if (hasReacted) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    contentDescription = "Reactions",
+                    tint = tint,
+                    modifier = Modifier.size(Sizing.actionIcon),
+                )
+            }
             if (count > 0) {
                 Spacer(Modifier.width(Spacing.micro))
                 Text(
@@ -343,7 +358,7 @@ internal fun EventReactButton(
         }
 
         AnchoredActionStrip(
-            expanded = showStrip,
+            expanded = showStrip && !reactionPending,
             onDismissRequest = { showStrip = false },
         ) {
             EmojiQuickStrip(
@@ -358,6 +373,32 @@ internal fun EventReactButton(
                 },
             )
         }
+    }
+}
+
+@Composable
+private fun PendingReactionHeart(hasReacted: Boolean) {
+    val motionEnabled = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f
+    val pulse = if (motionEnabled) {
+        rememberInfiniteTransition(label = "Pending reaction").animateFloat(
+            initialValue = 1f,
+            targetValue = 0.65f,
+            animationSpec = infiniteRepeatable(tween(560), RepeatMode.Reverse),
+            label = "Heart outline alpha",
+        )
+    } else null
+
+    Box(Modifier.size(Sizing.actionIcon), contentAlignment = Alignment.Center) {
+        if (hasReacted) {
+            // Leave room for the pulsing outline around the solid heart.
+            Icon(Icons.Filled.Favorite, null, Modifier.size(Sizing.actionIcon * 0.75f), tint = Like)
+        }
+        Icon(
+            imageVector = Icons.Filled.FavoriteBorder,
+            contentDescription = "Reaction update pending",
+            tint = Like,
+            modifier = Modifier.size(Sizing.actionIcon).graphicsLayer { alpha = pulse?.value ?: 1f },
+        )
     }
 }
 

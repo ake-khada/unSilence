@@ -61,6 +61,7 @@ data class EventCardServices(
     val engagementRetryRevision: StateFlow<Long>,
     val imageDimensionCache: ImageDimensionCache?,
     val thumbnailCache: VideoThumbnailCache?,
+    val reactions: StateFlow<ReactionState>? = null,
 )
 
 /** Screen-specific display providers and policies used by card leaves. */
@@ -152,6 +153,7 @@ internal fun NoteActionsViewModel.eventCardServices(): EventCardServices = Event
     engagementRetryRevision = engagementRetryRevision,
     imageDimensionCache = imageDimensionCache,
     thumbnailCache = videoThumbnailCache,
+    reactions = reactions,
 )
 
 internal fun NoteActionsViewModel.eventCardHost(

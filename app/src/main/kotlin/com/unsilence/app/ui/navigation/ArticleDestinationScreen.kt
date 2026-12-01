@@ -48,7 +48,7 @@ internal fun ArticleDestinationScreen(
         return
     }
     val (row, model) = content
-    val reacted by actions.reactedEventIds.collectAsStateWithLifecycle()
+    val reactions by actions.reactions.collectAsStateWithLifecycle()
     val reposted by actions.repostedEventIds.collectAsStateWithLifecycle()
     val zapped by actions.zappedEventIds.collectAsStateWithLifecycle()
     val loading by actions.zapLoading.collectAsStateWithLifecycle()
@@ -78,7 +78,8 @@ internal fun ArticleDestinationScreen(
         onRepost = { actions.repost(model.engagementId, model.pubkey, row.relayUrl) },
         onZap = { actions.zap(model.engagementId, model.pubkey, row.relayUrl, it) },
         onSaveNwcUri = actions::saveNwcUri,
-        hasReacted = model.engagementId in reacted,
+        hasReacted = model.engagementId in reactions.confirmed,
+        reactions = reactions,
         hasReposted = model.engagementId in reposted,
         hasZapped = model.engagementId in zapped,
         isNwcConfigured = actions.isNwcConfigured,

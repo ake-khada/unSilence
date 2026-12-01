@@ -3,7 +3,7 @@ package com.unsilence.app.data.repository
 import com.unsilence.app.data.relay.GLOBAL_RELAY_URLS
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -16,25 +16,40 @@ internal suspend fun awaitRelayAcceptance(
     register: (callback: (relayUrl: String, accepted: Boolean, message: String) -> Unit) -> Unit,
     unregister: () -> Unit,
     dispatch: suspend () -> Unit,
-): Boolean {
-    if (targetRelays.isEmpty()) return false
-    val pending = ConcurrentHashMap.newKeySet<String>().apply { addAll(targetRelays) }
-    val verdict = CompletableDeferred<Boolean>()
+): Boolean = awaitPublishOutcome(targetRelays, timeoutMs, register, unregister) {
+    dispatch()
+    targetRelays
+} == RelayPublishOutcome.Accepted
 
-    register callback@{ relayUrl, accepted, _ ->
-        if (verdict.isCompleted || !pending.remove(relayUrl)) return@callback
-        if (accepted) {
-            verdict.complete(true)
-        } else if (pending.isEmpty()) {
-            verdict.complete(false)
-        }
+internal enum class RelayPublishOutcome { Accepted, Rejected, NotSent, Unconfirmed }
+
+/** A socket can deliver an OK while dispatch is still queuing the other sends. */
+internal suspend fun awaitPublishOutcome(
+    targetRelays: Set<String>,
+    timeoutMs: Long,
+    register: ((String, Boolean, String) -> Unit) -> Unit,
+    unregister: () -> Unit,
+    dispatch: suspend () -> Set<String>,
+): RelayPublishOutcome {
+    if (targetRelays.isEmpty()) return RelayPublishOutcome.NotSent
+    val replies = Channel<Pair<String, Boolean>>(targetRelays.size)
+    val observed = ConcurrentHashMap.newKeySet<String>()
+    register { relay, accepted, _ ->
+        if (relay in targetRelays && observed.add(relay)) replies.trySend(relay to accepted)
     }
-
-    return try {
-        dispatch()
-        withTimeoutOrNull(timeoutMs) { verdict.await() } ?: false
+    try {
+        val pending = dispatch().intersect(targetRelays).toMutableSet()
+        if (pending.isEmpty()) return RelayPublishOutcome.NotSent
+        return withTimeoutOrNull(timeoutMs) {
+            while (pending.isNotEmpty()) {
+                val (relay, accepted) = replies.receive()
+                if (pending.remove(relay) && accepted) return@withTimeoutOrNull RelayPublishOutcome.Accepted
+            }
+            RelayPublishOutcome.Rejected
+        } ?: RelayPublishOutcome.Unconfirmed
     } finally {
         unregister()
+        replies.close()
     }
 }
 

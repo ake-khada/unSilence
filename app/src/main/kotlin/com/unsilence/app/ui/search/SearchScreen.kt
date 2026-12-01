@@ -108,6 +108,7 @@ import com.unsilence.app.ui.feed.EmojiPickerSheet
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import com.unsilence.app.ui.feed.engagementId
 import com.unsilence.app.ui.feed.eventCardHost
+import com.unsilence.app.ui.feed.ReactionState
 import com.unsilence.app.ui.shared.EngagementSnapshot
 import com.unsilence.app.ui.shared.FeedDivider
 import com.unsilence.app.ui.shared.CardRole
@@ -168,7 +169,7 @@ fun SearchScreen(
     val wotLookups by wotLookupState
     val wotLookup = rememberCardWotLookup(wotLookupState)
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
-    val reactedIds      by actionsViewModel.reactedEventIds.collectAsStateWithLifecycle()
+    val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
     val repostedIds     by actionsViewModel.repostedEventIds.collectAsStateWithLifecycle()
     val zappedIds       by actionsViewModel.zappedEventIds.collectAsStateWithLifecycle()
     val zapLoadingIds   by actionsViewModel.zapLoading.collectAsStateWithLifecycle()
@@ -616,7 +617,7 @@ fun SearchScreen(
                         )
                     } else {
                         val engagement = rememberEngagement(
-                            reactedIds, repostedIds, zappedIds, isNwcConfigured,
+                            reactions, repostedIds, zappedIds, isNwcConfigured,
                             zapLoadingIds, optimisticSats, zapFlash,
                         )
                         AvatarLazyColumn(
@@ -710,7 +711,7 @@ fun SearchScreen(
                         )
                     } else {
                         val engagement = rememberEngagement(
-                            reactedIds, repostedIds, zappedIds, isNwcConfigured,
+                            reactions, repostedIds, zappedIds, isNwcConfigured,
                             zapLoadingIds, optimisticSats, zapFlash,
                         )
                         AvatarLazyColumn(
@@ -964,16 +965,18 @@ private fun ProfileCard(
 
 @Composable
 private fun rememberEngagement(
-    reactedIds: Set<String>,
+    reactions: ReactionState,
     repostedIds: Set<String>,
     zappedIds: Set<String>,
     isNwcConfigured: Boolean,
     zapLoadingIds: Set<String>,
     optimisticSats: Map<String, Long>,
     zapFlash: NoteActionsViewModel.ZapFlashState?,
-): EngagementSnapshot = remember(reactedIds, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
+): EngagementSnapshot = remember(reactions, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
     EngagementSnapshot(
-        reactedIds = reactedIds, repostedIds = repostedIds, zappedIds = zappedIds,
+        reactedIds = reactions.confirmed,
+        pendingReactionIds = reactions.pending,
+        repostedIds = repostedIds, zappedIds = zappedIds,
         isNwcConfigured = isNwcConfigured, zapLoadingIds = zapLoadingIds,
         optimisticZapSats = optimisticSats, zapFlash = zapFlash,
     )

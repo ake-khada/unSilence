@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.unsilence.app.data.init.InitGate
+import com.unsilence.app.data.repository.RelayPublishOutcome
+import com.unsilence.app.data.repository.awaitPublishOutcome
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.auth.SigningManager
 import com.unsilence.app.data.settings.SettingsStore
@@ -61,6 +64,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
@@ -68,6 +73,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -96,6 +102,10 @@ private const val ZAP_REQUEST_MAX_AUTHOR_WRITE_RELAYS = 4
 private const val ZAP_REQUEST_MAX_OWN_READ_RELAYS = 2
 private const val ZAP_REQUEST_MAX_SOURCE_RELAYS = 2
 private const val ZAP_REQUEST_MAX_HINT_RELAYS = 1
+internal const val REACTION_ACK_TIMEOUT_MS = 6_000L
+
+data class ReactionState(val confirmed: Set<String> = emptySet(), val pending: Set<String> = emptySet())
+
 private const val POLL_RESPONSE_REFRESH_MS = 60_000L
 
 /**
@@ -105,6 +115,7 @@ private const val POLL_RESPONSE_REFRESH_MS = 60_000L
 @HiltViewModel
 class NoteActionsViewModel @Inject constructor(
     private val keyManager: KeyManager,
+    private val initGate: InitGate,
     private val signingManager: SigningManager,
     private val relayPool: RelayPool,
     private val relayPreferencesStore: RelayPreferencesStore,
@@ -422,15 +433,11 @@ class NoteActionsViewModel @Inject constructor(
      * Set of event IDs the current user has reacted to.
      * MES re-emits via _actionSignal on every kind-7 insert.
      */
-    private val storedReactedEventIds: StateFlow<Set<String>> =
-        pubkeyHex?.let { pk ->
-            memoryEventStore.reactedEventIdsFlow(pk)
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
-        } ?: MutableStateFlow(emptySet())
     private val pendingReactionIds = MutableStateFlow<Set<String>>(emptySet())
-    val reactedEventIds: StateFlow<Set<String>> =
-        combine(storedReactedEventIds, pendingReactionIds) { stored, pending -> stored + pending }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+    val reactions: StateFlow<ReactionState> = pubkeyHex?.let { owner ->
+        combine(memoryEventStore.reactedEventIdsFlow(owner), pendingReactionIds, ::ReactionState)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReactionState())
+    } ?: MutableStateFlow(ReactionState())
 
     /**
      * Set of event IDs the current user has reposted.
@@ -554,61 +561,73 @@ class NoteActionsViewModel @Inject constructor(
         emoji: String = "+",
         customEmojiUrl: String? = null,
     ) {
-        val defaultReaction = emoji == "+" && customEmojiUrl == null
-        if (defaultReaction && eventId in pendingReactionIds.value) return
-        val addingDefaultReaction = defaultReaction && !hasOwnReactionForTarget(eventId)
-        if (addingDefaultReaction) {
-            pendingReactionIds.value = pendingReactionIds.value + eventId
-        }
+        val owner = pubkeyHex ?: return
+        val session = initGate.currentSession
+        if (!initGate.isCurrent(session, owner)) return
+        if (eventId in pendingReactionIds.getAndUpdate { it + eventId }) return
         viewModelScope.launch(Dispatchers.IO) {
-            if (defaultReaction && !addingDefaultReaction && hasOwnReactionForTarget(eventId)) {
-                deleteOwnReaction(eventId, eventPubkey)
-                return@launch
+            var action = "Reaction"
+            var queued = false
+            fun canSend() = initGate.isCurrent(session, owner) && keyManager.getPublicKeyHex() == owner
+            fun ifOwner(block: () -> Unit) = initGate.ifCurrent(session, owner) {
+                if (keyManager.getPublicKeyHex() == owner) block()
             }
-            val nowSeconds = System.currentTimeMillis() / 1000L
-
-            val target = memoryEventStore.getNostrEvent(eventId)
-            val targetDTag = target?.tags
-                ?.firstOrNull { it.size >= 2 && it[0] == "d" }
-                ?.getOrNull(1)
-            val tags = buildReactionTags(
-                targetId = eventId,
-                targetPubkey = eventPubkey,
-                targetKind = target?.kind,
-                targetDTag = targetDTag,
-                emoji = emoji,
-                customEmojiUrl = customEmojiUrl,
-            )
-
-            val template = EventTemplate<ReactionEvent>(
-                createdAt = nowSeconds,
-                kind      = ReactionEvent.KIND,
-                tags      = tags,
-                content   = emoji,
-            )
-            val signed = signingManager.sign(template) ?: run {
-                if (addingDefaultReaction) {
-                    pendingReactionIds.value = pendingReactionIds.value - eventId
+            try {
+                val remove = emoji == "+" && customEmojiUrl == null && hasOwnReactionForTarget(eventId)
+                val template = if (remove) {
+                    action = "Reaction removal"
+                    val originals = ownReactionsForTarget(owner, eventId)
+                    if (originals.isEmpty()) {
+                        ifOwner { _actionError.tryEmit("Unlike failed — original reaction not found") }
+                        return@launch
+                    }
+                    deletionTemplate(originals)
+                } else {
+                    val target = memoryEventStore.getNostrEvent(eventId)
+                    EventTemplate<Event>(
+                        createdAt = System.currentTimeMillis() / 1000L,
+                        kind = ReactionEvent.KIND,
+                        tags = buildReactionTags(eventId, eventPubkey, target?.kind,
+                            target?.tags?.firstOrNull { it.firstOrNull() == "d" }?.getOrNull(1), emoji, customEmojiUrl),
+                        content = emoji,
+                    )
                 }
-                _actionError.tryEmit("React failed — signing rejected (check Amber permissions)")
-                return@launch
+                val signed = signingManager.sign(template, expectedPubkey = owner)
+                if (signed == null) {
+                    ifOwner { _actionError.tryEmit("$action not signed") }
+                    return@launch
+                }
+                if (!canSend()) return@launch
+                val blocked = memoryEventStore.getBlockedRelayUrls(owner).mapNotNull(::normalizeRelayUrl).toSet()
+                val targets = engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() - blocked
+                val outcome = awaitPublishOutcome(
+                    targetRelays = targets,
+                    timeoutMs = REACTION_ACK_TIMEOUT_MS,
+                    register = { callback -> relayPool.registerPublishCallback(signed.id, callback) },
+                    unregister = { relayPool.unregisterPublishCallback(signed.id) },
+                    dispatch = {
+                        relayPool.publish(toEventJson(signed), targets.toList(), ::canSend).also { queued = it.isNotEmpty() }
+                    },
+                )
+                ifOwner {
+                    when (outcome) {
+                        RelayPublishOutcome.Accepted -> {
+                            memoryEventStore.insert(signedEventToNostrEvent(signed))
+                            snapshotScheduler.scheduleImmediate()
+                            _actionConfirmed.tryEmit(Unit)
+                        }
+                        RelayPublishOutcome.NotSent -> _actionError.tryEmit("$action not sent")
+                        RelayPublishOutcome.Rejected -> _actionError.tryEmit("$action rejected")
+                        RelayPublishOutcome.Unconfirmed -> _actionError.tryEmit("$action unconfirmed")
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ifOwner { _actionError.tryEmit(if (queued) "$action unconfirmed" else "$action not sent") }
+            } finally {
+                pendingReactionIds.update { it - eventId }
             }
-
-            // Optimistic insert → MES actor-index updates → reactedEventIdsFlow re-emits
-            memoryEventStore.insert(signedEventToNostrEvent(signed))
-            _actionConfirmed.tryEmit(Unit)
-            snapshotScheduler.scheduleImmediate()
-            if (addingDefaultReaction) clearPendingReactionWhenStored(eventId)
-            relayPool.publish(toEventJson(signed), engagementTargets(eventPubkey))
-        }
-    }
-
-    private fun clearPendingReactionWhenStored(eventId: String) {
-        viewModelScope.launch {
-            withTimeoutOrNull(2_000L) {
-                storedReactedEventIds.filter { eventId in it }.first()
-            }
-            pendingReactionIds.value = pendingReactionIds.value - eventId
         }
     }
 
@@ -698,28 +717,15 @@ class NoteActionsViewModel @Inject constructor(
         }
     }
 
-    private suspend fun deleteOwnReaction(eventId: String, eventPubkey: String) {
-        val own = pubkeyHex ?: return
-        val targetKeys = listOfNotNull(eventId, memoryEventStore.articleCoordForEvent(eventId)).distinct()
-        val deletedEvents = targetKeys
-            .flatMap { memoryEventStore.reactionEventIdsForTarget(own, it) }
+    private fun ownReactionsForTarget(owner: String, eventId: String): List<NostrEvent> =
+        listOfNotNull(eventId, memoryEventStore.articleCoordForEvent(eventId)).distinct()
+            .flatMap { memoryEventStore.reactionEventIdsForTarget(owner, it) }
             .distinct()
-            .mapNotNull { memoryEventStore.getNostrEvent(it) }
-            .filter { it.pubkey == own && it.kind == ReactionEvent.KIND }
-        if (deletedEvents.isEmpty()) {
-            _actionError.tryEmit("Unlike failed — original reaction not found")
-            return
-        }
-        publishDeletionRequest(
-            deletedEvents = deletedEvents,
-            relayTargets = engagementTargets(eventPubkey),
-            signingError = "Unlike failed — signing rejected (check Amber permissions)",
-        )
-    }
+            .mapNotNull(memoryEventStore::getNostrEvent)
+            .filter { it.pubkey == owner && it.kind == ReactionEvent.KIND }
 
     private fun hasOwnReactionForTarget(eventId: String): Boolean {
         val own = pubkeyHex ?: return false
-        if (eventId in reactedEventIds.value) return true
         val targetKeys = listOfNotNull(eventId, memoryEventStore.articleCoordForEvent(eventId)).distinct()
         return targetKeys.any { memoryEventStore.reactionEventIdsForTarget(own, it).isNotEmpty() }
     }
@@ -750,19 +756,20 @@ class NoteActionsViewModel @Inject constructor(
         return targetKeys.any { memoryEventStore.repostEventIdsForTarget(own, it).isNotEmpty() }
     }
 
+    private fun deletionTemplate(events: List<NostrEvent>) = EventTemplate<Event>(
+        createdAt = System.currentTimeMillis() / 1000L,
+        kind = 5,
+        tags = buildDeletionRequestTags(events),
+        content = "",
+    )
+
     private suspend fun publishDeletionRequest(
         deletedEvents: List<NostrEvent>,
         relayTargets: List<String>,
         signingError: String,
     ) {
         if (deletedEvents.isEmpty()) return
-        val nowSeconds = System.currentTimeMillis() / 1000L
-        val signed = signingManager.sign(EventTemplate<Event>(
-            createdAt = nowSeconds,
-            kind = 5,
-            tags = buildDeletionRequestTags(deletedEvents),
-            content = "",
-        )) ?: run {
+        val signed = signingManager.sign(deletionTemplate(deletedEvents)) ?: run {
             _actionError.tryEmit(signingError)
             return
         }
