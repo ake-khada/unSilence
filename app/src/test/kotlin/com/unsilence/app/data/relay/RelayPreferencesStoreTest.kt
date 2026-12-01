@@ -10,6 +10,9 @@ import com.unsilence.app.data.DEFAULT_WOT_RELAY
 import com.unsilence.app.domain.model.GlobalFeedLens
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -184,6 +187,81 @@ class RelayPreferencesStoreTest {
         previousFetch.join()
         assertEquals(200L, store.lastWotFetchAt())
         assertEquals("b-targets", store.lastWotTargetsHash())
+    }
+
+    @Test
+    fun `a waiting bootstrap takes over a cancelled manual refresh`() = runTest {
+        val store = RelayPreferencesStore(newDataStore(), backgroundScope)
+        val owner = "a".repeat(64)
+        val provider = wotProviderDescriptorFromPrefs(store.ensureWotPrefsOwner(owner))
+        val started = CompletableDeferred<Unit>()
+        val manual = launch {
+            store.syncWotScores(owner, provider, { true }) {
+                started.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        started.await()
+        val bootstrap = async {
+            store.syncWotScores(owner, provider, { true }) { "completed-targets" }
+        }
+        testScheduler.runCurrent()
+        assertFalse(bootstrap.isCompleted)
+        manual.cancelAndJoin()
+        assertTrue(bootstrap.await())
+        assertNull(store.wotSync.value)
+        assertEquals("completed-targets", store.lastWotTargetsHash())
+    }
+
+    @Test
+    fun `a superseded provider cannot stamp or clear its replacement and logout clears retry`() = runTest {
+        val store = RelayPreferencesStore(newDataStore(), backgroundScope)
+        val owner = "a".repeat(64)
+        val old = wotProviderDescriptorFromPrefs(store.ensureWotPrefsOwner(owner))
+        val started = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<String>()
+        val first = async {
+            store.syncWotScores(owner, old, { true }) {
+                started.complete(Unit)
+                response.await()
+            }
+        }
+        started.await()
+        store.setWotProvider("b".repeat(64), "wss://new.example", WotProviderSource.CUSTOM)
+        val provider = wotProviderDescriptorFromPrefs(store.wotProviderPrefsSuspending())
+        assertFalse(store.syncWotScores(owner, provider, { true }) { null })
+        response.complete("superseded")
+        assertFalse(first.await())
+        val pendingRetry = requireNotNull(store.wotSync.value)
+        assertTrue(pendingRetry.matches(owner, provider) && pendingRetry.incomplete)
+        assertEquals(0L, store.lastWotFetchAt())
+        store.clearActiveWotFilter()
+        assertNull(store.wotSync.value)
+    }
+
+    @Test
+    fun `a failed refresh releases its waiters without sending a second request`() = runTest {
+        val store = RelayPreferencesStore(newDataStore(), backgroundScope)
+        val owner = "a".repeat(64)
+        val provider = wotProviderDescriptorFromPrefs(store.ensureWotPrefsOwner(owner))
+        val started = CompletableDeferred<Unit>()
+        val fail = CompletableDeferred<Unit>()
+        val first = async {
+            store.syncWotScores(owner, provider, { true }) {
+                started.complete(Unit)
+                fail.await()
+                throw java.io.IOException("Interrupted response")
+            }
+        }
+        started.await()
+        val second = async {
+            store.syncWotScores(owner, provider, { true }) { throw AssertionError("Unexpected second fetch") }
+        }
+        testScheduler.runCurrent()
+        fail.complete(Unit)
+        assertFalse(first.await())
+        assertFalse(second.await())
+        assertTrue(requireNotNull(store.wotSync.value).incomplete)
     }
 
     private fun kotlinx.coroutines.test.TestScope.newDataStore() =

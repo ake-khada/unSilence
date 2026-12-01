@@ -33,6 +33,7 @@ import com.unsilence.app.data.relay.canMaterializeEmptyContactList
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.relay.shouldSkipBootstrapWotFetch
 import com.unsilence.app.data.relay.wotProviderDescriptorFromPrefs
+import com.unsilence.app.data.relay.refreshFollowScores
 import com.unsilence.app.data.relay.wotTargetsHash
 import com.unsilence.app.data.repository.MuteListRepository
 import com.unsilence.app.data.repository.MuteSyncState
@@ -180,6 +181,8 @@ internal suspend fun refreshBootstrapWot(
             provider
         }
     } else null
+    // The user can choose another provider while the registry lookup is suspended.
+    if (store.ownPubkey != owner || preferences.wotProviderPrefsSuspending() != prefs) return null
     val provider = declared ?: wotProviderDescriptorFromPrefs(prefs)
     store.setActiveWotProvider(provider.providerPubkey, provider.relayHint,
         allowDiscovery = prefs.source != WotProviderSource.CUSTOM)
@@ -196,13 +199,7 @@ internal suspend fun refreshBootstrapWot(
     }
 
     Log.d(TAG, "Phase3: fetching WoT assertions for ${targets.size} target(s)")
-    val ok = relays.fetchWotAssertions(provider.providerPubkey, provider.relayHint, targets, listOf(owner))
-    if (!ok) {
-        Log.w(TAG, "Phase3: WoT fetch failed — not advancing 12h gate")
-        return null
-    }
-    val targetsHash = wotTargetsHash(provider.providerPubkey, targets, store.wotQueryRelay)
-    return if (preferences.setLastWotFetch(owner, System.currentTimeMillis(), targetsHash)) provider else null
+    return if (refreshFollowScores(owner, provider, targets, preferences, store, relays)) provider else null
 }
 
 @Singleton

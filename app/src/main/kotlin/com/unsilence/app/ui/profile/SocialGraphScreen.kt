@@ -682,7 +682,7 @@ private fun RankRing(rank: Int) {
 }
 
 @Composable
-private fun CoverageCard(
+internal fun CoverageCard(
     state: SocialGraphUiState,
     now: Long,
     onRefresh: () -> Unit,
@@ -690,15 +690,19 @@ private fun CoverageCard(
     SettingsCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             SectionLabel("Coverage", modifier = Modifier.weight(1f))
-            IconButton(
-                onClick = onRefresh,
-                enabled = !state.refreshing,
-                modifier = Modifier.size(34.dp),
-            ) {
-                if (state.refreshing) {
-                    CircularProgressIndicator(color = Brand, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                } else {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Brand, modifier = Modifier.size(18.dp))
+            if (state.scoreSync == ScoreSyncStatus.Incomplete && !state.refreshing) {
+                TextButton(onClick = onRefresh, modifier = Modifier.height(34.dp)) { Text("Retry", color = Brand) }
+            } else {
+                IconButton(
+                    onClick = onRefresh,
+                    enabled = !state.refreshing && state.ownPubkey != null,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    if (state.refreshing) {
+                        CircularProgressIndicator(color = Brand, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = Brand, modifier = Modifier.size(18.dp))
+                    }
                 }
             }
         }
@@ -719,8 +723,13 @@ private fun CoverageCard(
                 .clip(RoundedCornerShape(999.dp)),
         )
         Spacer(Modifier.height(Spacing.small))
+        val status = when (state.scoreSync) {
+            ScoreSyncStatus.Syncing -> "Syncing scores…"
+            ScoreSyncStatus.Incomplete -> "Sync incomplete"
+            ScoreSyncStatus.Idle -> formatSyncedAgo(state.lastWotFetchAt, now)
+        }
         Text(
-            text = "${formatSyncedAgo(state.lastWotFetchAt, now)} · ${state.activeProvider.relayHint}",
+            text = "$status · ${state.activeProvider.relayHint}",
             color = Text3,
             style = AppTextStyles.caption,
             maxLines = 1,

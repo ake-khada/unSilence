@@ -25,14 +25,14 @@ import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.relay.normalizeWotProviderPubkeyInput
 import com.unsilence.app.data.relay.parseEncryptedWotProviderTagsJson
 import com.unsilence.app.data.relay.toEventJson
-import com.unsilence.app.data.relay.wotTargetsHash
+import com.unsilence.app.data.relay.refreshFollowScores
+import com.unsilence.app.data.relay.WotSyncAttempt
 import com.unsilence.app.data.repository.UserRepository
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,6 +46,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+enum class ScoreSyncStatus { Idle, Syncing, Incomplete }
 
 data class SocialGraphUiState(
     val ownPubkey: String?,
@@ -62,13 +64,16 @@ data class SocialGraphUiState(
     val feedWotDisplayMode: FeedWotDisplayMode,
     val publishProviderListNeeded: Boolean,
     val publishingProviderList: Boolean,
-    val refreshing: Boolean,
+    val checkingProvider: Boolean,
+    val scoreSync: ScoreSyncStatus,
     val customExpanded: Boolean,
     val customPubkeyInput: String,
     val customRelayInput: String,
     val customError: String?,
     val statusMessage: String?,
 ) {
+    val refreshing: Boolean get() = checkingProvider || scoreSync == ScoreSyncStatus.Syncing
+
     companion object {
         val EMPTY = SocialGraphUiState(
             ownPubkey = null,
@@ -89,7 +94,8 @@ data class SocialGraphUiState(
             feedWotDisplayMode = FeedWotDisplayMode.NUMBERS,
             publishProviderListNeeded = false,
             publishingProviderList = false,
-            refreshing = false,
+            checkingProvider = false,
+            scoreSync = ScoreSyncStatus.Idle,
             customExpanded = false,
             customPubkeyInput = "",
             customRelayInput = "",
@@ -125,7 +131,6 @@ class SocialGraphViewModel @Inject constructor(
     private val ownPubkey = keyManager.getPublicKeyHex()
     private val ownNpub = ownPubkey?.let { runCatching { it.hexToByteArray().toNpub() }.getOrNull() }
     private val localState = MutableStateFlow(SocialGraphLocalState())
-    private val refreshGeneration = AtomicInteger(0)
     @Volatile private var refreshJob: Job? = null
 
     val uiState = combine(
@@ -136,9 +141,9 @@ class SocialGraphViewModel @Inject constructor(
             relayPreferencesStore.lastWotFetchAtFlow(),
             relayPreferencesStore.feedWotDisplayModeFlow(),
         ) { lastFetchAt, feedWotDisplayMode -> lastFetchAt to feedWotDisplayMode },
-        localState,
-    ) { prefs, _, _, displayPrefs, local ->
-        buildUiState(prefs, displayPrefs.first, displayPrefs.second, local)
+        combine(localState, relayPreferencesStore.wotSync) { local, sync -> local to sync },
+    ) { prefs, _, _, displayPrefs, (local, sync) ->
+        buildUiState(prefs, displayPrefs.first, displayPrefs.second, local, sync)
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(5_000),
@@ -177,7 +182,10 @@ class SocialGraphViewModel @Inject constructor(
     }
 
     fun refresh() {
-        startRefresh(memoryEventStore.activeWotProvider(), replaceExisting = false)
+        val provider = memoryEventStore.activeWotProvider()
+        val attempt = relayPreferencesStore.wotSync.value
+        if (attempt != null && !attempt.incomplete && attempt.matches(ownPubkey, provider)) return
+        startRefresh(provider, replaceExisting = attempt?.incomplete == true)
     }
 
     fun selectDefault() {
@@ -304,11 +312,13 @@ class SocialGraphViewModel @Inject constructor(
         lastFetchAt: Long,
         feedWotDisplayMode: FeedWotDisplayMode,
         local: SocialGraphLocalState,
+        sync: WotSyncAttempt?,
     ): SocialGraphUiState {
         val activeProvider = memoryEventStore.effectiveWotProvider()
         val declaredProvider = memoryEventStore.ownWotProviderFromRegistry()
         val ownProvider = memoryEventStore.ownWotProviderFromRegistry() ?: local.decryptedOwnProvider
         val follows = ownPubkey?.let { memoryEventStore.getFollows(it) } ?: emptySet()
+        val attempt = sync?.takeIf { it.matches(ownPubkey, memoryEventStore.activeWotProvider()) }
         val assertions = memoryEventStore.getWotAssertions()
         val registryEvent = memoryEventStore.latestOwnWotProviderRegistryEvent()
         return SocialGraphUiState(
@@ -334,7 +344,12 @@ class SocialGraphViewModel @Inject constructor(
                     !sameProvider(declaredProvider, activeProvider)
                 ),
             publishingProviderList = local.publishingProviderList,
-            refreshing = local.refreshing,
+            checkingProvider = local.refreshing,
+            scoreSync = when {
+                attempt == null -> ScoreSyncStatus.Idle
+                attempt.incomplete -> ScoreSyncStatus.Incomplete
+                else -> ScoreSyncStatus.Syncing
+            },
             customExpanded = local.customExpanded,
             customPubkeyInput = local.customPubkeyInput,
             customRelayInput = local.customRelayInput,
@@ -384,83 +399,27 @@ class SocialGraphViewModel @Inject constructor(
     }
 
     private fun startRefresh(provider: WotProviderDescriptor, replaceExisting: Boolean) {
-        val existing = refreshJob
-        if (existing?.isActive == true) {
-            if (!replaceExisting) {
-                viewModelScope.launch {
-                    setStatus("Refresh already running")
-                }
-                return
-            }
-            existing.cancel()
+        val own = ownPubkey ?: return
+        if (refreshJob?.isActive == true) {
+            if (!replaceExisting) return
+            refreshJob?.cancel()
         }
-        val generation = refreshGeneration.incrementAndGet()
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
-            runRefresh(provider, generation)
+            setBusy(false, null)
+            val targets = memoryEventStore.getFollows(own).orEmpty() + own
+            refreshFollowScores(own, provider, targets, relayPreferencesStore, memoryEventStore, relayPool)
         }
     }
 
-    private suspend fun runRefresh(provider: WotProviderDescriptor, generation: Int) {
-        setBusy(true, null, generation)
-        try {
-            val own = ownPubkey ?: return setStatus("No account is loaded", generation)
-            if (!isCurrentProvider(provider)) {
-                return
-            }
-            val targets = buildWotTargets(own)
-            val ok = relayPool.fetchWotAssertions(
-                providerPubkey = provider.providerPubkey,
-                relayHint = provider.relayHint,
-                subjects = targets,
-                prioritySubjects = listOf(own),
-            )
-            if (!isCurrentProvider(provider) || !isCurrentRefresh(generation)) {
-                return
-            }
-            if (ok) {
-                val recorded = relayPreferencesStore.setLastWotFetch(
-                    own, System.currentTimeMillis(),
-                    wotTargetsHash(provider.providerPubkey, targets, memoryEventStore.wotQueryRelay),
-                )
-                if (recorded) setStatus("Synced from ${memoryEventStore.wotQueryRelay}", generation)
-            } else if (hasUsefulWotData(own)) {
-                setStatus("Partial sync", generation)
-            } else {
-                setStatus("Sync did not complete", generation)
-            }
-        } finally {
-            setBusy(false, localState.value.statusMessage, generation)
-        }
-    }
-
-    private fun isCurrentRefresh(generation: Int): Boolean =
-        refreshGeneration.get() == generation
-
-    private fun isCurrentProvider(provider: WotProviderDescriptor): Boolean =
-        memoryEventStore.ownPubkey == ownPubkey && sameProvider(memoryEventStore.activeWotProvider(), provider)
-
-    private fun buildWotTargets(own: String): Set<String> =
-        (memoryEventStore.getFollows(own) ?: emptySet()) + own
-
-    private fun hasUsefulWotData(own: String): Boolean {
-        val follows = memoryEventStore.getFollows(own) ?: emptySet()
-        val coverage = computeWotCoverage(follows, memoryEventStore.getWotAssertions())
-        return memoryEventStore.wotFor(own) is WotLookup.Scored || coverage.scored > 0
-    }
-
-    private suspend fun setBusy(value: Boolean, message: String?, generation: Int? = null) {
+    private suspend fun setBusy(value: Boolean, message: String?) {
         withContext(Dispatchers.Main.immediate) {
-            if (generation == null || isCurrentRefresh(generation)) {
-                localState.value = localState.value.copy(refreshing = value, statusMessage = message)
-            }
+            localState.value = localState.value.copy(refreshing = value, statusMessage = message)
         }
     }
 
-    private suspend fun setStatus(message: String, generation: Int? = null) {
+    private suspend fun setStatus(message: String) {
         withContext(Dispatchers.Main.immediate) {
-            if (generation == null || isCurrentRefresh(generation)) {
-                localState.value = localState.value.copy(statusMessage = message)
-            }
+            localState.value = localState.value.copy(statusMessage = message)
         }
     }
 

@@ -15,12 +15,14 @@ import android.util.Log
 import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
 import com.unsilence.app.data.DEFAULT_WOT_RELAY
 import com.unsilence.app.data.memory.DEFAULT_HASHTAG_CAP
+import com.unsilence.app.data.memory.WotProviderDescriptor
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.domain.model.AutomaticMediaPreferences
 import com.unsilence.app.domain.model.AutomaticMediaMode
 import com.unsilence.app.domain.model.GlobalFeedLens
 import com.unsilence.app.domain.model.parseGlobalFeedLens
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -138,6 +140,9 @@ class RelayPreferencesStore internal constructor(
         dataStore.edit { prefs -> prefs[KEY_LAST_MONITOR_FETCH] = timestamp }
     }
 
+    private val currentSync = MutableStateFlow<WotSyncAttempt?>(null)
+    internal val wotSync = currentSync.asStateFlow()
+
     // ─── NIP-85 WoT Provider ───────────────────────────────────────────────
 
     fun wotProviderPrefsFlow(): Flow<WotProviderPrefs> =
@@ -161,6 +166,7 @@ class RelayPreferencesStore internal constructor(
             val storedOwner = prefs[KEY_WOT_PREFS_OWNER]
             val previousOwner = normalizeHexPubkey(storedOwner)
             if (previousOwner != normalizedCurrent) {
+                currentSync.value = null
                 if (previousOwner != null) {
                     prefs[accountFilterEnabledKey(previousOwner)] = prefs[KEY_WOT_FILTER_ENABLED] ?: false
                     prefs[accountFilterMinimumKey(previousOwner)] = prefs[KEY_WOT_FILTER_MINIMUM] ?: 1
@@ -196,6 +202,11 @@ class RelayPreferencesStore internal constructor(
             val normalizedRelay = normalizeRelayUrl(relay) ?: DEFAULT_WOT_RELAY
             val provider = WotProviderPrefs(normalizedPubkey, normalizedRelay, source)
             dataStore.edit { prefs ->
+                if (prefs.toWotProviderPrefs() != provider) {
+                    currentSync.value = null
+                    prefs.remove(KEY_LAST_WOT_FETCH)
+                    prefs.remove(KEY_LAST_WOT_TARGETS_HASH)
+                }
                 prefs.writeActiveWotProviderPrefs(provider)
                 normalizeHexPubkey(prefs[KEY_WOT_PREFS_OWNER])?.let { owner ->
                     prefs.writeAccountWotProviderPrefs(owner, provider)
@@ -214,18 +225,67 @@ class RelayPreferencesStore internal constructor(
     suspend fun lastWotTargetsHash(): String =
         dataStore.data.first()[KEY_LAST_WOT_TARGETS_HASH].orEmpty()
 
-    /** Only the account that started a successful fetch may advance its freshness gate. */
-    suspend fun setLastWotFetch(expectedOwner: String, timestamp: Long, targetsHash: String): Boolean =
-        editMutex.withLock {
-            val owner = normalizeHexPubkey(expectedOwner) ?: return@withLock false
-            if (activeScoreFilter.value == null) return@withLock false
-            val updated = dataStore.edit { prefs ->
-                if (prefs[KEY_WOT_PREFS_OWNER] != owner) return@edit
-                prefs[KEY_LAST_WOT_FETCH] = timestamp
-                prefs[KEY_LAST_WOT_TARGETS_HASH] = targetsHash
-            }
-            updated[KEY_WOT_PREFS_OWNER] == owner
+    /** Share a full refresh and its stamp. Network work stays in the initiating coroutine. */
+    internal suspend fun syncWotScores(
+        owner: String,
+        provider: WotProviderDescriptor,
+        isCurrentProvider: () -> Boolean,
+        fetchTargetsHash: suspend () -> String?,
+    ): Boolean {
+        val attempt = WotSyncAttempt(owner, provider)
+        while (true) {
+            val running = editMutex.withLock {
+                val prefs = dataStore.data.first()
+                if (activeScoreFilter.value == null || prefs[KEY_WOT_PREFS_OWNER] != owner || !isCurrentProvider()) return false
+                val current = currentSync.value
+                if (current != null && !current.incomplete && current.matches(owner, provider)) {
+                    current
+                } else {
+                    currentSync.value = attempt
+                    null
+                }
+            } ?: break
+            // A screen can close while bootstrap is waiting on its manual refresh.
+            // If that caller was cancelled, bootstrap can take over.
+            running.result.await()?.let { return it }
         }
+
+        var result: Boolean? = null
+        try {
+            val hash = fetchTargetsHash()
+            result = hash != null && setLastWotFetch(owner, System.currentTimeMillis(), hash) {
+                currentSync.value === attempt && isCurrentProvider()
+            }
+            return result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Log.w("RelayPrefs", "WoT score sync failed", e)
+            result = false
+            return false
+        } finally {
+            val next = if (result == false) WotSyncAttempt(owner, provider, incomplete = true) else null
+            currentSync.compareAndSet(attempt, next)
+            attempt.result.complete(result)
+        }
+    }
+
+    /** Only the account that started a successful fetch may advance its freshness gate. */
+    internal suspend fun setLastWotFetch(
+        expectedOwner: String,
+        timestamp: Long,
+        targetsHash: String,
+        isCurrent: () -> Boolean = { true },
+    ): Boolean = editMutex.withLock {
+        val owner = normalizeHexPubkey(expectedOwner) ?: return@withLock false
+        if (activeScoreFilter.value == null || !isCurrent()) return@withLock false
+        val updated = dataStore.edit { prefs ->
+            if (prefs[KEY_WOT_PREFS_OWNER] != owner) return@edit
+            prefs[KEY_LAST_WOT_FETCH] = timestamp
+            prefs[KEY_LAST_WOT_TARGETS_HASH] = targetsHash
+        }
+        updated[KEY_WOT_PREFS_OWNER] == owner
+    }
 
     fun feedWotDisplayModeFlow(): Flow<FeedWotDisplayMode> =
         dataStore.data
@@ -306,6 +366,7 @@ class RelayPreferencesStore internal constructor(
     val wotScoreFilter = activeScoreFilter.asStateFlow()
 
     suspend fun clearActiveWotFilter() = editMutex.withLock {
+        currentSync.value = null
         activeScoreFilter.value = null
     }
 
