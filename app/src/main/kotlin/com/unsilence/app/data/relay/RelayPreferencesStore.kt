@@ -214,13 +214,18 @@ class RelayPreferencesStore internal constructor(
     suspend fun lastWotTargetsHash(): String =
         dataStore.data.first()[KEY_LAST_WOT_TARGETS_HASH].orEmpty()
 
-    /** Advance WoT staleness gate atomically after a successful provider-target fetch. */
-    suspend fun setLastWotFetch(timestamp: Long, targetsHash: String) {
-        dataStore.edit { prefs ->
-            prefs[KEY_LAST_WOT_FETCH] = timestamp
-            prefs[KEY_LAST_WOT_TARGETS_HASH] = targetsHash
+    /** Only the account that started a successful fetch may advance its freshness gate. */
+    suspend fun setLastWotFetch(expectedOwner: String, timestamp: Long, targetsHash: String): Boolean =
+        editMutex.withLock {
+            val owner = normalizeHexPubkey(expectedOwner) ?: return@withLock false
+            if (activeScoreFilter.value == null) return@withLock false
+            val updated = dataStore.edit { prefs ->
+                if (prefs[KEY_WOT_PREFS_OWNER] != owner) return@edit
+                prefs[KEY_LAST_WOT_FETCH] = timestamp
+                prefs[KEY_LAST_WOT_TARGETS_HASH] = targetsHash
+            }
+            updated[KEY_WOT_PREFS_OWNER] == owner
         }
-    }
 
     fun feedWotDisplayModeFlow(): Flow<FeedWotDisplayMode> =
         dataStore.data

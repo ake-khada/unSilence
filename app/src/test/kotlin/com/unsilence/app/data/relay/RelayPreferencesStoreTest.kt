@@ -9,6 +9,8 @@ import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
 import com.unsilence.app.data.DEFAULT_WOT_RELAY
 import com.unsilence.app.domain.model.GlobalFeedLens
 import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -60,7 +62,7 @@ class RelayPreferencesStoreTest {
 
         store.ensureWotPrefsOwner(accountA)
         store.setWotProvider(providerA, "wss://a.example", WotProviderSource.CUSTOM)
-        store.setLastWotFetch(123L, "a-targets")
+        store.setLastWotFetch(accountA, 123L, "a-targets")
         store.setGlobalFeedLens(GlobalFeedLens.RAW)
         store.setFeedWotDisplayMode(FeedWotDisplayMode.OFF)
 
@@ -81,7 +83,7 @@ class RelayPreferencesStoreTest {
         assertEquals(FeedWotDisplayMode.OFF, store.feedWotDisplayModeFlow().first())
 
         store.setWotProvider(providerB, "wss://b.example", WotProviderSource.OWN_10040)
-        store.setLastWotFetch(456L, "b-targets")
+        store.setLastWotFetch(accountB, 456L, "b-targets")
         store.ensureWotPrefsOwner(accountB)
         assertEquals(
             WotProviderPrefs(providerB, "wss://b.example", WotProviderSource.OWN_10040),
@@ -157,6 +159,31 @@ class RelayPreferencesStoreTest {
         val store = RelayPreferencesStore(data, backgroundScope)
         store.ensureWotPrefsOwner("a".repeat(64))
         assertEquals(WotScoreFilter(), store.wotScoreFilter.value)
+    }
+
+    @Test
+    fun `delayed fetch cannot change the next account's successful refresh`() = runTest {
+        val store = RelayPreferencesStore(newDataStore(), backgroundScope)
+        val a = "a".repeat(64)
+        val b = "b".repeat(64)
+        val started = CompletableDeferred<Unit>()
+        val response = CompletableDeferred<Unit>()
+        store.ensureWotPrefsOwner(a)
+        val previousFetch = launch {
+            started.complete(Unit)
+            response.await()
+            assertFalse(store.setLastWotFetch(a, 300L, "a-targets"))
+        }
+        started.await()
+        store.clearActiveWotFilter()
+        assertFalse(store.setLastWotFetch(a, 100L, "signed-out"))
+        store.ensureWotPrefsOwner(b)
+        assertEquals(0L, store.lastWotFetchAt())
+        assertTrue(store.setLastWotFetch(b, 200L, "b-targets"))
+        response.complete(Unit)
+        previousFetch.join()
+        assertEquals(200L, store.lastWotFetchAt())
+        assertEquals("b-targets", store.lastWotTargetsHash())
     }
 
     private fun kotlinx.coroutines.test.TestScope.newDataStore() =

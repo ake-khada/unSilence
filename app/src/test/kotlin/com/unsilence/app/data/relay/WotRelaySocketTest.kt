@@ -2,15 +2,22 @@ package com.unsilence.app.data.relay
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.unsilence.app.data.WOT_REGISTRY_LOOKUP_RELAYS
+import com.unsilence.app.data.refreshBootstrapWot
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.zap.ZapCryptoTestFixture
 import dagger.Lazy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -18,6 +25,57 @@ import org.junit.rules.TemporaryFolder
 
 class WotRelaySocketTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun cancellingBootstrapReleasesTheHeldRequestBeforeTheNextOwnerRefreshes() = runBlocking {
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val data = PreferenceDataStoreFactory.create(scope = scope) { tmp.root.resolve("relay.preferences_pb") }
+        val preferences = RelayPreferencesStore(data, scope)
+        try {
+            EngagementCoverageSocketTest.Fixture(preferences = Lazy { preferences }).use { f ->
+                val keys = ZapCryptoTestFixture()
+                val a = keys.recipient.pubkey
+                val b = keys.attacker.pubkey
+                val signer = keys.sender.pubkey
+                val relay = "wss://scores.test"
+                val lock = Mutex()
+                suspend fun select(owner: String) {
+                    f.store.ownPubkey = owner
+                    preferences.ensureWotPrefsOwner(owner)
+                    preferences.setWotProvider(signer, relay, WotProviderSource.CUSTOM)
+                }
+                select(a)
+                f.held.add(relay)
+                f.pool.connect(listOf(relay))
+                f.until { relay in f.pool.connectedRelayUrls() }
+                val outgoing = async(Dispatchers.IO) {
+                    lock.withLock { refreshBootstrapWot(a, preferences, f.store, f.pool) }
+                }
+                f.until { f.requests.any { (_, req) -> "#d" in req[2].jsonObject } }
+                val oldRequest = f.requests.first { (_, req) -> "#d" in req[2].jsonObject }.second[1].jsonPrimitive.content
+                val incoming = async(Dispatchers.IO) { lock.withLock { select(b) } }
+
+                withTimeout(1_000) {
+                    outgoing.cancelAndJoin()
+                    incoming.await()
+                }
+                f.until { (relay to oldRequest) in f.closes }
+                assertEquals(0, f.pool.connectionDebugSnapshot().getValue(relay).oneShotCount)
+                assertEquals(0L, preferences.lastWotFetchAt())
+                assertEquals("", preferences.lastWotTargetsHash())
+
+                f.held.remove(relay)
+                f.sockets.getValue(relay).send("""["EOSE","$oldRequest"]""")
+                f.remote[relay] = listOf(keys.signedEvent(keys.sender, 30382,
+                    listOf(listOf("d", b), listOf("rank", "65")), ""))
+                assertNotNull(refreshBootstrapWot(b, preferences, f.store, f.pool))
+                assertEquals(65, (f.store.wotFor(b) as WotLookup.Scored).assertion.rank)
+                assertTrue(preferences.lastWotFetchAt() > 0L)
+                assertEquals(wotTargetsHash(signer, listOf(b), relay), preferences.lastWotTargetsHash())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test fun movedSignerIsFoundBeforeSubjectsAreSentAndEmptyServiceCannotWithdrawScores() = runBlocking {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())

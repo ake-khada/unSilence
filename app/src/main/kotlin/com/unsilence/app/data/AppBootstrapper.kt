@@ -64,6 +64,7 @@ import javax.inject.Singleton
 
 private const val TAG = "AppBootstrapper"
 private const val FRESHNESS_WINDOW_SEC = 6 * 3600L  // 6 hours
+private const val MAINTENANCE_STALENESS_MS = 12L * 60 * 60 * 1000
 private const val ACCOUNT_METADATA_READY_TIMEOUT_MS = 5_000L
 private val ACCOUNT_METADATA_RECOVERY_DELAYS_MS = listOf(10_000L, 30_000L)
 private val MUTE_RECOVERY_DELAYS_MS = listOf(10_000L, 20_000L, 40_000L)
@@ -158,6 +159,50 @@ internal suspend fun awaitBootstrapEmojiList(
     // Only the wait is bounded; do not cancel or restart the shared restore.
     withTimeoutOrNull(30_000L) { gate.awaitSnapshot() }
     return store.getUserEmojiList(pubkey).takeIf { gate.isCurrent(session, pubkey) }
+}
+
+/** Returns the provider only when this account successfully recorded the refresh. */
+internal suspend fun refreshBootstrapWot(
+    owner: String,
+    preferences: RelayPreferencesStore,
+    store: MemoryEventStore,
+    relays: RelayPool,
+): WotProviderDescriptor? {
+    val prefs = preferences.wotProviderPrefsSuspending()
+    val targets = store.getFollows(owner).orEmpty() + owner
+    val declared = if (prefs.source == WotProviderSource.OWN_10040 && relays.fetchOwn10040(owner)) {
+        withTimeoutOrNull(2_000L) {
+            var provider = store.ownWotProviderFromRegistry()
+            while (provider == null) {
+                delay(100L)
+                provider = store.ownWotProviderFromRegistry()
+            }
+            provider
+        }
+    } else null
+    val provider = declared ?: wotProviderDescriptorFromPrefs(prefs)
+    store.setActiveWotProvider(provider.providerPubkey, provider.relayHint,
+        allowDiscovery = prefs.source != WotProviderSource.CUSTOM)
+    if (shouldSkipBootstrapWotFetch(
+            hasWotData = store.hasFreshWotCoverage(targets),
+            ageMs = System.currentTimeMillis() - preferences.lastWotFetchAt(),
+            lastTargetsHash = preferences.lastWotTargetsHash(),
+            currentTargetsHash = wotTargetsHash(provider.providerPubkey, targets, store.wotQueryRelay),
+            stalenessMs = MAINTENANCE_STALENESS_MS,
+        )
+    ) {
+        Log.d(TAG, "Phase3: WoT assertions fresh for unchanged provider/targets; skipping fetch")
+        return null
+    }
+
+    Log.d(TAG, "Phase3: fetching WoT assertions for ${targets.size} target(s)")
+    val ok = relays.fetchWotAssertions(provider.providerPubkey, provider.relayHint, targets, listOf(owner))
+    if (!ok) {
+        Log.w(TAG, "Phase3: WoT fetch failed — not advancing 12h gate")
+        return null
+    }
+    val targetsHash = wotTargetsHash(provider.providerPubkey, targets, store.wotQueryRelay)
+    return if (preferences.setLastWotFetch(owner, System.currentTimeMillis(), targetsHash)) provider else null
 }
 
 @Singleton
@@ -618,65 +663,9 @@ class AppBootstrapper @Inject constructor(
         relayPool.setIntegralRelays(integralUrls)
 
         // Refresh optional monitor and user WoT metadata independently.
-        val maintenanceStalenessMs = 12L * 60 * 60 * 1000 // 12 hours
-
-        val wotPrefs = relayPreferencesStore.wotProviderPrefsSuspending()
-        val wotTargets = ((memoryEventStore.getFollows(pubkeyHex) ?: emptySet()) + pubkeyHex)
-        val wotJob = scope.launch {
-            val resolvedProvider = if (wotPrefs.source == WotProviderSource.OWN_10040) {
-                val fetched = relayPool.fetchOwn10040(pubkeyHex)
-                val ownProvider = if (fetched) {
-                    withTimeoutOrNull(2_000L) {
-                        var provider = memoryEventStore.ownWotProviderFromRegistry()
-                        while (provider == null) {
-                            delay(100L)
-                            provider = memoryEventStore.ownWotProviderFromRegistry()
-                        }
-                        provider
-                    }
-                } else {
-                    null
-                }
-                ownProvider ?: wotProviderDescriptorFromPrefs(wotPrefs)
-            } else {
-                wotProviderDescriptorFromPrefs(wotPrefs)
-            }
-
-            memoryEventStore.setActiveWotProvider(resolvedProvider.providerPubkey, resolvedProvider.relayHint,
-                allowDiscovery = wotPrefs.source != WotProviderSource.CUSTOM)
-            val targetsHash = wotTargetsHash(resolvedProvider.providerPubkey, wotTargets, memoryEventStore.wotQueryRelay)
-            val wotAge = System.currentTimeMillis() - relayPreferencesStore.lastWotFetchAt()
-            val lastWotTargetsHash = relayPreferencesStore.lastWotTargetsHash()
-            if (shouldSkipBootstrapWotFetch(
-                    hasWotData = memoryEventStore.hasFreshWotCoverage(wotTargets),
-                    ageMs = wotAge,
-                    lastTargetsHash = lastWotTargetsHash,
-                    currentTargetsHash = targetsHash,
-                    stalenessMs = maintenanceStalenessMs,
-                )
-            ) {
-                Log.d(TAG, "Phase3: WoT assertions fresh for unchanged provider/targets; skipping fetch")
-            } else {
-                Log.d(TAG, "Phase3: fetching WoT assertions for ${wotTargets.size} target(s)")
-                val ok = relayPool.fetchWotAssertions(
-                    providerPubkey = resolvedProvider.providerPubkey,
-                    relayHint = resolvedProvider.relayHint,
-                    subjects = wotTargets,
-                    prioritySubjects = listOf(pubkeyHex),
-                )
-                if (ok) {
-                    logWotCoverageCanary(pubkeyHex, resolvedProvider)
-                    relayPreferencesStore.setLastWotFetch(System.currentTimeMillis(),
-                        wotTargetsHash(resolvedProvider.providerPubkey, wotTargets, memoryEventStore.wotQueryRelay))
-                } else {
-                    Log.w(TAG, "Phase3: WoT fetch failed — not advancing 12h gate")
-                }
-            }
-        }
-
         val monitorAge = System.currentTimeMillis() - relayPreferencesStore.lastMonitorFetchAt()
         val hasMonitors = memoryEventStore.relayMonitorCount() > 0
-        val monitorJob = if (hasMonitors && monitorAge < maintenanceStalenessMs) {
+        val monitorJob = if (hasMonitors && monitorAge < MAINTENANCE_STALENESS_MS) {
             Log.d(TAG, "Phase3: relay monitors fresh (age=${monitorAge / 60_000}min, count=${memoryEventStore.relayMonitorCount()}), skipping fetch")
             null
         } else {
@@ -693,7 +682,10 @@ class AppBootstrapper @Inject constructor(
                 }
             }
         }
-        wotJob.join()
+        // Run in the session holding bootstrapMutex so logout also cancels the relay wait.
+        refreshBootstrapWot(pubkeyHex, relayPreferencesStore, memoryEventStore, relayPool)?.let { provider ->
+            logWotCoverageCanary(pubkeyHex, provider)
+        }
         monitorJob?.join()
 
         // Retire the old local pinned-relay store (one-time, idempotent) — the feed carousel

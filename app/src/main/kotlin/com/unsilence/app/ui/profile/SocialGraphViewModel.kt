@@ -418,11 +418,11 @@ class SocialGraphViewModel @Inject constructor(
                 return
             }
             if (ok) {
-                relayPreferencesStore.setLastWotFetch(
-                    System.currentTimeMillis(),
+                val recorded = relayPreferencesStore.setLastWotFetch(
+                    own, System.currentTimeMillis(),
                     wotTargetsHash(provider.providerPubkey, targets, memoryEventStore.wotQueryRelay),
                 )
-                setStatus("Synced from ${memoryEventStore.wotQueryRelay}", generation)
+                if (recorded) setStatus("Synced from ${memoryEventStore.wotQueryRelay}", generation)
             } else if (hasUsefulWotData(own)) {
                 setStatus("Partial sync", generation)
             } else {
