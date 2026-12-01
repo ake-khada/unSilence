@@ -92,11 +92,14 @@ internal fun EmbeddedArticleCard(
     }
 
     val reactions = if (isTopLevel) host.services.reactions?.collectAsStateWithLifecycle()?.value else null
+    val reposts = if (isTopLevel) host.services.reposts?.collectAsStateWithLifecycle()?.value else null
     EventCard(
         model = model,
         row = r,
         role = if (isTopLevel) CardRole.Article else CardRole.EmbeddedArticle,
         engagement = EventEngagementSnapshot(
+            hasReposted = reposts?.confirmed?.contains(model.engagementId) == true,
+            repostPending = reposts?.pending?.contains(model.engagementId) == true,
             hasReacted = reactions?.confirmed?.contains(model.engagementId) == true,
             reactionPending = reactions?.pending?.contains(model.engagementId) == true,
             isNwcConfigured = host.services.isNwcConfigured(),

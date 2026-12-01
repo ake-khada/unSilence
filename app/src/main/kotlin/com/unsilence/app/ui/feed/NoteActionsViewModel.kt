@@ -102,9 +102,16 @@ private const val ZAP_REQUEST_MAX_AUTHOR_WRITE_RELAYS = 4
 private const val ZAP_REQUEST_MAX_OWN_READ_RELAYS = 2
 private const val ZAP_REQUEST_MAX_SOURCE_RELAYS = 2
 private const val ZAP_REQUEST_MAX_HINT_RELAYS = 1
-internal const val REACTION_ACK_TIMEOUT_MS = 6_000L
+internal const val ENGAGEMENT_ACK_TIMEOUT_MS = 6_000L
 
-data class ReactionState(val confirmed: Set<String> = emptySet(), val pending: Set<String> = emptySet())
+data class EngagementActionState(val confirmed: Set<String> = emptySet(), val pending: Set<String> = emptySet())
+
+private enum class EngagementChange(val label: String, val missingOriginal: String? = null, val successNotice: String? = null) {
+    Reaction("Reaction"),
+    Unlike("Reaction removal", "Unlike failed — original reaction not found"),
+    Boost("Boost", "Repost failed — original note not found", "Boosted"),
+    UndoBoost("Boost removal", "Unboost failed — original repost not found", "Boost removed"),
+}
 
 private const val POLL_RESPONSE_REFRESH_MS = 60_000L
 
@@ -434,20 +441,20 @@ class NoteActionsViewModel @Inject constructor(
      * MES re-emits via _actionSignal on every kind-7 insert.
      */
     private val pendingReactionIds = MutableStateFlow<Set<String>>(emptySet())
-    val reactions: StateFlow<ReactionState> = pubkeyHex?.let { owner ->
-        combine(memoryEventStore.reactedEventIdsFlow(owner), pendingReactionIds, ::ReactionState)
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ReactionState())
-    } ?: MutableStateFlow(ReactionState())
+    val reactions: StateFlow<EngagementActionState> = pubkeyHex?.let { owner ->
+        combine(memoryEventStore.reactedEventIdsFlow(owner), pendingReactionIds, ::EngagementActionState)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EngagementActionState())
+    } ?: MutableStateFlow(EngagementActionState())
 
     /**
      * Set of event IDs the current user has reposted.
      * MES re-emits via _actionSignal on every kind-6 insert.
      */
-    val repostedEventIds: StateFlow<Set<String>> =
-        pubkeyHex?.let { pk ->
-            memoryEventStore.repostedEventIdsFlow(pk)
-                .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
-        } ?: MutableStateFlow(emptySet())
+    private val pendingRepostIds = MutableStateFlow<Set<String>>(emptySet())
+    val reposts: StateFlow<EngagementActionState> = pubkeyHex?.let { owner ->
+        combine(memoryEventStore.repostedEventIdsFlow(owner), pendingRepostIds, ::EngagementActionState)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EngagementActionState())
+    } ?: MutableStateFlow(EngagementActionState())
 
     /** Emitted when react / repost signing fails — screens collect and show a snackbar. */
     private val _actionError = MutableSharedFlow<String>(extraBufferCapacity = 10)
@@ -466,8 +473,8 @@ class NoteActionsViewModel @Inject constructor(
 
     // Ephemeral, no replay: returning to a card/background resume must not buzz
     // for an old action. One root UI collector handles all visible destinations.
-    private val _actionConfirmed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val actionConfirmed: SharedFlow<Unit> = _actionConfirmed.asSharedFlow()
+    private val _actionConfirmed = MutableSharedFlow<String?>(extraBufferCapacity = 10)
+    val actionConfirmed: SharedFlow<String?> = _actionConfirmed.asSharedFlow()
 
     /**
      * Most recent zap result, lifted to screen-level observation.
@@ -484,7 +491,7 @@ class NoteActionsViewModel @Inject constructor(
         viewModelScope.launch {
             _zapResult.collect { (id, result) ->
                 if (result.isSuccess) {
-                    _actionConfirmed.tryEmit(Unit)
+                    _actionConfirmed.tryEmit(null)
                     _zapFlashState.value = ZapFlashState(
                         noteId = id,
                         success = true,
@@ -560,41 +567,91 @@ class NoteActionsViewModel @Inject constructor(
         eventPubkey: String,
         emoji: String = "+",
         customEmojiUrl: String? = null,
+    ) = publishEngagement(eventId, eventPubkey, pendingReactionIds, EngagementChange.Reaction,
+        removal = {
+            EngagementChange.Unlike.takeIf { emoji == "+" && customEmojiUrl == null && hasOwnReactionForTarget(eventId) }
+        },
+    ) { owner, action ->
+        if (action == EngagementChange.Unlike) {
+            ownReactionsForTarget(owner, eventId).takeIf { it.isNotEmpty() }?.let(::deletionTemplate)
+        } else {
+            val target = memoryEventStore.getNostrEvent(eventId)
+            EventTemplate<Event>(
+                createdAt = System.currentTimeMillis() / 1000L,
+                kind = ReactionEvent.KIND,
+                tags = buildReactionTags(eventId, eventPubkey, target?.kind,
+                    target?.tags?.firstOrNull { it.firstOrNull() == "d" }?.getOrNull(1), emoji, customEmojiUrl),
+                content = emoji,
+            )
+        }
+    }
+
+    fun repost(eventId: String, eventPubkey: String, eventRelayUrl: String) =
+        publishEngagement(eventId, eventPubkey, pendingRepostIds, EngagementChange.Boost,
+            removal = { EngagementChange.UndoBoost.takeIf { hasOwnRepostForTarget(eventId) } },
+        ) { owner, action ->
+            if (action == EngagementChange.UndoBoost) {
+                ownRepostsForTarget(owner, eventId).takeIf { it.isNotEmpty() }?.let(::deletionTemplate)
+            } else {
+                repostTemplate(eventId, eventPubkey, eventRelayUrl)
+            }
+        }
+
+    private fun repostTemplate(eventId: String, eventPubkey: String, eventRelayUrl: String): EventTemplate<out Event>? {
+        val original = memoryEventStore.getNostrEvent(eventId) ?: return null
+        val originalJson = nostrEventToJson(original)
+        // Prefer a relay the original was seen on — the passed eventRelayUrl may be
+        // the repost-wrapper row's relay, not the original's.
+        val relayHint = original.relaysSeen.firstOrNull { it.isNotBlank() }
+            ?: original.relayUrl.takeIf { it.isNotBlank() }
+            ?: eventRelayUrl
+
+        // NIP-18 kind + tags (pure, unit-tested in buildRepostDescriptor).
+        val dTag = original.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.getOrNull(1)
+        val desc = buildRepostDescriptor(
+            targetId = eventId,
+            targetPubkey = eventPubkey,
+            targetKind = original.kind,
+            targetDTag = dTag,
+            relayHint = relayHint,
+        )
+        val now = System.currentTimeMillis() / 1000L
+        return if (desc.kind == RepostEvent.KIND) {
+            EventTemplate<RepostEvent>(now, desc.kind, desc.tags, originalJson)
+        } else {
+            EventTemplate<Event>(now, desc.kind, desc.tags, originalJson)
+        }
+    }
+
+    private fun publishEngagement(
+        eventId: String,
+        eventPubkey: String,
+        pendingIds: MutableStateFlow<Set<String>>,
+        addition: EngagementChange,
+        removal: () -> EngagementChange?,
+        prepare: (String, EngagementChange) -> EventTemplate<out Event>?,
     ) {
         val owner = pubkeyHex ?: return
         val session = initGate.currentSession
         if (!initGate.isCurrent(session, owner)) return
-        if (eventId in pendingReactionIds.getAndUpdate { it + eventId }) return
+        if (eventId in pendingIds.getAndUpdate { it + eventId }) return
         viewModelScope.launch(Dispatchers.IO) {
-            var action = "Reaction"
+            var action = addition
             var queued = false
             fun canSend() = initGate.isCurrent(session, owner) && keyManager.getPublicKeyHex() == owner
             fun ifOwner(block: () -> Unit) = initGate.ifCurrent(session, owner) {
                 if (keyManager.getPublicKeyHex() == owner) block()
             }
             try {
-                val remove = emoji == "+" && customEmojiUrl == null && hasOwnReactionForTarget(eventId)
-                val template = if (remove) {
-                    action = "Reaction removal"
-                    val originals = ownReactionsForTarget(owner, eventId)
-                    if (originals.isEmpty()) {
-                        ifOwner { _actionError.tryEmit("Unlike failed — original reaction not found") }
-                        return@launch
-                    }
-                    deletionTemplate(originals)
-                } else {
-                    val target = memoryEventStore.getNostrEvent(eventId)
-                    EventTemplate<Event>(
-                        createdAt = System.currentTimeMillis() / 1000L,
-                        kind = ReactionEvent.KIND,
-                        tags = buildReactionTags(eventId, eventPubkey, target?.kind,
-                            target?.tags?.firstOrNull { it.firstOrNull() == "d" }?.getOrNull(1), emoji, customEmojiUrl),
-                        content = emoji,
-                    )
+                action = removal() ?: addition
+                val template = prepare(owner, action)
+                if (template == null) {
+                    ifOwner { _actionError.tryEmit(action.missingOriginal ?: "${action.label} not sent") }
+                    return@launch
                 }
                 val signed = signingManager.sign(template, expectedPubkey = owner)
                 if (signed == null) {
-                    ifOwner { _actionError.tryEmit("$action not signed") }
+                    ifOwner { _actionError.tryEmit("${action.label} not signed") }
                     return@launch
                 }
                 if (!canSend()) return@launch
@@ -602,7 +659,7 @@ class NoteActionsViewModel @Inject constructor(
                 val targets = engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() - blocked
                 val outcome = awaitPublishOutcome(
                     targetRelays = targets,
-                    timeoutMs = REACTION_ACK_TIMEOUT_MS,
+                    timeoutMs = ENGAGEMENT_ACK_TIMEOUT_MS,
                     register = { callback -> relayPool.registerPublishCallback(signed.id, callback) },
                     unregister = { relayPool.unregisterPublishCallback(signed.id) },
                     dispatch = {
@@ -612,76 +669,23 @@ class NoteActionsViewModel @Inject constructor(
                 ifOwner {
                     when (outcome) {
                         RelayPublishOutcome.Accepted -> {
-                            memoryEventStore.insert(signedEventToNostrEvent(signed))
+                            val rootId = eventId.takeIf { action == EngagementChange.Boost }
+                            memoryEventStore.insert(signedEventToNostrEvent(signed, rootId))
                             snapshotScheduler.scheduleImmediate()
-                            _actionConfirmed.tryEmit(Unit)
+                            _actionConfirmed.tryEmit(action.successNotice)
                         }
-                        RelayPublishOutcome.NotSent -> _actionError.tryEmit("$action not sent")
-                        RelayPublishOutcome.Rejected -> _actionError.tryEmit("$action rejected")
-                        RelayPublishOutcome.Unconfirmed -> _actionError.tryEmit("$action unconfirmed")
+                        RelayPublishOutcome.NotSent -> _actionError.tryEmit("${action.label} not sent")
+                        RelayPublishOutcome.Rejected -> _actionError.tryEmit("${action.label} rejected")
+                        RelayPublishOutcome.Unconfirmed -> _actionError.tryEmit("${action.label} unconfirmed")
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                ifOwner { _actionError.tryEmit(if (queued) "$action unconfirmed" else "$action not sent") }
+                ifOwner { _actionError.tryEmit(if (queued) "${action.label} unconfirmed" else "${action.label} not sent") }
             } finally {
-                pendingReactionIds.update { it - eventId }
+                pendingIds.update { it - eventId }
             }
-        }
-    }
-
-    fun repost(eventId: String, eventPubkey: String, eventRelayUrl: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (hasOwnRepostForTarget(eventId)) {
-                deleteOwnRepost(eventId, eventPubkey)
-                return@launch
-            }
-            val nowSeconds = System.currentTimeMillis() / 1000L
-            // Full NostrEvent: we need the ORIGINAL's kind (to pick 6 vs 16), its d tag
-            // (for an addressable a-coordinate), and a relay it was actually seen on.
-            val original = memoryEventStore.getNostrEvent(eventId)
-            if (original == null) {
-                _actionError.tryEmit("Repost failed — original note not found")
-                return@launch
-            }
-            val originalJson = nostrEventToJson(original)
-            // Prefer a relay the original was seen on — the passed eventRelayUrl may be
-            // the repost-wrapper row's relay, not the original's.
-            val relayHint = original.relaysSeen.firstOrNull { it.isNotBlank() }
-                ?: original.relayUrl.takeIf { it.isNotBlank() }
-                ?: eventRelayUrl
-
-            // NIP-18 kind + tags (pure, unit-tested in buildRepostDescriptor).
-            val dTag = original.tags.firstOrNull { it.size >= 2 && it[0] == "d" }?.getOrNull(1)
-            val desc = buildRepostDescriptor(
-                targetId = eventId,
-                targetPubkey = eventPubkey,
-                targetKind = original.kind,
-                targetDTag = dTag,
-                relayHint = relayHint,
-            )
-            // kind-6 keeps the dedicated RepostEvent type; kind-16 uses a generic
-            // EventTemplate<Event> (RepostEvent assumes kind-6 — guardrail).
-            val signed: Event? = if (desc.kind == RepostEvent.KIND) {
-                signingManager.sign(EventTemplate<RepostEvent>(
-                    createdAt = nowSeconds, kind = desc.kind, tags = desc.tags, content = originalJson,
-                ))
-            } else {
-                signingManager.sign(EventTemplate<Event>(
-                    createdAt = nowSeconds, kind = desc.kind, tags = desc.tags, content = originalJson,
-                ))
-            }
-
-            if (signed == null) {
-                _actionError.tryEmit("Repost failed — signing rejected (check Amber permissions)")
-                return@launch
-            }
-
-            // Optimistic insert → MES actor-index updates → repostedEventIdsFlow re-emits
-            memoryEventStore.insert(signedEventToNostrEvent(signed, rootId = eventId))
-            snapshotScheduler.scheduleImmediate()
-            relayPool.publish(toEventJson(signed), engagementTargets(eventPubkey))
         }
     }
 
@@ -730,28 +734,18 @@ class NoteActionsViewModel @Inject constructor(
         return targetKeys.any { memoryEventStore.reactionEventIdsForTarget(own, it).isNotEmpty() }
     }
 
-    private suspend fun deleteOwnRepost(eventId: String, eventPubkey: String) {
-        val own = pubkeyHex ?: return
+    private fun ownRepostsForTarget(owner: String, eventId: String): List<NostrEvent> {
         val targetKeys = listOfNotNull(eventId, memoryEventStore.articleCoordForEvent(eventId)).distinct()
-        val deletedEvents = targetKeys
-            .flatMap { memoryEventStore.repostEventIdsForTarget(own, it) }
+        return targetKeys
+            .flatMap { memoryEventStore.repostEventIdsForTarget(owner, it) }
             .distinct()
             .mapNotNull { memoryEventStore.getNostrEvent(it) }
-            .filter { it.pubkey == own && (it.kind == RepostEvent.KIND || it.kind == 16) }
-        if (deletedEvents.isEmpty()) {
-            _actionError.tryEmit("Unboost failed — original repost not found")
-            return
-        }
-        publishDeletionRequest(
-            deletedEvents = deletedEvents,
-            relayTargets = engagementTargets(eventPubkey),
-            signingError = "Unboost failed — signing rejected (check Amber permissions)",
-        )
+            .filter { it.pubkey == owner && (it.kind == RepostEvent.KIND || it.kind == 16) }
     }
 
     private fun hasOwnRepostForTarget(eventId: String): Boolean {
         val own = pubkeyHex ?: return false
-        if (eventId in repostedEventIds.value) return true
+        if (eventId in reposts.value.confirmed) return true
         val targetKeys = listOfNotNull(eventId, memoryEventStore.articleCoordForEvent(eventId)).distinct()
         return targetKeys.any { memoryEventStore.repostEventIdsForTarget(own, it).isNotEmpty() }
     }
@@ -981,7 +975,7 @@ class NoteActionsViewModel @Inject constructor(
     }.toString()
 
     /**
-     * Convert a signed Quartz Event to a NostrEvent for MES optimistic insert.
+     * Convert a signed Quartz event to the local store representation.
      * Parses NIP-10 e-tag threading to set rootId (used by repost + zap actor indexes).
      */
     private fun signedEventToNostrEvent(

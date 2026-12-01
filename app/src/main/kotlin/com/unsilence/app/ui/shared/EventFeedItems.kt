@@ -71,6 +71,7 @@ fun NoteActionsViewModel.pollActionCallbacks() = PollActionCallbacks(
 data class EngagementSnapshot(
     val reactedIds: Set<String> = emptySet(),
     val pendingReactionIds: Set<String> = emptySet(),
+    val pendingRepostIds: Set<String> = emptySet(),
     val repostedIds: Set<String> = emptySet(),
     val zappedIds: Set<String> = emptySet(),
     val isNwcConfigured: Boolean = false,
@@ -86,6 +87,7 @@ data class EngagementSnapshot(
 data class EventEngagementSnapshot(
     val hasReacted: Boolean = false,
     val reactionPending: Boolean = false,
+    val repostPending: Boolean = false,
     val hasReposted: Boolean = false,
     val hasZapped: Boolean = false,
     val isNwcConfigured: Boolean = false,
@@ -98,6 +100,7 @@ internal fun EngagementSnapshot.forEvent(eventId: String): EventEngagementSnapsh
     EventEngagementSnapshot(
         hasReacted = eventId in reactedIds,
         reactionPending = eventId in pendingReactionIds,
+        repostPending = eventId in pendingRepostIds,
         hasReposted = eventId in repostedIds,
         hasZapped = eventId in zappedIds,
         isNwcConfigured = isNwcConfigured,

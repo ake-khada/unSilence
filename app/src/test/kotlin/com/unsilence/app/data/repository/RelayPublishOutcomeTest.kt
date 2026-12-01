@@ -1,6 +1,6 @@
 package com.unsilence.app.data.repository
 
-import com.unsilence.app.ui.feed.REACTION_ACK_TIMEOUT_MS
+import com.unsilence.app.ui.feed.ENGAGEMENT_ACK_TIMEOUT_MS
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -16,7 +16,7 @@ class RelayPublishOutcomeTest {
     @Test fun onlyQueuedTargetsCanConfirmEvenWhenTheReplyArrivesDuringDispatch() = runTest {
         lateinit var reply: (String, Boolean, String) -> Unit
         var registered = false
-        val outcome = awaitPublishOutcome(setOf(first, second), REACTION_ACK_TIMEOUT_MS,
+        val outcome = awaitPublishOutcome(setOf(first, second), ENGAGEMENT_ACK_TIMEOUT_MS,
             register = { registered = true; reply = it }, unregister = { registered = false },
             dispatch = {
                 assertTrue(registered)
@@ -32,7 +32,7 @@ class RelayPublishOutcomeTest {
 
     @Test fun duplicatedRejectionCannotOutvoteAnotherTargetsAcceptance() = runTest {
         lateinit var reply: (String, Boolean, String) -> Unit
-        val outcome = awaitPublishOutcome(setOf(first, second), REACTION_ACK_TIMEOUT_MS,
+        val outcome = awaitPublishOutcome(setOf(first, second), ENGAGEMENT_ACK_TIMEOUT_MS,
             register = { reply = it }, unregister = {},
             dispatch = {
                 reply(first, false, "")
@@ -47,7 +47,7 @@ class RelayPublishOutcomeTest {
     @Test fun noQueuedSendFinishesImmediatelyAndASilentQueuedTargetGetsSixSeconds() = runTest {
         for (sent in listOf(emptySet(), setOf(first, second))) {
             lateinit var reply: (String, Boolean, String) -> Unit
-            val outcome = awaitPublishOutcome(setOf(first, second), REACTION_ACK_TIMEOUT_MS,
+            val outcome = awaitPublishOutcome(setOf(first, second), ENGAGEMENT_ACK_TIMEOUT_MS,
                 register = { reply = it }, unregister = {},
                 dispatch = { reply(first, false, ""); sent })
             if (sent.isEmpty()) {
@@ -64,7 +64,7 @@ class RelayPublishOutcomeTest {
         val started = CompletableDeferred<Unit>()
         var registered = false
         val attempt = async {
-            awaitPublishOutcome(setOf(first), REACTION_ACK_TIMEOUT_MS,
+            awaitPublishOutcome(setOf(first), ENGAGEMENT_ACK_TIMEOUT_MS,
                 register = { registered = true }, unregister = { registered = false },
                 dispatch = { started.complete(Unit); awaitCancellation() })
         }

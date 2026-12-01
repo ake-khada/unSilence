@@ -112,7 +112,7 @@ fun ThreadScreen(
     val wotLookup = rememberCardWotLookup(viewModel.wotLookups)
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
     val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
-    val repostedIds     by actionsViewModel.repostedEventIds.collectAsStateWithLifecycle()
+    val reposts     by actionsViewModel.reposts.collectAsStateWithLifecycle()
     val zappedIds       by actionsViewModel.zappedEventIds.collectAsStateWithLifecycle()
     val zapLoadingIds   by actionsViewModel.zapLoading.collectAsStateWithLifecycle()
     val optimisticSats  by actionsViewModel.optimisticZapSats.collectAsStateWithLifecycle()
@@ -147,11 +147,12 @@ fun ThreadScreen(
 
     // Single engagement snapshot for ALL cards in the thread — same remember
     // keys as the previous per-item snapshots, built once instead of N+1 times.
-    val engagement = remember(reactions, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
+    val engagement = remember(reactions, reposts, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
         EngagementSnapshot(
             reactedIds = reactions.confirmed,
             pendingReactionIds = reactions.pending,
-            repostedIds     = repostedIds,
+            pendingRepostIds = reposts.pending,
+            repostedIds     = reposts.confirmed,
             zappedIds       = zappedIds,
             isNwcConfigured = isNwcConfigured,
             zapLoadingIds   = zapLoadingIds,

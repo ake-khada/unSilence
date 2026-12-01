@@ -108,7 +108,7 @@ import com.unsilence.app.ui.feed.EmojiPickerSheet
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import com.unsilence.app.ui.feed.engagementId
 import com.unsilence.app.ui.feed.eventCardHost
-import com.unsilence.app.ui.feed.ReactionState
+import com.unsilence.app.ui.feed.EngagementActionState
 import com.unsilence.app.ui.shared.EngagementSnapshot
 import com.unsilence.app.ui.shared.FeedDivider
 import com.unsilence.app.ui.shared.CardRole
@@ -170,7 +170,7 @@ fun SearchScreen(
     val wotLookup = rememberCardWotLookup(wotLookupState)
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
     val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
-    val repostedIds     by actionsViewModel.repostedEventIds.collectAsStateWithLifecycle()
+    val reposts     by actionsViewModel.reposts.collectAsStateWithLifecycle()
     val zappedIds       by actionsViewModel.zappedEventIds.collectAsStateWithLifecycle()
     val zapLoadingIds   by actionsViewModel.zapLoading.collectAsStateWithLifecycle()
     val optimisticSats  by actionsViewModel.optimisticZapSats.collectAsStateWithLifecycle()
@@ -617,7 +617,7 @@ fun SearchScreen(
                         )
                     } else {
                         val engagement = rememberEngagement(
-                            reactions, repostedIds, zappedIds, isNwcConfigured,
+                            reactions, reposts, zappedIds, isNwcConfigured,
                             zapLoadingIds, optimisticSats, zapFlash,
                         )
                         AvatarLazyColumn(
@@ -711,7 +711,7 @@ fun SearchScreen(
                         )
                     } else {
                         val engagement = rememberEngagement(
-                            reactions, repostedIds, zappedIds, isNwcConfigured,
+                            reactions, reposts, zappedIds, isNwcConfigured,
                             zapLoadingIds, optimisticSats, zapFlash,
                         )
                         AvatarLazyColumn(
@@ -965,18 +965,19 @@ private fun ProfileCard(
 
 @Composable
 private fun rememberEngagement(
-    reactions: ReactionState,
-    repostedIds: Set<String>,
+    reactions: EngagementActionState,
+    reposts: EngagementActionState,
     zappedIds: Set<String>,
     isNwcConfigured: Boolean,
     zapLoadingIds: Set<String>,
     optimisticSats: Map<String, Long>,
     zapFlash: NoteActionsViewModel.ZapFlashState?,
-): EngagementSnapshot = remember(reactions, repostedIds, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
+): EngagementSnapshot = remember(reactions, reposts, zappedIds, isNwcConfigured, zapLoadingIds, optimisticSats, zapFlash) {
     EngagementSnapshot(
         reactedIds = reactions.confirmed,
         pendingReactionIds = reactions.pending,
-        repostedIds = repostedIds, zappedIds = zappedIds,
+        pendingRepostIds = reposts.pending,
+        repostedIds = reposts.confirmed, zappedIds = zappedIds,
         isNwcConfigured = isNwcConfigured, zapLoadingIds = zapLoadingIds,
         optimisticZapSats = optimisticSats, zapFlash = zapFlash,
     )

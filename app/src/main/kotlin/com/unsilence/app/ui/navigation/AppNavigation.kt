@@ -257,8 +257,9 @@ fun AppNavigation(
     }
     val noteActionsVm: NoteActionsViewModel = hiltViewModel(key = "note-actions-$sessionKey")
     val haptic = LocalHapticFeedback.current
-    ResumedEffect(noteActionsVm, haptic) {
-        noteActionsVm.actionConfirmed.collect {
+    ResumedEffect(noteActionsVm, haptic, showSnackbar) {
+        noteActionsVm.actionConfirmed.collect { notice ->
+            notice?.let(showSnackbar)
             haptic.performHapticFeedback(HapticFeedbackType.Confirm)
         }
     }

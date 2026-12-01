@@ -86,6 +86,7 @@ internal fun EventActionBar(
     hasReacted: Boolean,
     reactionPending: Boolean = false,
     hasReposted: Boolean,
+    repostPending: Boolean = false,
     hasZapped: Boolean,
     isNwcConfigured: Boolean,
     isZapLoading: Boolean,
@@ -144,7 +145,8 @@ internal fun EventActionBar(
                 EventActionButton(
                     icon               = Icons.Filled.Repeat,
                     count              = repostCount,
-                    contentDescription = "Reposts",
+                    contentDescription = if (repostPending) "Boost update pending" else "Reposts",
+                    pending            = repostPending,
                     highlighted        = hasReposted,
                     onClick            = { showRepostStrip = true },
                 )
@@ -156,6 +158,7 @@ internal fun EventActionBar(
                         RepostStripTile(
                             icon = Icons.Filled.Repeat,
                             label = if (hasReposted) "Undo" else "Boost",
+                            enabled = !repostPending,
                             onClick = {
                                 dispatchRepostStripAction(
                                     RepostStripAction.BOOST,
@@ -164,7 +167,6 @@ internal fun EventActionBar(
                                     onQuote,
                                 )
                                 showRepostStrip = false
-                                showSnackbar(if (hasReposted) "Boost removed" else "Boosted")
                             },
                         )
                         RepostStripTile(
@@ -240,10 +242,12 @@ internal fun EventActionBar(
 private fun RepostStripTile(
     icon: ImageVector,
     label: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     ActionQuickStripTile(
         contentDescription = label,
+        enabled = enabled,
         onClick = onClick,
         modifier = Modifier.width(64.dp).height(44.dp),
     ) {
@@ -275,6 +279,7 @@ internal fun EventActionButton(
     contentDescription: String,
     highlighted: Boolean = false,
     highlightColor: Color = Brand,
+    pending: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val tint = if (highlighted) highlightColor else ActionTint
@@ -291,8 +296,8 @@ internal fun EventActionButton(
         Icon(
             imageVector        = icon,
             contentDescription = contentDescription,
-            tint               = tint,
-            modifier           = Modifier.size(Sizing.actionIcon),
+            tint               = if (pending) highlightColor else tint,
+            modifier           = if (pending) Modifier.size(Sizing.actionIcon).pendingPulse() else Modifier.size(Sizing.actionIcon),
         )
         if (count > 0) {
             Spacer(Modifier.width(Spacing.micro))
@@ -377,17 +382,22 @@ internal fun EventReactButton(
 }
 
 @Composable
-private fun PendingReactionHeart(hasReacted: Boolean) {
+private fun Modifier.pendingPulse(): Modifier {
     val motionEnabled = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor != 0f
     val pulse = if (motionEnabled) {
-        rememberInfiniteTransition(label = "Pending reaction").animateFloat(
+        rememberInfiniteTransition(label = "Pending engagement").animateFloat(
             initialValue = 1f,
             targetValue = 0.65f,
             animationSpec = infiniteRepeatable(tween(560), RepeatMode.Reverse),
-            label = "Heart outline alpha",
+            label = "Pending icon alpha",
         )
     } else null
 
+    return graphicsLayer { alpha = pulse?.value ?: 1f }
+}
+
+@Composable
+private fun PendingReactionHeart(hasReacted: Boolean) {
     Box(Modifier.size(Sizing.actionIcon), contentAlignment = Alignment.Center) {
         if (hasReacted) {
             // Leave room for the pulsing outline around the solid heart.
@@ -397,7 +407,7 @@ private fun PendingReactionHeart(hasReacted: Boolean) {
             imageVector = Icons.Filled.FavoriteBorder,
             contentDescription = "Reaction update pending",
             tint = Like,
-            modifier = Modifier.size(Sizing.actionIcon).graphicsLayer { alpha = pulse?.value ?: 1f },
+            modifier = Modifier.size(Sizing.actionIcon).pendingPulse(),
         )
     }
 }

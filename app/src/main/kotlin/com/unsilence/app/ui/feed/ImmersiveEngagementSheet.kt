@@ -192,6 +192,7 @@ internal fun ImmersiveEngagementSheet(
                             hasReacted = eventEngagement.hasReacted,
                             reactionPending = eventEngagement.reactionPending,
                             hasReposted = eventEngagement.hasReposted,
+                            repostPending = eventEngagement.repostPending,
                             hasZapped = eventEngagement.hasZapped,
                             isNwcConfigured = eventEngagement.isNwcConfigured,
                             isZapLoading = eventEngagement.isZapLoading,
