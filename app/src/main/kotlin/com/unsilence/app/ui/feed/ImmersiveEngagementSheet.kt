@@ -24,7 +24,7 @@ import com.unsilence.app.ui.common.ProvideAvatarViewport
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -305,7 +305,7 @@ internal fun ImmersiveEngagementSheet(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.AutoMirrored.Outlined.Chat,
+                            Icons.Outlined.ChatBubbleOutline,
                             contentDescription = null,
                             tint = Brand,
                             modifier = Modifier.size(20.dp),

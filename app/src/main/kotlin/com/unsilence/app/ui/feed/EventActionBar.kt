@@ -25,7 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -133,7 +133,7 @@ internal fun EventActionBar(
         // 5 action slots: reply · repost/quote · react · zap · dropdown chevron
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             EventActionButton(
-                icon               = Icons.AutoMirrored.Outlined.Chat,
+                icon               = Icons.Outlined.ChatBubbleOutline,
                 count              = replyCount,
                 contentDescription = "Replies",
                 onClick            = onComment,
