@@ -410,7 +410,7 @@ class CardHydrator @Inject constructor(
         if (budget.references > 0) {
             val missingRefs = mergeReferenceCandidates(referenceCandidates)
                 .asSequence()
-                .filter { memoryEventStore.getEventEntity(it.eventId) == null }
+                .filter { memoryEventStore.getNostrEvent(it.eventId) == null }
                 .take(budget.references)
                 .toList()
             if (missingRefs.isNotEmpty()) {
@@ -662,7 +662,7 @@ class CardHydrator @Inject constructor(
         val refsById = refs.associateBy { it.eventId }
         val triedRelaysById = mutableMapOf<String, MutableSet<String>>()
         for (ref in refs) {
-            if (memoryEventStore.getEventEntity(ref.eventId) != null) {
+            if (memoryEventStore.getNostrEvent(ref.eventId) != null) {
                 warmCachedReferenceAssets(
                     eventId = ref.eventId,
                     cardWidthPx = cardWidthPx,
@@ -694,7 +694,7 @@ class CardHydrator @Inject constructor(
         // outbox. Remove relays already queried by the locality phase.
         val ownRelayBatches = linkedMapOf<List<String>, MutableList<String>>()
         for (eventId in coalescedHintFetches.map { it.first }) {
-            if (memoryEventStore.getEventEntity(eventId) != null) continue
+            if (memoryEventStore.getNostrEvent(eventId) != null) continue
             val ref = refsById[eventId] ?: continue
             val ownRelays = ref.authorPubkey
                 ?.let(memoryEventStore::lookupWriteRelaysFor)
@@ -724,7 +724,7 @@ class CardHydrator @Inject constructor(
         // excluding locality/outbox relays already queried for each group.
         val globalFallbackBatches = linkedMapOf<List<String>, MutableList<String>>()
         for (eventId in coalescedHintFetches.map { it.first }) {
-            if (memoryEventStore.getEventEntity(eventId) != null) continue
+            if (memoryEventStore.getNostrEvent(eventId) != null) continue
             val tried = normalizedRelayTargets(triedRelaysById[eventId].orEmpty()).sorted()
             globalFallbackBatches.getOrPut(tried) { mutableListOf() }.add(eventId)
         }

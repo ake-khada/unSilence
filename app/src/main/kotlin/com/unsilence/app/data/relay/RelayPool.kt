@@ -5294,7 +5294,7 @@ class RelayPool @Inject constructor(
         val mes = memoryEventStore.get()
         val now = System.currentTimeMillis()
         val missing = eventIds.distinct().filter { eventId ->
-            if (mes.getEventEntity(eventId) != null) return@filter false
+            if (mes.getNostrEvent(eventId) != null) return@filter false
             var admitted = false
             bridgeEventFetchAttempted.compute(eventId) { _, previous ->
                 if (previous == null || now - previous >= BRIDGE_EVENT_FETCH_TTL_MS) {

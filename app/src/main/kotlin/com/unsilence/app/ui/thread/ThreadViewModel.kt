@@ -250,7 +250,7 @@ class ThreadViewModel @Inject constructor(
                 // owned work, without discarding the current presentation.
                 .withThreadCoordinate(
                     memoryEventStore.feedSignalFlow, memoryEventStore::articleCoordForEvent,
-                    rootIsKnown = { memoryEventStore.getEventEntity(it) != null },
+                    rootIsKnown = { memoryEventStore.getNostrEvent(it) != null },
                     refreshMissingRoot = { route -> routeFor(route.rootId, tappedId ?: route.rootId, visitRelayHints) },
                 )
                 .onStart {
@@ -305,7 +305,7 @@ class ThreadViewModel @Inject constructor(
                                 val missing = rows.asSequence()
                                     .mapNotNull { it.replyToId }
                                     .filter { it != id && it !in rowIds }
-                                    .filter { memoryEventStore.getEventEntity(it) == null }
+                                    .filter { memoryEventStore.getNostrEvent(it) == null }
                                     .filter { it !in fetchedMissingParents && parents.add(it) }
                                     .toList()
                                 if (missing.isNotEmpty()) launch {

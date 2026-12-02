@@ -1213,6 +1213,52 @@ class RelayRequestPacingTest {
         }
     }
 
+    @Test fun `profile reference fallback reads each outbox once and preserves per-id exclusions`() = runBlocking {
+        Fixture().use { f ->
+            val relayA = "wss://a.test"
+            val relayB = "wss://b.test"
+            val reads = AtomicInteger()
+            val writes = object : AbstractList<String>() {
+                private val values = listOf(relayA, "https://a.test/", relayB)
+                override val size get() = values.size
+                override fun get(index: Int) = values[index].also { reads.incrementAndGet() }
+            }
+            val crypto = ZapCryptoTestFixture()
+            val actor = crypto.sender.pubkey
+            @Suppress("UNCHECKED_CAST")
+            val lists = field(f.store, "relayListsByPubkey") as MutableMap<String, com.unsilence.app.data.memory.RelayList>
+            lists[actor] = com.unsilence.app.data.memory.RelayList(emptyList(), writes)
+            val note = crypto.signedEvent(crypto.recipient, 1, listOf(listOf("p", actor)), "", 1000)
+                .toNostrEvent(relayA)
+            val ids = (1..3).map { it.toString().padStart(64, '0') }
+            val hints = mapOf(ids[0] to listOf("a.test/"), ids[2] to listOf(relayB))
+            val resolver = ProfileResolver(f.store, Lazy { f.pool })
+            val pipeline = ProfilePipeline(f.pool, f.store,
+                com.unsilence.app.data.repository.UserRepository(f.store, resolver),
+                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.client))
+            try {
+                val tried = withTimeout(10_000) {
+                    kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
+                        ProfilePipeline::class.java.getDeclaredMethod("outboxFallback", List::class.java,
+                            List::class.java, Map::class.java, kotlin.coroutines.Continuation::class.java)
+                            .apply { isAccessible = true }.invoke(pipeline, listOf(note), ids, hints, continuation)
+                    }
+                }
+                assertEquals(mapOf(ids[0] to setOf(relayB), ids[1] to setOf(relayA, relayB),
+                    ids[2] to setOf(relayA)), tried)
+                f.until { f.requests.size == 2 }
+                assertEquals(mapOf(relayA to listOf(ids[1], ids[2]), relayB to listOf(ids[0], ids[1])),
+                    f.requests.associate { (relay, req) ->
+                        relay to req[2].jsonObject.getValue("ids").jsonArray.map { it.jsonPrimitive.content }
+                    })
+                assertEquals("a batch validates each outbox entry once", writes.size, reads.get())
+            } finally {
+                (field(pipeline, "pipelineScope") as CoroutineScope).cancel()
+                (field(resolver, "scope") as CoroutineScope).cancel()
+            }
+        }
+    }
+
     @Test fun `profile engagement keeps chunking and destinations while reserving replies`() = runBlocking {
         Fixture(limitEngagementHistory = true).use { f ->
             val urls = listOf("wss://profile-first.test", "wss://profile-second.test")

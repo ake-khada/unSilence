@@ -521,7 +521,7 @@ class ProfilePipeline @Inject constructor(
         if (referencedIds.isEmpty()) return emptySet()
 
         // Skip refs already in MES
-        val missingRefs = referencedIds.filter { memoryEventStore.getEventEntity(it) == null }
+        val missingRefs = referencedIds.filter { memoryEventStore.getNostrEvent(it) == null }
 
         if (missingRefs.isNotEmpty()) {
             val hintedIds = missingRefs.filter { !relayHints[it].isNullOrEmpty() }
@@ -541,7 +541,7 @@ class ProfilePipeline @Inject constructor(
 
             // Author-outbox fallback only after locality misses, deduped against
             // relays already queried for each reference.
-            val stillMissingHinted = hintedIds.filter { memoryEventStore.getEventEntity(it) == null }
+            val stillMissingHinted = hintedIds.filter { memoryEventStore.getNostrEvent(it) == null }
             val outboxTried = if (stillMissingHinted.isNotEmpty()) {
                 outboxFallback(events, stillMissingHinted, relayHints)
             } else {
@@ -552,7 +552,7 @@ class ProfilePipeline @Inject constructor(
             // already took the unchanged broadcast path above.
             val globalFallbackBatches = linkedMapOf<List<String>, MutableList<String>>()
             for (id in stillMissingHinted) {
-                if (memoryEventStore.getEventEntity(id) != null) continue
+                if (memoryEventStore.getNostrEvent(id) != null) continue
                 val tried = normalizedRelayTargets(
                     relayHints[id].orEmpty() + outboxTried[id].orEmpty(),
                 ).sorted()
@@ -574,7 +574,7 @@ class ProfilePipeline @Inject constructor(
 
         // Anchor resolved refs for OWN policy
         if (anchorPolicy == AnchorPolicy.OWN) {
-            val resolved = referencedIds.filter { memoryEventStore.getEventEntity(it) != null }
+            val resolved = referencedIds.filter { memoryEventStore.getNostrEvent(it) != null }
             memoryEventStore.profileAnchoredIds.addAll(resolved)
         }
 
@@ -615,20 +615,20 @@ class ProfilePipeline @Inject constructor(
         }
         if (refAuthorPubkeys.isEmpty()) return emptyMap()
 
-        // Try cached write relays first
+        // A hydration batch uses one snapshot of each author's current write relays.
+        val writeRelays = linkedSetOf<String>()
+        for (author in refAuthorPubkeys) {
+            memoryEventStore.lookupWriteRelaysFor(author).mapNotNullTo(writeRelays, ::normalizeRelayUrl)
+        }
+        if (writeRelays.isEmpty()) return emptyMap()
+
         val outboxBatches = HashMap<String, MutableList<String>>()
-        val triedById = mutableMapOf<String, MutableSet<String>>()
+        val triedById = mutableMapOf<String, Set<String>>()
         for (id in missingIds) {
-            val hinted = normalizedRelayTargets(relayHintsById[id].orEmpty()).toSet()
-            for (pk in refAuthorPubkeys) {
-                val relays = memoryEventStore.lookupWriteRelaysFor(pk)
-                for (r in relays) {
-                    val relay = normalizeRelayUrl(r) ?: continue
-                    if (relay in hinted) continue
-                    outboxBatches.getOrPut(relay) { mutableListOf() }.add(id)
-                    triedById.getOrPut(id) { linkedSetOf() }.add(relay)
-                }
-            }
+            val remaining = writeRelays - normalizedRelayTargets(relayHintsById[id].orEmpty()).toSet()
+            if (remaining.isEmpty()) continue
+            triedById[id] = remaining
+            for (relay in remaining) outboxBatches.getOrPut(relay) { mutableListOf() }.add(id)
         }
         for ((relay, ids) in outboxBatches) {
             relayPool.fetchEventsByIdsFromRelay(relay, ids.distinct(), bypassDedup = true)
@@ -636,7 +636,7 @@ class ProfilePipeline @Inject constructor(
         if (outboxBatches.isNotEmpty()) {
             delay(REF_WAIT_MS)
         }
-        return triedById.mapValues { it.value.toSet() }
+        return triedById
     }
 
     // ── Step 4: Engagement batch ────────────────────────────────────────

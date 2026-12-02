@@ -66,15 +66,19 @@ internal fun boundedSeenRelayHints(
     maxHints: Int = MAX_SEEN_RELAY_HINTS,
 ): List<String> {
     if (maxHints <= 0) return emptyList()
-    val seen = normalizedRelayTargets(seenRelays)
-    val browse = normalizedRelayTargets(browseRelays)
-    val additional = normalizedRelayTargets(additionalRelays)
-    return buildList {
-        seen.firstOrNull()?.let(::add)
-        addAll(browse)
-        addAll(seen.drop(1))
-        addAll(additional)
-    }.distinct().take(maxHints)
+    val hints = mutableListOf<String>()
+    fun takeFrom(relays: Iterator<String>, limit: Int) {
+        while (hints.size < limit && relays.hasNext()) {
+            val url = normalizeRelayUrl(relays.next()) ?: continue
+            if (url !in hints) hints.add(url)
+        }
+    }
+    val seen = seenRelays.iterator()
+    takeFrom(seen, 1)
+    takeFrom(browseRelays.iterator(), maxHints)
+    takeFrom(seen, maxHints)
+    takeFrom(additionalRelays.iterator(), maxHints)
+    return hints
 }
 
 /**
