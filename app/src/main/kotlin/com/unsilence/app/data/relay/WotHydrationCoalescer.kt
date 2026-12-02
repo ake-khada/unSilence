@@ -4,7 +4,6 @@ import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.WotLookup
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -18,15 +17,23 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class WotHydrationCoalescer @Inject constructor(
+class WotHydrationCoalescer internal constructor(
     private val memoryEventStore: MemoryEventStore,
-    private val relayPool: RelayPool,
+    private val scope: CoroutineScope,
+    private val fetchScores: suspend (List<String>) -> Boolean,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Inject constructor(memoryEventStore: MemoryEventStore, relayPool: RelayPool) : this(
+        memoryEventStore,
+        CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        { subjects ->
+            val provider = memoryEventStore.activeWotProvider()
+            relayPool.fetchWotAssertions(provider.providerPubkey, provider.relayHint, subjects)
+        },
+    )
+
     private val pendingSubjects: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val staleProfileSubjects: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private val inFlight = AtomicBoolean(false)
-    private var debounceJob: Job? = null
+    private val workerActive = AtomicBoolean(false)
     private val _failedSubjects = MutableSharedFlow<Set<String>>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -52,9 +59,8 @@ class WotHydrationCoalescer @Inject constructor(
         when (state) {
             WotLookup.Pending -> pendingSubjects.add(subject)
             is WotLookup.Scored -> {
-                if (nowSeconds - state.assertion.lastConfirmationSeconds >= WOT_STALENESS_SECONDS) {
-                    staleProfileSubjects.add(subject)
-                }
+                if (nowSeconds - state.assertion.lastConfirmationSeconds < WOT_STALENESS_SECONDS) return
+                staleProfileSubjects.add(subject)
             }
             WotLookup.Absent -> return
         }
@@ -62,28 +68,18 @@ class WotHydrationCoalescer @Inject constructor(
     }
 
     private fun schedule() {
-        debounceJob?.cancel()
-        debounceJob = scope.launch {
-            delay(WOT_HYDRATION_WINDOW_MS)
-            dispatch()
-        }
-    }
-
-    private fun dispatch() {
-        if (!inFlight.compareAndSet(false, true)) return
+        // The first eligible author owns this window. Later requests join the pending sets.
+        if (!workerActive.compareAndSet(false, true)) return
         scope.launch {
             try {
+                delay(WOT_HYDRATION_WINDOW_MS)
                 val subjects = drainEligibleSubjects()
-                if (subjects.isEmpty()) return@launch
-                val provider = memoryEventStore.activeWotProvider()
-                val succeeded = relayPool.fetchWotAssertions(
-                    providerPubkey = provider.providerPubkey,
-                    relayHint = provider.relayHint,
-                    subjects = subjects,
-                )
-                if (!succeeded) _failedSubjects.tryEmit(subjects.toSet())
+                if (subjects.isNotEmpty() && !fetchScores(subjects)) {
+                    _failedSubjects.tryEmit(subjects.toSet())
+                }
             } finally {
-                inFlight.set(false)
+                // Release before checking: an arrival can now start the next worker itself.
+                workerActive.set(false)
                 if (pendingSubjects.isNotEmpty() || staleProfileSubjects.isNotEmpty()) {
                     schedule()
                 }
