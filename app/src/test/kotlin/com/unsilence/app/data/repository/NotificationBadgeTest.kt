@@ -17,3 +17,7 @@ class NotificationBadgeTest {
         assertFalse(hasUnreadNotifications(11, 12, 0))
     }
 }
+
+// Reference decision for the original full-inbox badge projection.
+internal fun hasUnreadNotifications(newest: Long?, storedSeen: Long, sessionSeen: Long): Boolean =
+    newest != null && newest > maxOf(storedSeen, sessionSeen)

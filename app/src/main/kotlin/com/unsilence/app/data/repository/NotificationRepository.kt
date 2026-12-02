@@ -1,6 +1,7 @@
 package com.unsilence.app.data.repository
 
 import com.unsilence.app.data.memory.MemoryEventStore
+import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.relay.RelayPreferencesStore
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -46,28 +47,20 @@ class NotificationRepository @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     fun unread(owner: String, requestScores: (Collection<String>) -> Unit): Flow<Boolean> {
-        val pending = combine(rows(owner, includeProfiles = false), preferences.getLastSeenTimestamp(owner), seenInSession) { rows, stored, seen ->
-            val cutoff = maxOf(stored, seen[owner] ?: 0L)
-            rows.takeWhile { it.mostRecentAt > cutoff } to cutoff
-        }
+        val cutoff = combine(preferences.getLastSeenTimestamp(owner), seenInSession) { stored, seen ->
+            maxOf(stored, seen[owner] ?: 0L)
+        }.distinctUntilChanged()
         return preferences.wotScoreFilter.filterNotNull().flatMapLatest { filter ->
-            if (!filter.enabled) pending.map { (rows, _) -> rows.isNotEmpty() }
+            val unread = store.unreadNotificationActorsFlow(owner, cutoff, firstOnly = !filter.enabled)
+            if (!filter.enabled) unread.map { it.isNotEmpty() }
             else {
-                val candidates = pending.onEach { (rows, cutoff) ->
-                    // Hydrate only unread actors. A new high-scoring stranger can light the badge before the inbox opens.
-                    val authors = buildSet {
-                        for (row in rows) when (row) {
-                            is NotificationRow.Single -> add(row.actorPubkey)
-                            is NotificationRow.Grouped -> row.actors.forEach { actor ->
-                                if (actor.createdAt > cutoff) actor.pubkey?.let(::add)
-                            }
-                        }
-                    }
-                    if (authors.isNotEmpty()) requestScores(authors)
-                }
-                combine(candidates, store.wotSignalFlow) { (rows, cutoff), _ ->
-                    val accepted = projectScoredNotifications(rows, filter, store::wotFor)
-                    hasUnreadNotifications(accepted.firstOrNull()?.mostRecentAt, cutoff, cutoff)
+                val authors = unread.distinctUntilChanged { previous, current ->
+                    // A later arrival can retry the same unread author after an unsuccessful score fetch.
+                    previous == current && current.none { it != null && store.wotFor(it) == WotLookup.Pending }
+                }.map { it.filterNotNull() }.onEach { if (it.isNotEmpty()) requestScores(it) }
+                    .distinctUntilChanged()
+                combine(authors, store.wotSignalFlow) { candidates, _ ->
+                    candidates.any { filter.admits(store.wotFor(it)) }
                 }
             }
         }.distinctUntilChanged().flowOn(Dispatchers.Default)
@@ -82,6 +75,3 @@ class NotificationRepository @Inject constructor(
         }
     }
 }
-
-internal fun hasUnreadNotifications(newest: Long?, storedSeen: Long, sessionSeen: Long): Boolean =
-    newest != null && newest > maxOf(storedSeen, sessionSeen)

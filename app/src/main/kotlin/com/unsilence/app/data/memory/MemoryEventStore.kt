@@ -6087,11 +6087,50 @@ class MemoryEventStore @Inject constructor(
         val entries = notifIdsByRecipient[recipientPubkey] ?: return emptyList()
         val follows = if (followedOnly) followsByPubkey[recipientPubkey] else null
         val cap = limit ?: Int.MAX_VALUE
-        val latestPollVoteIds = latestPollVoteNotificationIds(entries)
-
         val singles = ArrayList<NotificationRow.Single>()
         val groups = LinkedHashMap<String, NotifGroupAcc>()
         fun slots() = singles.size + groups.size
+
+        forEachNotificationCandidate(recipientPubkey, entries, follows) { event, effectivePubkey, authenticatedZap, reaction ->
+            val notifType = deriveNotifType(event, recipientPubkey)
+            when (notifType) {
+                "reply", "mention", "poll_vote" -> {
+                    if (slots() >= cap) return@forEachNotificationCandidate
+                    singles.add(buildSingleNotification(event, notifType))
+                }
+                "reaction", "repost", "zap" -> {
+                    val targetId = notifTargetId(event, notifType)
+                    val gkey = "$notifType|$targetId"
+                    var g = groups[gkey]
+                    if (g == null) {
+                        if (slots() >= cap) return@forEachNotificationCandidate
+                        g = NotifGroupAcc(notifType, targetId)
+                        groups[gkey] = g
+                    }
+                    val sats = authenticatedZap?.sats ?: 0L
+                    g.fold(
+                        effectivePubkey, effectivePubkey?.let(::cachedProfileFields).orEmpty(), event.createdAt, sats, reaction,
+                        unverified = authenticatedZap?.attribution == ZapAttribution.Unverified,
+                    )
+                }
+            }
+        }
+
+        val rows = ArrayList<NotificationRow>(slots())
+        rows.addAll(singles)
+        groups.values.forEach { rows.add(it.toGrouped()) }
+        rows.sortByDescending { it.mostRecentAt }
+        return if (limit != null && rows.size > limit) rows.subList(0, limit).toList() else rows
+    }
+
+    /** Both the inbox and its badge admit the same raw events before applying their projections. */
+    private inline fun forEachNotificationCandidate(
+        recipientPubkey: String,
+        entries: Iterable<NotifEntry>,
+        follows: Set<String>? = null,
+        visit: (NostrEvent, String?, AuthenticatedZapReceipt?, ReactionContent?) -> Unit,
+    ) {
+        var latestPollVoteIds: Set<String>? = null
         var scanned = 0
 
         for (entry in entries) {
@@ -6111,59 +6150,48 @@ class MemoryEventStore @Inject constructor(
             if (follows != null && (effectivePubkey == null || effectivePubkey !in follows)) continue
 
             if (event.kind == 1018) {
-                if (event.id !in latestPollVoteIds) continue
+                val winners = latestPollVoteIds ?: latestPollVoteNotificationIds(entries).also { latestPollVoteIds = it }
+                if (event.id !in winners) continue
             }
 
-            val notifType = deriveNotifType(event, recipientPubkey)
-
             // NIP-25 "-" dislikes are not displayable notifications (mirrors the card path).
-            val reaction = if (notifType == "reaction") {
+            val reaction = if (event.kind == 7) {
                 val rc = parseReactionContent(event.content.ifBlank { "+" }, event.tags)
                 if (rc == ReactionContent.Standard("-")) continue
                 rc
             } else null
 
-            when (notifType) {
-                "reply", "mention", "poll_vote" -> {
-                    if (slots() >= cap) continue
-                    singles.add(buildSingleNotification(event, notifType))
-                }
-                "reaction", "repost", "zap" -> {
-                    val targetId = notifTargetId(event, notifType)
-                    val gkey = "$notifType|$targetId"
-                    var g = groups[gkey]
-                    if (g == null) {
-                        if (slots() >= cap) continue
-                        g = NotifGroupAcc(notifType, targetId)
-                        groups[gkey] = g
-                    }
-                    val sats = authenticatedZap?.sats ?: 0L
-                    val actorPubkey: String?
-                    val actorFields: Map<String, String?>
-                    if (event.kind == 9735) {
-                        when {
-                            decryptedZap != null -> { actorPubkey = decryptedZap.senderPubkey; actorFields = cachedProfileFields(decryptedZap.senderPubkey) }
-                            effectivePubkey != null -> { actorPubkey = effectivePubkey; actorFields = cachedProfileFields(effectivePubkey) }
-                            else -> { actorPubkey = null; actorFields = emptyMap() }   // anonymous aggregate
-                        }
-                    } else {
-                        actorPubkey = event.pubkey
-                        actorFields = cachedProfileFields(event.pubkey)
-                    }
-                    g.fold(
-                        actorPubkey, actorFields, event.createdAt, sats, reaction,
-                        unverified = authenticatedZap?.attribution == ZapAttribution.Unverified,
-                    )
-                }
+            visit(event, effectivePubkey, authenticatedZap, reaction)
+        }
+    }
+
+    /** The badge needs an existence check, or the distinct unread actors when scores are enabled. */
+    internal fun unreadNotificationActors(
+        owner: String, cutoff: Long, mutes: MuteList?, firstOnly: Boolean,
+    ): Set<String?> {
+        val entries = notifIdsByRecipient[owner] ?: return emptySet()
+        // The index sorts newest first, then by ascending ID. The empty ID excludes all cutoff ties.
+        val unread = entries.headSet(NotifEntry(cutoff, ""), false)
+        val actors = mutableSetOf<String?>()
+        forEachNotificationCandidate(owner, unread) { event, actor, _, _ ->
+            val muted = when {
+                mutes == null -> false
+                event.kind == 7 || event.kind == 6 || event.kind == 16 || event.kind == 9735 ->
+                    actor != null && isPubkeyMuted(actor, mutes)
+                else -> isMuted(event, mutes, ::getNostrEvent)
+            }
+            if (!muted) {
+                actors.add(actor)
+                if (firstOnly) return actors
             }
         }
-
-        val rows = ArrayList<NotificationRow>(slots())
-        rows.addAll(singles)
-        groups.values.forEach { rows.add(it.toGrouped()) }
-        rows.sortByDescending { it.mostRecentAt }
-        return if (limit != null && rows.size > limit) rows.subList(0, limit).toList() else rows
+        return actors
     }
+
+    internal fun unreadNotificationActorsFlow(owner: String, cutoff: Flow<Long>, firstOnly: Boolean) =
+        combine(notificationSignalFor(owner), ownMuteListFlow(), cutoff) { _, mutes, since ->
+            unreadNotificationActors(owner, since, mutes, firstOnly)
+        }
 
     /**
      * Count notifications for [recipientPubkey] with createdAt > [since].
