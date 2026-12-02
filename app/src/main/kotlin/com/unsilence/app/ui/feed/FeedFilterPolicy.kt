@@ -3,7 +3,6 @@ package com.unsilence.app.ui.feed
 import com.unsilence.app.data.model.EventModel
 import com.unsilence.app.data.model.RepostPayload
 import com.unsilence.app.data.model.Segment
-import com.unsilence.app.data.memory.EventStats
 import com.unsilence.app.domain.model.FeedFilter
 import com.unsilence.app.domain.model.ShowType
 
@@ -93,8 +92,16 @@ internal fun FeedFilter.hasActivityThresholds(): Boolean =
 internal fun activityStatsTargetId(kind: Int, id: String, rootId: String?): String? =
     if (kind == 6 || kind == 16) rootId else id
 
-internal fun activityThresholdsPass(filter: FeedFilter, stats: EventStats): Boolean =
-    stats.replyCount >= filter.minReplies &&
-        stats.repostCount >= filter.minReposts &&
-        stats.reactionCount >= filter.minReactions &&
-        stats.zapTotalSats >= filter.minZapSats
+/** Counting replies or authenticating zap totals can cost far more than a map read.
+ * Only consult the aggregates used by this filter. */
+internal inline fun activityThresholdsPass(
+    filter: FeedFilter,
+    replies: () -> Int,
+    reposts: () -> Int,
+    reactions: () -> Int,
+    zapSats: () -> Long,
+): Boolean =
+    (filter.minReplies <= 0 || replies() >= filter.minReplies) &&
+        (filter.minReposts <= 0 || reposts() >= filter.minReposts) &&
+        (filter.minReactions <= 0 || reactions() >= filter.minReactions) &&
+        (filter.minZapSats <= 0 || zapSats() >= filter.minZapSats)

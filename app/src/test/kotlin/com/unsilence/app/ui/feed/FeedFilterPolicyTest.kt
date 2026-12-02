@@ -197,9 +197,13 @@ class FeedFilterPolicyTest {
             ),
         )
 
+        fun passes(stats: EventStats) = activityThresholdsPass(filter,
+            replies = { stats.replyCount }, reposts = { stats.repostCount },
+            reactions = { stats.reactionCount }, zapSats = { stats.zapTotalSats })
+
         assertEquals("target", targetId)
-        assertTrue(activityThresholdsPass(filter, statsById.getValue(targetId!!)))
-        assertFalse(activityThresholdsPass(filter, statsById.getValue("wrapper")))
+        assertTrue(passes(statsById.getValue(targetId!!)))
+        assertFalse(passes(statsById.getValue("wrapper")))
     }
 
     @Test

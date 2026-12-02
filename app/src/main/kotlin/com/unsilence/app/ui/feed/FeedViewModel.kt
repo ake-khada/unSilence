@@ -363,6 +363,7 @@ class FeedViewModel @Inject constructor(
         val lens: GlobalFeedLens,
         val restorationReady: Boolean,
         val paging: FeedPagingWindow,
+        val trustRevision: Long,
     )
 
     private val eventsWithFilter = combine(
@@ -371,102 +372,115 @@ class FeedViewModel @Inject constructor(
         _feedType,
         resolvedGlobalFeedLens,
         memoryEventStore.wotSignalFlow,
-    ) { timeline, filter, type, lens, _ ->
+    ) { timeline, filter, type, lens, wotRevision ->
         FeedProjectionInput(
             timeline.events, filter, type, lens ?: GlobalFeedLens.TRUSTED,
             timeline.isSeededFor(type, filter) && (type != FeedType.Global || lens != null),
             timeline.paging,
+            if (type == FeedType.Global && lens != GlobalFeedLens.RAW) wotRevision else 0L,
         )
-    }
+    }.distinctUntilChanged()
     private val feedSafetyFlow = combine(
         memoryEventStore.ownMuteListFlow(),
         relayPreferencesStore.hashtagCapFlow(),
         relayPreferencesStore.sensitiveContentModeFlow(),
-        memoryEventStore.feedSignalFlow,
         relayPreferencesStore.wotScoreFilter.filterNotNull(),
-    ) { muteList, hashtagCap, sensitiveMode, _, scoreFilter ->
+    ) { muteList, hashtagCap, sensitiveMode, scoreFilter ->
         FeedSafety(muteList, hashtagCap, sensitiveMode, scoreFilter)
-    }
+    }.distinctUntilChanged()
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     internal val presentation: StateFlow<FeedPresentation> =
         combine(
             eventsWithFilter,
             _contentFilter,
             feedSafetyFlow,
         ) { input, cf, safety ->
-            val events = input.events
-            val filter = input.filter
-            val projected = FeedPresentation(
-                selection = FeedSelection(input.type.savedSource(), filter, cf.value),
-                restorationReady = input.restorationReady,
-                paging = input.paging,
-            )
-            if (events.isEmpty()) {
-                previousFeedRows = emptyList()
-                feedRowCache.evictAll()
-                _globalFeedDropCounters.value = GlobalFeedDropCounters()
-                _trustedHiddenCount.value = 0
-                requestTrustedCandidateSweep(emptyList())
-                return@combine projected
-            }
-            val baseCandidates = baseFeedCandidates(events, filter, cf, safety)
-
-            val policyMode = feedPolicyMode(input.type, input.lens)
-            val trustedGlobal = policyMode == FeedPolicyMode.TRUSTED
-            val policyProjection = globalFeedPolicy.project(
-                candidates = baseCandidates,
-                applyHeuristics = policyMode != FeedPolicyMode.NONE,
-                trustLookup = if (trustedGlobal) memoryEventStore::wotFor else null,
-                scoreFilter = safety.scoreFilter,
-            )
-            _globalFeedDropCounters.value = policyProjection.counters
-            _trustedHiddenCount.value = if (trustedGlobal) policyProjection.counters.total else 0
-            requestTrustedCandidateSweep(
-                if (trustedGlobal) policyProjection.pendingAuthorPubkeys else emptyList(),
-            )
-
-            val preActivityCandidates = policyProjection.accepted
-            requestActivityCandidateSweep(filter, preActivityCandidates)
-
-            val page = input.paging.project(
-                preActivityCandidates.filter { matchesActivityThresholds(it, filter) }, previousFeedRows)
-            val displayed = page.events
-            if (displayed.isEmpty()) {
-                previousFeedRows = emptyList()
-                feedRowCache.evictAll()
-                return@combine projected
-            }
-
-            projected.copy(
-                rows = resolveFeedRows(displayed, feedRowCache,
-                    memoryEventStore::feedRowsByIds, memoryEventStore::synthesizeFeedRow,
-                    previousFeedRows).also { previousFeedRows = it },
-                nextBufferedEnd = page.nextBufferedEnd,
-            )
-        }
+            memoryEventStore.projectFeedOnChange(input.filter) { reads -> projectFeed(input, cf, safety, reads) }
+        }.flatMapLatest { it }
             .conflate()
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Eagerly, FeedPresentation())
+
+    private fun projectFeed(
+        input: FeedProjectionInput,
+        cf: FeedContentFilter,
+        safety: FeedSafety,
+        reads: FeedStoreReads,
+    ): FeedPresentation {
+        val events = input.events
+        val filter = input.filter
+        val projected = FeedPresentation(
+            selection = FeedSelection(input.type.savedSource(), filter, cf.value),
+            restorationReady = input.restorationReady,
+            paging = input.paging,
+        )
+        if (events.isEmpty()) {
+            previousFeedRows = emptyList()
+            feedRowCache.evictAll()
+            _globalFeedDropCounters.value = GlobalFeedDropCounters()
+            _trustedHiddenCount.value = 0
+            requestTrustedCandidateSweep(emptyList())
+            return projected
+        }
+        val baseCandidates = baseFeedCandidates(events, filter, cf, safety, reads)
+
+        val policyMode = feedPolicyMode(input.type, input.lens)
+        val trustedGlobal = policyMode == FeedPolicyMode.TRUSTED
+        val policyProjection = globalFeedPolicy.project(
+            candidates = baseCandidates,
+            applyHeuristics = policyMode != FeedPolicyMode.NONE,
+            trustLookup = if (trustedGlobal) memoryEventStore::wotFor else null,
+            scoreFilter = safety.scoreFilter,
+        )
+        _globalFeedDropCounters.value = policyProjection.counters
+        _trustedHiddenCount.value = if (trustedGlobal) policyProjection.counters.total else 0
+        requestTrustedCandidateSweep(
+            if (trustedGlobal) policyProjection.pendingAuthorPubkeys else emptyList(),
+        )
+
+        val preActivityCandidates = policyProjection.accepted
+        requestActivityCandidateSweep(filter, preActivityCandidates)
+
+        val page = input.paging.project(
+            preActivityCandidates.filter { matchesActivityThresholds(it, filter, reads) }, previousFeedRows)
+        val displayed = page.events
+        if (displayed.isEmpty()) {
+            previousFeedRows = emptyList()
+            feedRowCache.evictAll()
+            return projected
+        }
+
+        return projected.copy(
+            rows = resolveFeedRows(displayed, feedRowCache,
+                memoryEventStore::feedRowsByIds, memoryEventStore::synthesizeFeedRow,
+                previousFeedRows).also { previousFeedRows = it },
+            nextBufferedEnd = page.nextBufferedEnd,
+        )
+    }
 
     private val feedRows = presentation.map { it.rows }.distinctUntilChanged()
 
     // Count the pending buffer with the same safety/filter policy as displayed
     // rows. This is a bounded Default-dispatcher projection, never a scroll read.
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     val pendingCount: StateFlow<Int> = combine(
         _newEvents, eventsWithFilter, _contentFilter, feedSafetyFlow,
     ) { pending, input, cf, safety ->
-        if (pending.isEmpty()) return@combine 0
+        if (pending.isEmpty()) return@combine flowOf(0)
         val existingIds = input.events.mapTo(HashSet()) { it.id }
-        val candidates = baseFeedCandidates(pending, input.filter, cf, safety)
-            .filterNot { it.id in existingIds }
-        val policy = feedPolicyMode(input.type, input.lens)
-        globalFeedPolicy.project(
-            candidates,
-            applyHeuristics = policy != FeedPolicyMode.NONE,
-            trustLookup = if (policy == FeedPolicyMode.TRUSTED) memoryEventStore::wotFor else null,
-            scoreFilter = safety.scoreFilter,
-        ).accepted.count { matchesActivityThresholds(it, input.filter) }
-    }.flowOn(Dispatchers.Default)
+        memoryEventStore.projectFeedOnChange(input.filter) { reads ->
+            val candidates = baseFeedCandidates(pending, input.filter, cf, safety, reads)
+                .filterNot { it.id in existingIds }
+            val policy = feedPolicyMode(input.type, input.lens)
+            globalFeedPolicy.project(
+                candidates,
+                applyHeuristics = policy != FeedPolicyMode.NONE,
+                trustLookup = if (policy == FeedPolicyMode.TRUSTED) memoryEventStore::wotFor else null,
+                scoreFilter = safety.scoreFilter,
+            ).accepted.count { matchesActivityThresholds(it, input.filter, reads) }
+        }
+    }.flatMapLatest { it }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0), 0)
 
     val showDot: StateFlow<Boolean> = pendingCount.map { it > 0 }
@@ -477,19 +491,20 @@ class FeedViewModel @Inject constructor(
         filter: FeedFilter,
         cf: FeedContentFilter,
         safety: FeedSafety,
+        reads: FeedStoreReads,
     ): List<NostrEvent> {
         val hideSensitive = safety.sensitiveMode == SensitiveContentMode.HIDE
-        val nowSec = System.currentTimeMillis() / 1000L
         val enabledKinds = filter.enabledKinds
         val moderation = moderationCache.forPolicy(safety.muteList, safety.hashtagCap)
-        val targetResolver = memoryEventStore::getNostrEvent
+        reads.observeReferenceExclusions(moderation)
+        val targetResolver = reads::target
         return buildList {
             for ((index, event) in events.withIndex()) {
                 // Cache the entire bounded reading window, not just its first
                 // 1,000 rows; pending passes have their own capacity headroom.
                 if (memoryEventStore.isDeleted(event)) continue
                 if (moderation.excludes(event, targetResolver, cacheResult = index < FeedPagingWindow.MAX_RAW_LIMIT)) continue
-                if (!matchesFeedFilterBeforeActivity(event, filter, nowSec, enabledKinds)) continue
+                if (!matchesFeedFilterBeforeActivity(event, filter, reads, enabledKinds)) continue
                 if (!matchesContentFilter(event, cf)) continue
                 if (hideSensitive && event.hasContentWarning) continue
                 add(event)
@@ -1432,7 +1447,7 @@ class FeedViewModel @Inject constructor(
     private fun matchesFeedFilterBeforeActivity(
         evt: NostrEvent,
         filter: FeedFilter,
-        nowSec: Long,
+        reads: FeedStoreReads,
         enabledKinds: List<Int>,
     ): Boolean {
         if (evt.kind !in enabledKinds) return false
@@ -1441,7 +1456,7 @@ class FeedViewModel @Inject constructor(
             (evt.kind == 1 && filter.needsMediaFilter) ||
             ((evt.kind == 6 || evt.kind == 16) && specificShowFilter)
         ) {
-            memoryEventStore.getOrParseEventModel(evt.id)
+            reads.model(evt.id)
         } else {
             null
         }
@@ -1453,8 +1468,8 @@ class FeedViewModel @Inject constructor(
             repostInfo.payload is RepostPayload.ReferenceOnly
         ) {
             val targetId = repostInfo.targetId ?: evt.rootId
-            val targetEvent = targetId?.let(memoryEventStore::getNostrEvent)
-            val targetModel = targetId?.let(memoryEventStore::getOrParseEventModel)
+            val targetEvent = targetId?.let(reads::target)
+            val targetModel = targetId?.let(reads::model)
             if (targetEvent != null && targetModel != null) {
                 ResolvedRepostTarget(targetEvent.content, targetModel)
             } else {
@@ -1472,17 +1487,16 @@ class FeedViewModel @Inject constructor(
             enabledKinds,
         )
         if (!matchesShowType) return false
-        val since = filter.sinceHours?.let { hours -> nowSec - hours * 60L * 60L }
-        return since == null || evt.createdAt >= since
+        return reads.matchesSince(evt.createdAt)
     }
 
-    private fun matchesActivityThresholds(evt: NostrEvent, filter: FeedFilter): Boolean {
+    private fun matchesActivityThresholds(evt: NostrEvent, filter: FeedFilter, reads: FeedStoreReads): Boolean {
         if (!filter.hasActivityThresholds()) return true
         // Repost wrappers do not receive the meaningful replies/reactions/zaps;
         // those land on the target note/article. If a malformed repost has no
         // target id, keep it visible rather than killing it as "zero activity".
         val targetId = activityStatsTargetId(evt.kind, evt.id, evt.rootId) ?: return true
-        return activityThresholdsPass(filter, memoryEventStore.currentStatsSnapshot(targetId))
+        return reads.matchesActivity(targetId)
     }
 
     private var lastActivitySweepKey: ActivitySweepKey? = null

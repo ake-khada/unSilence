@@ -985,6 +985,10 @@ class MemoryEventStore @Inject constructor(
     private data class EventTombstoneKey(val id: String, val pubkey: String)
     // Event targets may be unknown: isolate each deletion signer's claim until
     // the target arrives, so a non-author cannot overwrite the author's tombstone.
+    // Timeline rows can outlive their MES payload, including when a deletion arrives later.
+    private val feedPolicyChanges = AtomicLong()
+    internal val feedPolicyRevision: Long get() = feedPolicyChanges.get()
+
     private val deletedEventTombstones = ConcurrentHashMap<EventTombstoneKey, DeletionTombstone>()
     // Address coordinates already contain the author, checked before insertion.
     private val deletedAddressableTombstones = ConcurrentHashMap<String, DeletionTombstone>()
@@ -1283,6 +1287,8 @@ class MemoryEventStore @Inject constructor(
         extraBufferCapacity = 128,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+    internal val statsInvalidations: kotlinx.coroutines.flow.SharedFlow<StatsInvalidation> get() = _statsInvalidations
+
     private val _muteListSignal = MutableStateFlow(0L)
     private val _relayConfigSignal = MutableStateFlow(0L)
     private val _relaySetSignal = MutableStateFlow(0L)
@@ -1647,7 +1653,7 @@ class MemoryEventStore @Inject constructor(
         when (kind) {
             0 -> d.profile = true
             3 -> d.follows = true
-            1, 6, 20, 21, 22, 34235, 34236, 1068, 30023, 1111 -> d.feed = true
+            1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 1111 -> d.feed = true
             7, 9734, 9735 -> d.stats = true
         }
         if (kind == 7 || kind == 6 || kind == 16 || kind == 1018 || kind == 9734) d.action = true
@@ -2254,6 +2260,7 @@ class MemoryEventStore @Inject constructor(
             tombstones[key] = DeletionTombstone(pubkey, createdAt)
         }
         trimDeletionTombstonesIfNeeded(tombstones)
+        if (changed) feedPolicyChanges.incrementAndGet()
         changed
     }
 
@@ -6765,6 +6772,7 @@ class MemoryEventStore @Inject constructor(
         // Bump all signals once (follows signal fires again — idempotent,
         // consumers use distinctUntilChanged or one-shot .first())
         val now = System.nanoTime()
+        feedPolicyChanges.incrementAndGet()
         _feedSignal.value = now
         _profileSignal.value = now
         _statsSignal.value = now
@@ -7545,6 +7553,7 @@ class MemoryEventStore @Inject constructor(
 
         // End-of-restore signal bumps (matches V2 reader)
         val now = System.nanoTime()
+        feedPolicyChanges.incrementAndGet()
         _feedSignal.value = now
         _profileSignal.value = now
         _statsSignal.value = now
@@ -8183,8 +8192,10 @@ class MemoryEventStore @Inject constructor(
         repostEventIdsByActorTarget.clear()
         deletedEventTombstones.clear()
         deletedAddressableTombstones.clear()
+        feedPolicyChanges.incrementAndGet()
         synchronized(ownDeletionHistory) { ownDeletionHistory.clear() }
         actorAccessedAt.clear()
+        _feedSignal.value = System.nanoTime()
         _followsSignal.value++
         _actionSignal.value++
         _relayConfigSignal.value++
@@ -8256,6 +8267,7 @@ class MemoryEventStore @Inject constructor(
         repostEventIdsByActorTarget.clear()
         deletedEventTombstones.clear()
         deletedAddressableTombstones.clear()
+        feedPolicyChanges.incrementAndGet()
         synchronized(ownDeletionHistory) { ownDeletionHistory.clear() }
         actorAccessedAt.clear()
         profileAnchoredIds.clear()

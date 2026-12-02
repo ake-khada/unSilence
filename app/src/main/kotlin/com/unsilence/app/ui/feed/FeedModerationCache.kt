@@ -58,6 +58,12 @@ internal class FeedModerationCache(
         // Bounded independently so ordinary-note scans cannot flush these facts.
         private val excludedReferences = LinkedHashMap<String, Unit>(16, 0.75f, true)
 
+        // The feed and pending pill share these sticky facts. An insertion may also
+        // displace the eldest one, so let both readers recheck their last projection.
+        @Volatile
+        var referenceRevision = 0L
+            private set
+
         fun excludes(
             event: NostrEvent,
             targetResolver: (String) -> NostrEvent?,
@@ -88,7 +94,7 @@ internal class FeedModerationCache(
             if (referenceOnly) {
                 synchronized(excludedReferences) {
                     if (excluded && cacheResult) {
-                        excludedReferences[event.id] = Unit
+                        if (excludedReferences.put(event.id, Unit) == null) referenceRevision++
                         if (excludedReferences.size > maxReferenceExclusions) {
                             val oldest = excludedReferences.entries.iterator()
                             oldest.next()
