@@ -109,6 +109,10 @@ fun ThreadScreen(
     val state           by presentation.collectCardDataAsState()
     val sensitiveMode   by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
     val scoreFilter = rememberWotReplyFilter(eventId, viewModel.wotScoreFilter, state.authorScores)
+    // The destination is what the reader opened. Its resolved parent can be a different row.
+    val hiddenByWot = remember(eventId, scoreFilter) {
+        { row: FeedRow -> row.id != eventId && scoreFilter.hides(row) }
+    }
     val wotLookup = rememberCardWotLookup(viewModel.wotLookups)
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
     val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
@@ -137,9 +141,9 @@ fun ThreadScreen(
     val listState = rememberThreadListState(eventId, state, threadItems)
 
     var autoArticleHandled by rememberSaveable(eventId) { mutableStateOf(false) }
-    ResumedEffect(openArticleOnLoad, state.focusedNote?.id, state.focusedNote?.let(scoreFilter::hides)) {
+    ResumedEffect(openArticleOnLoad, state.focusedNote?.id, state.focusedNote?.let(hiddenByWot)) {
         val focused = state.focusedNote
-        if (openArticleOnLoad && !autoArticleHandled && focused?.kind == 30023 && !scoreFilter.hides(focused)) {
+        if (openArticleOnLoad && !autoArticleHandled && focused?.kind == 30023 && !hiddenByWot(focused)) {
             autoArticleHandled = true
             onArticleClick(focused, state.focusedReplyId)
         }
@@ -162,14 +166,14 @@ fun ThreadScreen(
     }
 
     // ── Video playback scope ────────────────────────────────────────────────
-    val allThreadRows = remember(state.focusedNote, state.replies, scoreFilter) {
-        listOfNotNull(state.focusedNote?.takeUnless(scoreFilter::hides)) + state.replies
-            .filterNot { it.muted || it.spamClusterId != null || scoreFilter.hides(it.row) }
+    val allThreadRows = remember(state.focusedNote, state.replies, hiddenByWot) {
+        listOfNotNull(state.focusedNote?.takeUnless(hiddenByWot)) + state.replies
+            .filterNot { it.muted || it.spamClusterId != null || hiddenByWot(it.row) }
             .map { it.row }
     }
     // Revealed bodies join the display window; playback selection above is unchanged.
-    val displayedRows = remember(state.focusedNote, threadItems, scoreFilter) {
-        (listOfNotNull(state.focusedNote) + com.unsilence.app.ui.shared.displayedReplyRows(threadItems)).filterNot(scoreFilter::hides)
+    val displayedRows = remember(state.focusedNote, threadItems, hiddenByWot) {
+        (listOfNotNull(state.focusedNote) + com.unsilence.app.ui.shared.displayedReplyRows(threadItems)).filterNot(hiddenByWot)
     }
     val videoScope = rememberVideoPlaybackScope(
         ownerId            = "thread-$entryId",
@@ -315,7 +319,7 @@ fun ThreadScreen(
                         // Focused (OP) note — plain NoteCard, no border decoration
                         state.focusedNote?.let { note ->
                             item(key = note.id) {
-                                if (scoreFilter.hides(note)) {
+                                if (hiddenByWot(note)) {
                                     WotHiddenReply(note, scoreFilter)
                                 } else {
                                     val focusedModel = remember(note.id) {
@@ -386,7 +390,7 @@ fun ThreadScreen(
                                                         vertical = Spacing.small,
                                                     ),
                                                 )
-                                            } else if (scoreFilter.hides(reply)) {
+                                            } else if (hiddenByWot(reply)) {
                                                 WotHiddenReply(reply, scoreFilter)
                                             } else {
                                                 val replyModel = remember(reply.id) {
