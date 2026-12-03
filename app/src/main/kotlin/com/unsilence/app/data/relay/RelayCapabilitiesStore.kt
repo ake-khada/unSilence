@@ -107,8 +107,10 @@ internal data class LearnedClosedRejection(
 internal fun classifyClosedRejection(reason: String): LearnedClosedRejection? {
     val prefix = reason.substringBefore(':').trim().lowercase()
     if (prefix in TRANSIENT_PREFIXES) return null
-    val effectivePrefix = if (prefix in STRUCTURAL_PREFIXES) prefix else "error"
     val tail = reason.substringAfter(':', missingDelimiterValue = "").trim()
+    // Some relays wrap a temporary bandwidth refusal in a generic error.
+    if (prefix == "error" && tail.substringBefore(':').trim().equals("rate-limited", ignoreCase = true)) return null
+    val effectivePrefix = if (prefix in STRUCTURAL_PREFIXES) prefix else "error"
     return LearnedClosedRejection(
         prefix = effectivePrefix,
         reason = tail.ifEmpty { reason }.take(120),

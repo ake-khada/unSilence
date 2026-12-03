@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.unsilence.app.data.auth.*
 import com.unsilence.app.data.blossom.FeedAvatarFailures
@@ -18,9 +19,13 @@ import com.unsilence.app.data.repository.UserRepository
 import com.unsilence.app.data.zap.ZapCryptoTestFixture
 import dagger.Lazy
 import com.unsilence.app.domain.model.FeedFilter
+import com.unsilence.app.ui.profile.ConnectionsTab
+import com.unsilence.app.ui.profile.ConnectionsViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -46,6 +51,7 @@ class RelayRequestPacingTest {
         private val handshakeGate: CountDownLatch? = null,
         private val stallFirstUpgrade: Boolean = false,
         private val limitEngagementHistory: Boolean = false,
+        private val followerIndexes: Boolean = false,
     ) : AutoCloseable {
         val remote = ConcurrentHashMap<String, List<EventDto>>()
         val held = ConcurrentHashMap.newKeySet<String>()
@@ -99,7 +105,9 @@ class RelayRequestPacingTest {
             .readTimeout(if (stallFirstUpgrade) 0 else 10, TimeUnit.SECONDS)
             .addInterceptor { chain ->
             val request = chain.request()
-            check(request.url.host.endsWith(".test") || (bridgeLoopback && isBridgeFallbackRelay("wss://${request.url.host}"))) { "External network forbidden" }
+            val relay = "wss://${request.url.host}"
+            check(request.url.host.endsWith(".test") || (bridgeLoopback && isBridgeFallbackRelay(relay)) ||
+                (followerIndexes && relay in FOLLOWER_INDEX_RELAY_URLS)) { "External network forbidden" }
             chain.proceed(request.newBuilder().header("X-Fixture-Relay", "wss://${request.url.host}").url(server.url("/")).build())
         }.build()
         val context = object : ContextWrapper(null) {}
@@ -1428,6 +1436,179 @@ class RelayRequestPacingTest {
         }
     }
 
+    @Test fun `a refused page finishes immediately and retains partial events alongside a healthy relay`() = runBlocking {
+        Fixture().use { f ->
+            val refused = "wss://page-refused.test"
+            val healthy = "wss://page-healthy.test"
+            val urls = listOf(refused, healthy)
+            for (url in urls) prepare(f, url)
+            val crypto = ZapCryptoTestFixture()
+            val event = crypto.signedEvent(crypto.sender, 1, emptyList(), "partial")
+            val page = async {
+                f.pool.fetchPaginatedEvents(urls, buildJsonObject { put("kinds", buildJsonArray { add(1) }) }, "fixture")
+            }
+            try {
+                f.until { f.requests.size == 2 }
+                val ids = f.requests.associate { (url, frame) -> url to frame[1].jsonPrimitive.content }
+                throughListener(f, refused, """["EVENT","${ids.getValue(refused)}",${NostrJson.encodeToString(event)}]""",
+                    """["CLOSED","${ids.getValue(refused)}","error: temporarily unavailable"]""")
+                throughListener(f, healthy, """["EOSE","${ids.getValue(healthy)}"]""")
+                val result = withTimeout(2_000) { page.await() }.associateBy { it.relay }
+                assertEquals(0, result.getValue(refused).completedPages)
+                assertEquals(1, result.getValue(healthy).completedPages)
+                assertEquals(1, result.getValue(refused).totalEvents)
+                assertEquals(event.createdAt, result.getValue(refused).oldestCreatedAt)
+                assertEquals(0, result.getValue(healthy).totalEvents)
+                assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
+            } finally { page.cancelAndJoin() }
+        }
+    }
+
+    @Test fun `pagination skips a rate limited relay and still queries its healthy sibling`() = runBlocking {
+        Fixture().use { f ->
+            val limited = "wss://page-limited.test"
+            val healthy = "wss://page-healthy.test"
+            for (url in listOf(limited, healthy)) prepare(f, url)
+            assertTrue(f.pool.sendToRelay(limited, """["REQ","prior",{"kinds":[1]}]"""))
+            f.until { f.requests.size == 1 }
+            throughListener(f, limited, """["CLOSED","prior","ERROR: rate-limited: bandwidth budget"]""")
+            assertTrue(f.pool.isRateLimited(limited))
+            assertEquals(0, f.capabilities.get(limited)?.consecutiveCapabilityFailures ?: 0)
+            connection(f, limited).close()
+            f.held.clear()
+            val filter = buildJsonObject { put("kinds", buildJsonArray { add(1) }) }
+            f.pool.fetchPaginatedEvents(listOf(limited, healthy), filter, "later")
+            assertEquals(listOf(healthy), f.requests.drop(1).map { it.first })
+            assertEquals(1, f.opens.getValue(limited).get())
+            (field(limiter(f, limited), "cooldownUntil") as java.util.concurrent.atomic.AtomicLong).set(Long.MIN_VALUE)
+            assertEquals(1, f.pool.fetchPaginatedEvents(listOf(limited), filter, "retry").single().completedPages)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `completed and refused siblings release while a silent page waits for its deadline`() = runBlocking {
+        Fixture().use { f ->
+            val healthy = "wss://page-ok.test"
+            val refused = "wss://page-refused.test"
+            val silent = "wss://page-silent.test"
+            val urls = listOf(healthy, refused, silent)
+            for (url in urls) prepare(f, url)
+            val dispatcher = StandardTestDispatcher()
+            val pages = async(dispatcher) {
+                f.pool.fetchPaginatedEvents(urls, buildJsonObject { put("kinds", buildJsonArray { add(1) }) }, "mixed")
+            }
+            try {
+                dispatcher.scheduler.runCurrent()
+                f.until { f.requests.size == 3 }
+                val ids = f.requests.associate { (url, frame) -> url to frame[1].jsonPrimitive.content }
+                throughListener(f, healthy, """["EOSE","${ids.getValue(healthy)}"]""")
+                throughListener(f, refused, """["CLOSED","${ids.getValue(refused)}","blocked: query disallowed"]""")
+                dispatcher.scheduler.runCurrent()
+                assertEquals(setOf(ids.getValue(silent)), (field(f.pool, "_activePages") as Map<*, *>).keys)
+                dispatcher.scheduler.advanceTimeBy(10_001)
+                dispatcher.scheduler.runCurrent()
+                assertTrue(pages.isCompleted)
+                val results = pages.await()
+                assertTrue(results.all { it.totalPages == 1 })
+                assertEquals(listOf(healthy), results.filter { it.completedPages > 0 }.map { it.relay })
+            } finally {
+                pages.cancel()
+                dispatcher.scheduler.runCurrent()
+            }
+        }
+    }
+
+    @Test fun `later contact list chunks skip the index that refused the first chunk`() = runBlocking {
+        Fixture(followerIndexes = true).use { f ->
+            val urls = FOLLOWER_INDEX_RELAY_URLS.distinct()
+            for (url in urls) prepare(f, url)
+            val limited = urls.first()
+            f.held.retainAll(setOf(limited))
+            val authors = (1..(FOLLOWERS_PAGE_SIZE + 1)).map { it.toString(16).padStart(64, '0') }
+            val verification = async { f.pool.fetchLatestFollowLists(authors) }
+            try {
+                f.until { f.requests.any { it.first == limited } }
+                val id = f.requests.first { it.first == limited }.second[1].jsonPrimitive.content
+                throughListener(f, limited, """["CLOSED","$id","ERROR: rate-limited: read budget exhausted"]""")
+                assertTrue(withTimeout(2_000) { verification.await() })
+                assertEquals(urls.associateWith { if (it == limited) 1 else 2 }, f.requests.groupingBy { it.first }.eachCount())
+            } finally { verification.cancelAndJoin() }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `silent follower indexes cannot verify contact lists and a later EOSE can`() = runBlocking {
+        Fixture(followerIndexes = true).use { f ->
+            val urls = FOLLOWER_INDEX_RELAY_URLS.distinct()
+            for (url in urls) prepare(f, url)
+            val dispatcher = StandardTestDispatcher()
+            val authors = listOf("a".repeat(64))
+            val verification = async(dispatcher) { f.pool.fetchLatestFollowLists(authors) }
+            dispatcher.scheduler.runCurrent()
+            f.until { f.requests.size == urls.size }
+            dispatcher.scheduler.advanceTimeBy(18_001)
+            dispatcher.scheduler.runCurrent()
+            assertTrue(verification.isCompleted)
+            assertFalse(verification.await())
+            f.held.clear()
+            assertTrue(f.pool.fetchLatestFollowLists(authors))
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a full incomplete follower index keeps load more available without skipping its next follower`(): Unit = runBlocking {
+        Fixture(followerIndexes = true).use { f ->
+            val (partial, healthy) = FOLLOWER_INDEX_RELAY_URLS
+            f.pool.onBlockedRelaysChanged(FOLLOWER_INDEX_RELAY_URLS.toSet() - partial - healthy)
+            prepare(f, partial)
+            prepare(f, healthy)
+            val crypto = ZapCryptoTestFixture()
+            val subject = crypto.recipient.pubkey
+            val tags = listOf(listOf("p", subject))
+            f.store.updateFollows(subject, emptySet(), 1)
+            f.store.cacheFollowerCount(subject, 100)
+            val resolver = ProfileResolver(f.store, Lazy { f.pool })
+            val users = UserRepository(f.store, resolver)
+            val pipeline = ProfilePipeline(f.pool, f.store, users, f.preferences, f.capabilities,
+                f.monitor, PrimalCacheClient(f.client))
+            Dispatchers.setMain(Dispatchers.Unconfined)
+            val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
+                WotHydrationCoalescer(f.store, f.scope) { true })
+            fun pages() = f.requests.filter { it.second[1].jsonPrimitive.content.startsWith("connections-followers-") }
+            try {
+                vm.initialize(subject, ConnectionsTab.Followers)
+                f.until { pages().size == 2 }
+                val ids = pages().associate { (url, frame) -> url to frame[1].jsonPrimitive.content }
+                val completedEvent = crypto.signedEvent(crypto.zapper, 3, tags, "", createdAt = 900)
+                val partialEvents = (1..FOLLOWERS_PAGE_SIZE).map { offset ->
+                    val event = crypto.signedEvent(crypto.sender, 3, tags, "", createdAt = 1_000L + offset)
+                    """["EVENT","${ids.getValue(partial)}",${NostrJson.encodeToString(event)}]"""
+                }
+                // The partial index supplies a full page but never sends EOSE. Verification REQs may finish.
+                f.held.clear()
+                throughListener(f, partial, *partialEvents.toTypedArray())
+                throughListener(f, healthy, """["EVENT","${ids.getValue(healthy)}",${NostrJson.encodeToString(completedEvent)}]""",
+                    """["EOSE","${ids.getValue(healthy)}"]""")
+                val settled = withTimeout(20_000) { vm.uiState.first { !it.loading && it.rows.isNotEmpty() } }
+                assertTrue("100 received events still indicate another page may exist", settled.hasMoreFollowers)
+                val nextFollower = crypto.signedEvent(crypto.attacker, 3, tags, "", createdAt = 950)
+                f.remote[partial] = listOf(nextFollower)
+                vm.loadMoreFollowers()
+                f.until { pages().size == 4 }
+                val next = pages().drop(2).map { it.second[2].jsonObject.getValue("until").jsonPrimitive.long }
+                assertEquals("The deeper index must not skip the partial index's next follower", listOf(1_000L, 1_000L), next)
+                withTimeout(5_000) { vm.uiState.first { state ->
+                    !state.loadingMore && !state.hasMoreFollowers && state.rows.any { it.pubkey == nextFollower.pubkey }
+                } }
+            } finally {
+                vm.viewModelScope.cancel()
+                (field(pipeline, "pipelineScope") as CoroutineScope).cancel()
+                (field(resolver, "scope") as CoroutineScope).cancel()
+                Dispatchers.resetMain()
+            }
+        }
+    }
+
     @Test fun `cancelling pagination closes each sent page and releases both registrations`() = runBlocking {
         Fixture().use { f ->
             val urls = listOf("wss://page-a.test", "wss://page-b.test")
@@ -1492,7 +1673,8 @@ class RelayRequestPacingTest {
                 else dispatcher.scheduler.advanceTimeBy(10_001)
                 dispatcher.scheduler.runCurrent()
                 assertTrue(page.isCompleted)
-                assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url), page.await().single())
+                val completed = if (end == "eose") 1 else 0
+                assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url, completed), page.await().single())
                 assertEquals(listOf(1 to 1), counts)
                 f.until { (url to id) in f.closes }
                 assertEquals(1, f.closes.count { it == url to id })

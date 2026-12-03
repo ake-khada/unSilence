@@ -783,9 +783,10 @@ class RelayPool @Inject constructor(
 
     // ── Paginated fetch state ─────────────────────────────────────────
     private data class PageState(
+        val connection: RelayConnection,
         val eventCount: AtomicInteger = AtomicInteger(0),
         val oldestCreatedAt: AtomicLong = AtomicLong(Long.MAX_VALUE),
-        val eoseReceived: CompletableDeferred<Unit> = CompletableDeferred(),
+        val endedWithEose: CompletableDeferred<Boolean> = CompletableDeferred(),
     )
     private val _activePages = ConcurrentHashMap<String, PageState>()
 
@@ -2116,7 +2117,9 @@ class RelayPool @Inject constructor(
                         val arr = NostrJson.parseToJsonElement(raw).jsonArray
                         val closedSubId = arr[1].jsonPrimitive.content
                         val reason = arr.getOrNull(2)?.jsonPrimitive?.content ?: ""
+                        val page = _activePages[closedSubId]?.takeIf { it.connection === conn }
                         val category = when {
+                            page != null -> "page"
                             isOneShotSubscription(closedSubId) -> "one-shot"
                             closedSubId.startsWith("browse-") -> "browse"
                             else -> "live"
@@ -2168,6 +2171,10 @@ class RelayPool @Inject constructor(
                         // Persistence is conflated off-thread by RelayCapabilitiesStore.
                         if (reason.isNotEmpty()) {
                             relayCapabilitiesStore.learnFromClosed(conn.url, reason)
+                        }
+                        if (page != null) {
+                            page.endedWithEose.complete(false)
+                            return@consumeEach
                         }
                         // Mechanism S: relay closed sub without dropping WS. For live subs
                         // (still active in Subscription), emit reconnect signal so
@@ -2338,9 +2345,14 @@ class RelayPool @Inject constructor(
         if (isOwnedOneShotRequest(subId) && !oneShotOutcomes.isActive(subId)) return
         // This handler receives real wire EOSE only, never watchdog/CLOSED/skip.
         idRequestBackoff.onEose(conn, subId)
-        if (_activePages.containsKey(subId)) {
-            relayCapabilitiesStore.recordRequestSuccess(conn.url)
-        } else synchronized(socketLifecycleLock) {
+        _activePages[subId]?.let { page ->
+            if (page.connection === conn) {
+                relayCapabilitiesStore.recordRequestSuccess(conn.url)
+                page.endedWithEose.complete(true)
+            }
+            return
+        }
+        synchronized(socketLifecycleLock) {
             // The shared ID ends at the first EOSE; later pooled targets still
             // own their slots. Retain legacy direct-send credit (e.g. search).
             val isTrackedRequest = subId in _activeOneShotSubs ||
@@ -2349,11 +2361,6 @@ class RelayPool @Inject constructor(
             if (connections[conn.url] === conn && isTrackedRequest) {
                 relayCapabilitiesStore.recordRequestSuccess(conn.url)
             }
-        }
-        // Paginated fetch: signal EOSE without sending CLOSE (pagination loop decides)
-        _activePages[subId]?.let { page ->
-            page.eoseReceived.complete(Unit)
-            return
         }
         if (isOneShotSubscription(subId)) {
             _activeOneShotSubs.remove(subId)
@@ -3378,7 +3385,7 @@ class RelayPool @Inject constructor(
     // from a single relay. Handles: 500-event ceiling (pagination via
     // "until"), EOSE signaling, per-page cleanup, overall timeout.
     //
-    // ISOLATION: uses conn.send() directly, bypasses sub cap and rate limiter.
+    // Pages use direct sends and respect relay cooldowns without spending one-shot tokens.
     // Events flow through EventProcessor's direct-path insert into MES.
 
     /**
@@ -3394,17 +3401,15 @@ class RelayPool @Inject constructor(
         maxPages: Int = Int.MAX_VALUE,
         onPage: (pageNum: Int, eventCount: Int) -> Unit = { _, _ -> },
     ): PaginatedFetchResult {
-        if (relayCapabilitiesStore.shouldSkipRequest(conn.url, RelayRequestClass.GENERAL)) {
-            return PaginatedFetchResult(0, 0, 0L, conn.url)
-        }
         var totalEvents = 0
         var totalPages = 0
+        var completedPages = 0
         var globalOldest = Long.MAX_VALUE
         val deadline = System.currentTimeMillis() + timeoutMs
 
         while (System.currentTimeMillis() < deadline && totalPages < maxPages) {
             val subId = "$subIdPrefix-${System.nanoTime()}"
-            val pageState = PageState()
+            val pageState = PageState(conn)
 
             val filter = if (globalOldest < Long.MAX_VALUE) {
                 buildJsonObject {
@@ -3421,6 +3426,7 @@ class RelayPool @Inject constructor(
                 add(filter)
             }.toString()
 
+            if (!canRequestPage(conn.url)) break
             _activePages[subId] = pageState
             if (!conn.send(req)) {
                 _activePages.remove(subId)
@@ -3428,11 +3434,11 @@ class RelayPool @Inject constructor(
                 break
             }
 
-            val gotEose: Unit?
+            val gotEose: Boolean?
             val pageCount: Int
             try {
                 gotEose = withTimeoutOrNull(deadline - System.currentTimeMillis()) {
-                    pageState.eoseReceived.await()
+                    pageState.endedWithEose.await()
                 }
                 pageCount = pageState.eventCount.get()
                 globalOldest = minOf(globalOldest, pageState.oldestCreatedAt.get())
@@ -3447,13 +3453,13 @@ class RelayPool @Inject constructor(
 
             totalEvents += pageCount
             totalPages++
-            onPage(totalPages, pageCount)
+            if (gotEose == true) completedPages++
+            if (gotEose == true || pageCount > 0) onPage(totalPages, pageCount)
 
             if (gotEose == null) {
                 Log.w(TAG, "paginatedFetch: timeout on page $totalPages of ${conn.url}")
-                break
             }
-            if (pageCount < 450) break
+            if (gotEose != true || pageCount < 450) break
         }
 
         return PaginatedFetchResult(
@@ -3461,10 +3467,15 @@ class RelayPool @Inject constructor(
             totalPages = totalPages,
             oldestCreatedAt = if (globalOldest < Long.MAX_VALUE) globalOldest else 0L,
             relay = conn.url,
+            completedPages = completedPages,
         )
     }
 
     // ── Public paginated fetch wrapper ──────────────────────────────────
+
+    private fun canRequestPage(url: String): Boolean =
+        url !in blockedUrls && isRelayOutOfCooldown(url) &&
+            !relayCapabilitiesStore.shouldSkipRequest(url, RelayRequestClass.GENERAL)
 
     /**
      * Paginated fetch across multiple relays (concurrent). Events flow through
@@ -3486,19 +3497,18 @@ class RelayPool @Inject constructor(
         timeoutMs: Long = 30_000,
         onPage: (pageNum: Int, eventCount: Int) -> Unit = { _, _ -> },
     ): List<PaginatedFetchResult> {
-        val normalized = urls.mapNotNull { normalizeRelayUrl(it) }.distinct()
-            .filter { it !in blockedUrls }
-        if (normalized.isEmpty()) return emptyList()
+        val normalized = urls.mapNotNull { normalizeRelayUrl(it) }.distinct().filter { it !in blockedUrls }
+        val eligible = normalized.filter(::canRequestPage)
+        if (eligible.isEmpty()) return emptyList()
+        val perRelayTimeout = (timeoutMs / normalized.size).coerceIn(minOf(10_000L, timeoutMs), timeoutMs)
 
-        connectAndAwait(normalized, timeoutMs = 5_000)
+        connectAndAwait(eligible, timeoutMs = 5_000)
 
         return coroutineScope {
-            normalized.mapNotNull { url ->
+            eligible.mapNotNull { url ->
                 val conn = connections[url] ?: return@mapNotNull null
                 if (!conn.isConnected) return@mapNotNull null
                 async {
-                    val perRelayTimeout = (timeoutMs / normalized.size.coerceAtLeast(1))
-                        .coerceIn(10_000, timeoutMs)
                     paginatedFetch(
                         conn = conn,
                         baseFilter = baseFilter,
@@ -3550,7 +3560,7 @@ class RelayPool @Inject constructor(
                 maxPages = 1,
                 timeoutMs = 18_000,
             )
-            if (results.none { it.totalPages > 0 }) allChunksResponded = false
+            if (results.none { it.completedPages > 0 }) allChunksResponded = false
         }
         return allChunksResponded
     }

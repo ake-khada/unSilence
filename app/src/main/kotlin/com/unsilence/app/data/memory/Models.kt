@@ -414,6 +414,8 @@ data class PaginatedFetchResult(
     val totalPages: Int,
     val oldestCreatedAt: Long,
     val relay: String,
+    /** Sent pages for which this relay returned EOSE, including empty pages. */
+    val completedPages: Int,
 )
 
 // ── NIP-30 Custom Emoji ────────────────────────────────────────────────────

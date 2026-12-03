@@ -131,6 +131,17 @@ class RelayCapabilityRoutingPolicyTest {
     }
 
     @Test
+    fun `a rate limit wrapped in ERROR triggers only the transient cooldown`() {
+        for (reason in listOf("ERROR: rate-limited", " ERROR: Rate-Limited: slow down", "rate-limited: x")) {
+            assertTrue(isRateLimitedClosedReason(reason))
+            assertNull(classifyClosedRejection(reason))
+        }
+        for (reason in listOf("ERROR: unsupported filter", "ERROR: invalid", "error: rate-limitedness")) {
+            assertEquals("error", classifyClosedRejection(reason)?.prefix)
+        }
+    }
+
+    @Test
     fun `blocked remains transient and teaches no capability`() {
         assertNull(classifyClosedRejection("blocked: filters must specify at least one kind"))
         assertNull(classifyClosedRejection("BLOCKED: search filter is required"))

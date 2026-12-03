@@ -6,6 +6,7 @@ import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.WotLookup
+import com.unsilence.app.data.relay.FOLLOWERS_PAGE_SIZE
 import com.unsilence.app.data.relay.FollowerCount
 import com.unsilence.app.data.relay.ProfilePipeline
 import com.unsilence.app.data.relay.RelayPool
@@ -20,6 +21,7 @@ import com.unsilence.app.data.repository.UserRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -243,26 +245,28 @@ class ConnectionsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 coroutineScope {
-                    val pageSignals = Channel<Unit>(Channel.UNLIMITED)
-                    val fetch = launch {
+                    // Each signal means the same thing: sample the current signed lists.
+                    val pageSignals = Channel<Unit>(Channel.CONFLATED)
+                    val fetch = async {
                         try {
-                            val pages = relayPool.fetchFollowerPage(subject, followersCursor) { _, _ ->
+                            relayPool.fetchFollowerPage(subject, followersCursor) { _, _ ->
                                 pageSignals.trySend(Unit)
                             }
-                            check(pages.any { it.totalPages > 0 })
-                            val shallowestOldest = pages.map { it.oldestCreatedAt }
-                                .filter { it > 0L }
-                                .maxOrNull() ?: 0L
-                            followersCursor = nextFollowersCursor(shallowestOldest)
-                            hasMoreFollowers.value =
-                                pages.any { it.totalEvents >= 100 } && followersCursor != null
                         } finally {
                             pageSignals.close()
                         }
                     }
-                    for (ignored in pageSignals) verifyAndPublishFollowers(subject)
-                    fetch.join()
+                    for (ignored in pageSignals) followerPubkeys.value = memoryEventStore.followersOf(subject)
+                    val pages = fetch.await()
+                    val anyCompleted = pages.any { it.completedPages > 0 }
+                    val anyFull = pages.any { it.totalEvents >= FOLLOWERS_PAGE_SIZE }
+                    if (anyCompleted || anyFull) {
+                        // All indexes share one cursor. A deeper index must not skip the next results of a shallower one.
+                        nextFollowersCursor(pages.maxOf { it.oldestCreatedAt })?.let { followersCursor = it }
+                        hasMoreFollowers.value = anyFull
+                    }
                     verifyAndPublishFollowers(subject)
+                    if (!anyCompleted) followersFailed.value = followerPubkeys.value.isEmpty()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

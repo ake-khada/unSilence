@@ -189,8 +189,9 @@ fun ConnectionsScreen(
                             modifier = Modifier.padding(start = 72.dp),
                         )
                     }
+                    val loadingPage = state.loading || state.loadingMore
                     if (state.selectedTab == ConnectionsTab.Followers &&
-                        (state.hasMoreFollowers || state.loadingMore || state.loadFailed)
+                        (state.hasMoreFollowers || loadingPage || state.loadFailed)
                     ) {
                         item(key = "load-more") {
                             Box(
@@ -199,7 +200,7 @@ fun ConnectionsScreen(
                                     .height(56.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (state.loadingMore) {
+                                if (loadingPage) {
                                     CircularProgressIndicator(
                                         color = Brand,
                                         strokeWidth = 2.dp,
