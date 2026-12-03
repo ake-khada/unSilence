@@ -10,14 +10,17 @@ import com.unsilence.app.data.auth.*
 import com.unsilence.app.data.blossom.FeedAvatarFailures
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
+import com.unsilence.app.data.memory.PaginatedFetchResult
 import com.unsilence.app.data.network.Nip05VerificationCacheEntry
 import com.unsilence.app.data.network.Nip05VerificationStatus
 import com.unsilence.app.data.network.nip05VerificationCacheKey
+import com.unsilence.app.data.repository.UserRepository
 import com.unsilence.app.data.zap.ZapCryptoTestFixture
 import dagger.Lazy
 import com.unsilence.app.domain.model.FeedFilter
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -1422,6 +1425,114 @@ class RelayRequestPacingTest {
                 assertEquals(0, count(f, url).get())
                 assertEquals(1, f.requests.size)
             } finally { lookup.cancelAndJoin() }
+        }
+    }
+
+    @Test fun `cancelling pagination closes each sent page and releases both registrations`() = runBlocking {
+        Fixture().use { f ->
+            val urls = listOf("wss://page-a.test", "wss://page-b.test")
+            for (url in urls) prepare(f, url)
+            val filter = buildJsonObject { put("kinds", buildJsonArray { add(1) }) }
+            val pages = launch {
+                f.pool.fetchPaginatedEvents(urls, filter, "held-page") { _, _ ->
+                    fail("A cancelled page must not report completion")
+                }
+            }
+            f.until { f.requests.size == urls.size }
+            val sent = f.requests.map { (url, frame) -> url to frame[1].jsonPrimitive.content }
+            pages.cancelAndJoin()
+            // WebSocket frames are ordered. A later REQ on each socket lets us
+            // inspect every preceding CLOSE without a sleep or a negative timeout.
+            for (url in urls) assertTrue(f.pool.sendToRelay(url, """["REQ","after-cancel",{"kinds":[1]}]"""))
+            f.until { f.requests.size == 2 * urls.size }
+            assertEquals(sent.sortedBy { it.first }, f.closes.sortedBy { it.first })
+            for ((url, id) in sent) assertNull(connection(f, url).requests.request(id))
+            assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
+        }
+    }
+
+    @Test fun `late event after page cancellation cannot change the page or enter the store`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-late.test"
+            prepare(f, url)
+            val crypto = ZapCryptoTestFixture()
+            val event = crypto.signedEvent(crypto.sender, 1, emptyList(), "late")
+            val page = launch {
+                f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject { put("kinds", buildJsonArray { add(1) }) }, "held")
+            }
+            f.until { f.requests.size == 1 }
+            val id = f.requests.single().second[1].jsonPrimitive.content
+            val state = requireNotNull((field(f.pool, "_activePages") as Map<*, *>)[id])
+            page.cancelAndJoin()
+            throughListener(f, url, """["EVENT","$id",${NostrJson.encodeToString(event)}]""")
+            assertEquals(0, (field(state, "eventCount") as AtomicInteger).get())
+            assertNull(f.store.getNostrEvent(event.id))
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `EOSE and deadline close the page after sampling received events`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-totals.test"
+            prepare(f, url)
+            val dispatcher = StandardTestDispatcher()
+            val crypto = ZapCryptoTestFixture()
+            for (end in listOf("eose", "deadline")) {
+                val event = crypto.signedEvent(crypto.sender, 1, emptyList(), end)
+                val counts = mutableListOf<Pair<Int, Int>>()
+                val page = async(dispatcher) {
+                    f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject { put("kinds", buildJsonArray { add(1) }) },
+                        end, timeoutMs = 10_000) { number, count -> counts += number to count }
+                }
+                dispatcher.scheduler.runCurrent()
+                f.until { f.requests.any { it.second[1].jsonPrimitive.content.startsWith("$end-") } }
+                val id = f.requests.last().second[1].jsonPrimitive.content
+                throughListener(f, url, """["EVENT","$id",${NostrJson.encodeToString(event)}]""")
+                if (end == "eose") throughListener(f, url, """["EOSE","$id"]""")
+                else dispatcher.scheduler.advanceTimeBy(10_001)
+                dispatcher.scheduler.runCurrent()
+                assertTrue(page.isCompleted)
+                assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url), page.await().single())
+                assertEquals(listOf(1 to 1), counts)
+                f.until { (url to id) in f.closes }
+                assertEquals(1, f.closes.count { it == url to id })
+                assertNull(connection(f, url).requests.request(id))
+                assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
+            }
+        }
+    }
+
+    @Test fun `leaving a shared profile load keeps its page for the remaining reader`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-profile.test"
+            prepare(f, url)
+            @Suppress("UNCHECKED_CAST")
+            (field(f.monitor, "_state") as MutableStateFlow<NetworkState>).value = NetworkState.ONLINE
+            val crypto = ZapCryptoTestFixture()
+            val routes = crypto.signedEvent(crypto.sender, 10002, listOf(listOf("r", url, "write")), "")
+            f.store.insert(routes.toNostrEvent(url))
+            val resolver = ProfileResolver(f.store, Lazy { f.pool })
+            val profile = ProfilePipeline(f.pool, f.store, UserRepository(f.store, resolver),
+                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.client))
+            try {
+                val leaving = launch { profile.loadProfile(routes.pubkey, false, AnchorPolicy.NONE) }
+                f.until { f.requests.size == 1 }
+                val id = f.requests.single().second[1].jsonPrimitive.content
+                val remaining = async(start = CoroutineStart.UNDISPATCHED) {
+                    profile.loadProfile(routes.pubkey, false, AnchorPolicy.NONE)
+                }
+                leaving.cancelAndJoin()
+                assertTrue(remaining.isActive)
+                assertNotNull(connection(f, url).requests.request(id))
+                throughListener(f, url, """["EOSE","$id"]""")
+                withTimeout(3_000) { remaining.await() }
+                f.until { (url to id) in f.closes }
+                assertEquals(1, f.requests.size)
+                assertEquals(listOf(url to id), f.closes.toList())
+            } finally {
+                (field(profile, "pipelineScope") as CoroutineScope).cancel()
+                resolver.clear()
+            }
         }
     }
 

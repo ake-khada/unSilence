@@ -3405,7 +3405,6 @@ class RelayPool @Inject constructor(
         while (System.currentTimeMillis() < deadline && totalPages < maxPages) {
             val subId = "$subIdPrefix-${System.nanoTime()}"
             val pageState = PageState()
-            _activePages[subId] = pageState
 
             val filter = if (globalOldest < Long.MAX_VALUE) {
                 buildJsonObject {
@@ -3422,31 +3421,32 @@ class RelayPool @Inject constructor(
                 add(filter)
             }.toString()
 
-            val sent = conn.send(req)
-            if (!sent) {
+            _activePages[subId] = pageState
+            if (!conn.send(req)) {
                 _activePages.remove(subId)
                 Log.w(TAG, "paginatedFetch: send failed on ${conn.url}")
                 break
             }
 
-            val remaining = deadline - System.currentTimeMillis()
-            val gotEose = withTimeoutOrNull(remaining) {
-                pageState.eoseReceived.await()
+            val gotEose: Unit?
+            val pageCount: Int
+            try {
+                gotEose = withTimeoutOrNull(deadline - System.currentTimeMillis()) {
+                    pageState.eoseReceived.await()
+                }
+                pageCount = pageState.eventCount.get()
+                globalOldest = minOf(globalOldest, pageState.oldestCreatedAt.get())
+            } finally {
+                // Cancellation also ends this page on the socket that accepted it.
+                _activePages.remove(subId)
+                conn.send(buildJsonArray {
+                    add(JsonPrimitive("CLOSE"))
+                    add(JsonPrimitive(subId))
+                }.toString())
             }
-
-            val pageCount = pageState.eventCount.get()
-            val pageOldest = pageState.oldestCreatedAt.get()
-
-            // Send CLOSE and clean up
-            conn.send(buildJsonArray {
-                add(JsonPrimitive("CLOSE"))
-                add(JsonPrimitive(subId))
-            }.toString())
-            _activePages.remove(subId)
 
             totalEvents += pageCount
             totalPages++
-            if (pageOldest < globalOldest) globalOldest = pageOldest
             onPage(totalPages, pageCount)
 
             if (gotEose == null) {
