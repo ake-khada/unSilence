@@ -9,6 +9,7 @@ import com.unsilence.app.ui.shared.collectCardDataAsState
 import com.unsilence.app.ui.shared.CardDataFlow
 
 import android.content.Intent
+import android.icu.lang.UCharacter
 import android.util.Log
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -46,6 +47,7 @@ import androidx.compose.runtime.Composable
 import com.unsilence.app.ui.shared.rememberCardWotLookup
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -163,13 +165,6 @@ fun ArticleReaderScreen(
     var commentActionsRow by remember { mutableStateOf<FeedRow?>(null) }
     val pollActions = remember(commentActionsVm) { commentActionsVm.pollActionCallbacks() }
 
-    // Longform has no standard reading-time tag — derive it from the body word
-    // count at ~200 wpm (rounded up, min 1 min). Shown as a caption under the title.
-    val readingMinutes = remember(model.articleContent) {
-        val words = model.articleContent?.split(Regex("\\s+"))?.count { it.isNotBlank() } ?: 0
-        if (words == 0) null else ((words + 199) / 200)
-    }
-
     // Navigation retains the reader beneath its child, including reading position.
     val onHashtagTap = onHashtagClick
     val onAuthorTap = onAuthorClick
@@ -247,36 +242,33 @@ fun ArticleReaderScreen(
     // thread (Dispatchers.Default) so a max-size article can't hitch the open;
     // bounded by ParseLimits (H-spam discipline). Results are memoized in a small
     // module LRU so reopening an article is instant (cache hit → no loader, no
-    // re-parse). The producer re-checks the cache by key so the shared reader
-    // instance reparses correctly when `row` switches to a different article.
+    // re-parse). Key the document and its caption together when the reader changes articles.
     val articleKey = remember(model.navigateId, model.articleContent) {
         "${model.navigateId}:${(model.articleContent ?: "").hashCode()}"
     }
-    val document by produceState<MarkdownDocument?>(
-        initialValue = cachedArticleDoc(articleKey),
-        key1 = articleKey,
-    ) {
-        val cached = cachedArticleDoc(articleKey)
-        if (cached != null) {
-            value = cached
-            return@produceState
-        }
-        value = null
-        val parsed = withContext(Dispatchers.Default) {
-            try {
-                NativeMarkdownParser.parse(model.articleContent ?: "")
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (oom: OutOfMemoryError) {
-                // The process cannot safely recover from genuine heap exhaustion.
-                throw oom
-            } catch (_: Throwable) {
-                markdownParseFailureDocument()
+    val parsedArticle by key(articleKey) {
+        produceState(initialValue = remember { cachedParsedArticle(articleKey) }) {
+            if (value != null) return@produceState
+            val body = model.articleContent.orEmpty()
+            val parsed = withContext(Dispatchers.Default) {
+                val document = try {
+                    NativeMarkdownParser.parse(body)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (oom: OutOfMemoryError) {
+                    // The process cannot safely recover from genuine heap exhaustion.
+                    throw oom
+                } catch (_: Throwable) {
+                    markdownParseFailureDocument()
+                }
+                ParsedArticle(document, articleReadingMinutes(body))
             }
+            cacheParsedArticle(articleKey, parsed)
+            value = parsed
         }
-        putArticleDoc(articleKey, parsed)
-        value = parsed
     }
+    val document = parsedArticle?.document
+    val readingMinutes = parsedArticle?.readingMinutes
     // Draw-bound probe at the parse→render boundary (mirrors the note path's
     // PARSE-HEAVY signal). Log.w survives R8 in release.
     LaunchedEffect(document?.truncated, model.navigateId) {
@@ -813,6 +805,24 @@ fun ArticleReaderScreen(
     )
 }
 
+/** Estimate from the full article body, rounded up at 200 words per minute. */
+internal fun articleReadingMinutes(body: String?): Int? {
+    var words = 0
+    var countedWord = false
+    for (c in body.orEmpty()) {
+        // Android regex uses Unicode White_Space for separators. Some other
+        // Kotlin-blank characters can occur inside a word without ending it.
+        val separator = if (c <= '\u007f') c == ' ' || c in '\t'..'\r' else UCharacter.isUWhiteSpace(c.code)
+        if (separator) {
+            countedWord = false
+        } else if (!countedWord && !c.isWhitespace()) {
+            words++
+            countedWord = true
+        }
+    }
+    return if (words == 0) null else (words + 199) / 200
+}
+
 private fun articleTagValue(tagsJson: String, key: String): String? = runCatching {
     Json.parseToJsonElement(tagsJson).jsonArray
         .firstOrNull { tag ->
@@ -827,14 +837,16 @@ private fun articleTagValue(tagsJson: String, key: String): String? = runCatchin
 // so a long reading session can't grow unbounded. accessOrder=true → true LRU;
 // synchronized for the Default-dispatcher writes vs Main-thread reads.
 private const val ARTICLE_DOC_CACHE_CAP = 12
-private val articleDocCache = object : LinkedHashMap<String, MarkdownDocument>(16, 0.75f, true) {
-    override fun removeEldestEntry(eldest: Map.Entry<String, MarkdownDocument>): Boolean =
+private data class ParsedArticle(val document: MarkdownDocument, val readingMinutes: Int?)
+
+private val articleDocCache = object : LinkedHashMap<String, ParsedArticle>(16, 0.75f, true) {
+    override fun removeEldestEntry(eldest: Map.Entry<String, ParsedArticle>): Boolean =
         size > ARTICLE_DOC_CACHE_CAP
 }
-private fun cachedArticleDoc(key: String): MarkdownDocument? =
+private fun cachedParsedArticle(key: String): ParsedArticle? =
     synchronized(articleDocCache) { articleDocCache[key] }
-private fun putArticleDoc(key: String, doc: MarkdownDocument) {
-    synchronized(articleDocCache) { articleDocCache[key] = doc }
+private fun cacheParsedArticle(key: String, article: ParsedArticle) {
+    synchronized(articleDocCache) { articleDocCache[key] = article }
 }
 
 /** Safe, renderable fallback for malformed input or an unexpected parser failure. */
