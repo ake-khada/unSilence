@@ -1794,8 +1794,14 @@ class MemoryEventStore @Inject constructor(
         pendingRelays.remove(event.id)
         return when (event.kind) {
             5 -> {
-                handleDeletion(event, dirty)
-                retainOwnDeletion(event)
+                if (event.pubkey == ownPubkey) {
+                    synchronized(ownDeletionHistory) {
+                        retainOwnDeletion(event)
+                        handleDeletion(event, dirty)
+                    }
+                } else {
+                    handleDeletion(event, dirty)
+                }
                 true
             }
             30166 -> handleRelayMonitor(event, dirty)
@@ -2079,13 +2085,13 @@ class MemoryEventStore @Inject constructor(
     }
 
     /**
-     * Keep bounded own deletion history across restart, in the existing snapshot
+     * Caller holds ownDeletionHistory. Keep bounded signed history in the existing snapshot
      * event section. Remote requests never enter raw-event or relay-hint indexes.
      * Oversized own payloads still apply their bounded targets, but are not retained;
      * never truncate signed fields and leave a now-invalid id/signature on the result.
      */
     private fun retainOwnDeletion(event: NostrEvent) {
-        if (event.pubkey != ownPubkey) return
+        if (event.pubkey != ownPubkey || ownDeletionHistory.containsKey(event.id)) return
         var charsLeft = OWN_DELETION_MAX_CHARS - event.content.length -
             event.id.length - event.pubkey.length - event.sig.length
         if (charsLeft < 0) return
@@ -2099,17 +2105,14 @@ class MemoryEventStore @Inject constructor(
                 if (charsLeft < 0) return
             }
         }
-        synchronized(ownDeletionHistory) {
-            if (event.pubkey != ownPubkey || ownDeletionHistory.containsKey(event.id)) return
-            ownDeletionHistory[event.id] = event.copy(
-                tags = event.tags.map { it.toList() },
-                relayUrl = "",
-                relaysSeen = ConcurrentHashMap.newKeySet(),
-            )
-            if (ownDeletionHistory.size <= OWN_DELETION_HISTORY_CAP) return
-            val oldest = ownDeletionHistory.values.sortedBy { it.createdAt }.take(OWN_DELETION_HISTORY_TRIM)
-            for (request in oldest) ownDeletionHistory.remove(request.id, request)
-        }
+        ownDeletionHistory[event.id] = event.copy(
+            tags = event.tags.map { it.toList() },
+            relayUrl = "",
+            relaysSeen = ConcurrentHashMap.newKeySet(),
+        )
+        if (ownDeletionHistory.size <= OWN_DELETION_HISTORY_CAP) return
+        val oldest = ownDeletionHistory.values.sortedBy { it.createdAt }.take(OWN_DELETION_HISTORY_TRIM)
+        for (request in oldest) ownDeletionHistory.remove(request.id, request)
     }
 
     /**
@@ -6593,11 +6596,13 @@ class MemoryEventStore @Inject constructor(
         ownDeletionHistory.values.filter { it.pubkey == owner }
     }
 
-    private fun snapshotEventSelection(): SnapshotEventSelection {
-        val own = ownPubkey
+    private fun snapshotEventSelection(
+        own: String? = ownPubkey,
+        events: List<NostrEvent> = eventsById.values + ownDeletionHistorySnapshot(own),
+    ): SnapshotEventSelection {
         val followed = own?.let { followsByPubkey[it] }.orEmpty()
         return selectSnapshotEventsForPersistence(
-            events = eventsById.values + ownDeletionHistorySnapshot(own),
+            events = events,
             ownPubkey = own,
             followedPubkeys = followed,
             lastTouchedAt = lastTouchedAt,
@@ -6849,9 +6854,26 @@ class MemoryEventStore @Inject constructor(
             owner?.let(pendingMutePublishesByPubkey::get)?.let(::listOf).orEmpty()
         }
 
+        // An own deletion changes fields in three wire sections. Copy them together
+        // so a restart sees the same removal in the icon, raw events and boost count.
+        // Sorting, encoding and file I/O happen after releasing the history monitor.
+        val owner: String?
+        val events: List<NostrEvent>
+        val engagedTargets: List<Set<String>>
+        val reposts: Map<String, Int>
+        val repostContribs: Map<String, Set<String>>
+        synchronized(ownDeletionHistory) {
+            owner = ownPubkey
+            events = eventsById.values + ownDeletionHistorySnapshot(owner)
+            engagedTargets = listOf(reactedTargetsByActor, repostedTargetsByActor, zappedTargetsByActor)
+                .map { index -> owner?.let(index::get)?.toSet().orEmpty() }
+            reposts = repostCounts.toMap()
+            repostContribs = repostPubkeysByTarget.mapValues { it.value.toSet() }
+        }
+
         out.write(ByteArray(SNAPSHOT_HEADER_SIZE))
         // V14 owner prefix is deliberately excluded from the historical offsets.
-        out.writeStr(ownPubkey ?: "")
+        out.writeStr(owner ?: "")
         val headerBytes = out.size()
 
         val followsSelection = snapshotFollowsSelection()
@@ -6866,9 +6888,7 @@ class MemoryEventStore @Inject constructor(
 
             // V5: Own-user engaged sets — written here (FOLLOWS section) so they
             // restore before the 17K-event parse, giving instant icon state.
-            val ownPk = ownPubkey
-            for (index in listOf(reactedTargetsByActor, repostedTargetsByActor, zappedTargetsByActor)) {
-                val snapshot = if (ownPk != null) index[ownPk]?.toSet() ?: emptySet() else emptySet()
+            for (snapshot in engagedTargets) {
                 val capped = if (snapshot.size <= PERSISTED_ENGAGED_CAP) snapshot.size else PERSISTED_ENGAGED_CAP
                 d.writeInt(capped)
                 var written = 0
@@ -6879,7 +6899,7 @@ class MemoryEventStore @Inject constructor(
             // derived-only; legacy V16 snapshots end this section above.
             if (snapshotVersion >= 17) {
                 val retained = getOwnContactListEvent()
-                    ?.takeIf { it.kind == 3 && it.pubkey == ownPubkey }
+                    ?.takeIf { it.kind == 3 && it.pubkey == owner }
                 d.writeBoolean(retained != null)
                 if (retained != null) d.writeEventBinary(retained)
             }
@@ -6888,7 +6908,7 @@ class MemoryEventStore @Inject constructor(
         // Keep all own/followed control-plane rows plus the hottest remaining
         // rows, and a separate newest-content warm cache. Relay subscriptions
         // backfill everything beyond these persistence-only bounds.
-        val eventSelection = snapshotEventSelection()
+        val eventSelection = snapshotEventSelection(owner, events)
         val totalEvents =
             eventSelection.nonContentEvents.size + eventSelection.contentEvents.size
         val selectedContentEventIds = eventSelection.contentEvents
@@ -6912,7 +6932,6 @@ class MemoryEventStore @Inject constructor(
             // Legacy reply-count field: keep the zero marker for V3-V17 wire
             // compatibility. Counts are rebuilt from unique retained reply IDs.
             d.writeInt(0)
-            val reposts = repostCounts.toMap()
             d.writeInt(reposts.size)
             for ((id, count) in reposts) { d.writeStr(id); d.writeInt(count) }
             // reactionCounts: write 0 entries (legacy field, reactionsByTarget is source of truth)
@@ -6922,7 +6941,6 @@ class MemoryEventStore @Inject constructor(
             d.writeInt(0)
 
             // V6: Engagement contributor indexes
-            val repostContribs = repostPubkeysByTarget.mapValues { it.value.toSet() }
             d.writeInt(repostContribs.size)
             for ((id, pks) in repostContribs) {
                 d.writeStr(id); d.writeInt(pks.size)
