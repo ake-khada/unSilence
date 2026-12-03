@@ -108,6 +108,7 @@ data class EngagementActionState(val confirmed: Set<String> = emptySet(), val pe
 
 private enum class EngagementChange(val label: String, val missingOriginal: String? = null, val successNotice: String? = null) {
     Reaction("Reaction"),
+    Vote("Vote", successNotice = "Vote confirmed"),
     Unlike("Reaction removal", "Unlike failed — original reaction not found"),
     Boost("Boost", "Repost failed — original note not found", "Boosted"),
     UndoBoost("Boost removal", "Unboost failed — original repost not found", "Boost removed"),
@@ -231,6 +232,9 @@ class NoteActionsViewModel @Inject constructor(
     fun pollResponsesFlow(pollId: String): Flow<List<NostrEvent>> =
         memoryEventStore.pollResponsesFlow(pollId)
 
+    private val pendingVoteChoices = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    val pendingVotes = pendingVoteChoices.asStateFlow()
+
     private val pollResponsesFetchedAt = ConcurrentHashMap<String, Long>()
 
     fun loadPollResponses(pollId: String, relays: List<String>, endsAt: Long?) {
@@ -252,34 +256,18 @@ class NoteActionsViewModel @Inject constructor(
         responseRelays: List<String>,
         endsAt: Long?,
     ) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val nowSeconds = System.currentTimeMillis() / 1000L
-            if (endsAt != null && nowSeconds > endsAt) {
-                _actionError.tryEmit("This poll has ended")
-                return@launch
-            }
-            val tags = buildPollResponseTags(
-                pollId = pollId,
-                selectedOptionIds = selectedOptionIds,
-                validOptionIds = validOptionIds,
-                multipleChoice = multipleChoice,
-            )
-            if (tags.size < 2) return@launch
-            val signed = signingManager.sign(EventTemplate<Event>(
-                createdAt = nowSeconds,
-                kind = 1018,
-                tags = tags,
-                content = "",
-            )) ?: run {
-                _actionError.tryEmit("Vote failed - signing rejected")
-                return@launch
-            }
-
-            val targets = responseRelays.mapNotNull(::normalizeRelayUrl).distinct().take(6)
-                .ifEmpty { engagementTargets(pollAuthorPubkey) }
-            relayPool.publish(toEventJson(signed), targets)
-            memoryEventStore.insert(signedEventToNostrEvent(signed, rootId = pollId))
-            snapshotScheduler.scheduleImmediate()
+        val nowSeconds = System.currentTimeMillis() / 1000L
+        if (endsAt != null && nowSeconds > endsAt) {
+            _actionError.tryEmit("This poll has ended")
+            return
+        }
+        val tags = buildPollResponseTags(pollId, selectedOptionIds, validOptionIds, multipleChoice)
+        if (tags.size < 2) return
+        val choices = tags.drop(1).mapTo(linkedSetOf()) { it[1] }
+        publishEngagement(pollId, pollAuthorPubkey, pendingVoteChoices, choices, EngagementChange.Vote,
+            responseRelays = responseRelays,
+        ) { _, _ ->
+            EventTemplate<Event>(createdAt = nowSeconds, kind = 1018, tags = tags, content = "")
         }
     }
 
@@ -440,9 +428,11 @@ class NoteActionsViewModel @Inject constructor(
      * Set of event IDs the current user has reacted to.
      * MES re-emits via _actionSignal on every kind-7 insert.
      */
-    private val pendingReactionIds = MutableStateFlow<Set<String>>(emptySet())
+    private val pendingReactionIds = MutableStateFlow<Map<String, Unit>>(emptyMap())
     val reactions: StateFlow<EngagementActionState> = pubkeyHex?.let { owner ->
-        combine(memoryEventStore.reactedEventIdsFlow(owner), pendingReactionIds, ::EngagementActionState)
+        combine(memoryEventStore.reactedEventIdsFlow(owner), pendingReactionIds) { confirmed, pending ->
+            EngagementActionState(confirmed, pending.keys)
+        }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EngagementActionState())
     } ?: MutableStateFlow(EngagementActionState())
 
@@ -450,9 +440,11 @@ class NoteActionsViewModel @Inject constructor(
      * Set of event IDs the current user has reposted.
      * MES re-emits via _actionSignal on every kind-6 insert.
      */
-    private val pendingRepostIds = MutableStateFlow<Set<String>>(emptySet())
+    private val pendingRepostIds = MutableStateFlow<Map<String, Unit>>(emptyMap())
     val reposts: StateFlow<EngagementActionState> = pubkeyHex?.let { owner ->
-        combine(memoryEventStore.repostedEventIdsFlow(owner), pendingRepostIds, ::EngagementActionState)
+        combine(memoryEventStore.repostedEventIdsFlow(owner), pendingRepostIds) { confirmed, pending ->
+            EngagementActionState(confirmed, pending.keys)
+        }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), EngagementActionState())
     } ?: MutableStateFlow(EngagementActionState())
 
@@ -567,7 +559,7 @@ class NoteActionsViewModel @Inject constructor(
         eventPubkey: String,
         emoji: String = "+",
         customEmojiUrl: String? = null,
-    ) = publishEngagement(eventId, eventPubkey, pendingReactionIds, EngagementChange.Reaction,
+    ) = publishEngagement(eventId, eventPubkey, pendingReactionIds, Unit, EngagementChange.Reaction,
         removal = {
             EngagementChange.Unlike.takeIf { emoji == "+" && customEmojiUrl == null && hasOwnReactionForTarget(eventId) }
         },
@@ -587,7 +579,7 @@ class NoteActionsViewModel @Inject constructor(
     }
 
     fun repost(eventId: String, eventPubkey: String, eventRelayUrl: String) =
-        publishEngagement(eventId, eventPubkey, pendingRepostIds, EngagementChange.Boost,
+        publishEngagement(eventId, eventPubkey, pendingRepostIds, Unit, EngagementChange.Boost,
             removal = { EngagementChange.UndoBoost.takeIf { hasOwnRepostForTarget(eventId) } },
         ) { owner, action ->
             if (action == EngagementChange.UndoBoost) {
@@ -623,18 +615,23 @@ class NoteActionsViewModel @Inject constructor(
         }
     }
 
-    private fun publishEngagement(
+    private fun <T> publishEngagement(
         eventId: String,
         eventPubkey: String,
-        pendingIds: MutableStateFlow<Set<String>>,
+        pending: MutableStateFlow<Map<String, T>>,
+        pendingValue: T,
         addition: EngagementChange,
-        removal: () -> EngagementChange?,
+        removal: () -> EngagementChange? = { null },
+        responseRelays: List<String> = emptyList(),
         prepare: (String, EngagementChange) -> EventTemplate<out Event>?,
     ) {
         val owner = pubkeyHex ?: return
         val session = initGate.currentSession
         if (!initGate.isCurrent(session, owner)) return
-        if (eventId in pendingIds.getAndUpdate { it + eventId }) return
+        val previous = pending.getAndUpdate { current ->
+            if (eventId in current) current else current + (eventId to pendingValue)
+        }
+        if (eventId in previous) return
         viewModelScope.launch(Dispatchers.IO) {
             var action = addition
             var queued = false
@@ -656,7 +653,8 @@ class NoteActionsViewModel @Inject constructor(
                 }
                 if (!canSend()) return@launch
                 val blocked = memoryEventStore.getBlockedRelayUrls(owner).mapNotNull(::normalizeRelayUrl).toSet()
-                val targets = engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() - blocked
+                val declared = responseRelays.asSequence().mapNotNull(::normalizeRelayUrl).distinct().take(6).toSet()
+                val targets = declared.ifEmpty { engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() } - blocked
                 val outcome = awaitPublishOutcome(
                     targetRelays = targets,
                     timeoutMs = ENGAGEMENT_ACK_TIMEOUT_MS,
@@ -669,7 +667,7 @@ class NoteActionsViewModel @Inject constructor(
                 ifOwner {
                     when (outcome) {
                         RelayPublishOutcome.Accepted -> {
-                            val rootId = eventId.takeIf { action == EngagementChange.Boost }
+                            val rootId = eventId.takeIf { action == EngagementChange.Boost || action == EngagementChange.Vote }
                             memoryEventStore.insert(signedEventToNostrEvent(signed, rootId))
                             snapshotScheduler.scheduleImmediate()
                             _actionConfirmed.tryEmit(action.successNotice)
@@ -684,7 +682,7 @@ class NoteActionsViewModel @Inject constructor(
             } catch (_: Exception) {
                 ifOwner { _actionError.tryEmit(if (queued) "${action.label} unconfirmed" else "${action.label} not sent") }
             } finally {
-                pendingIds.update { it - eventId }
+                pending.update { it - eventId }
             }
         }
     }

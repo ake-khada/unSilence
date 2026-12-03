@@ -39,11 +39,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -184,12 +186,13 @@ fun PollCard(
     val tally = remember(responses, poll, pollCreatedAt, callbacks?.currentPubkey) {
         tallyPollVotes(responses, poll, pollCreatedAt, callbacks?.currentPubkey)
     }
-    var selected by remember(pollId) { mutableStateOf(emptySet<String>()) }
+    val pendingVotes = callbacks?.pendingVotes?.collectAsStateWithLifecycle()
+    val submitted by remember(pollId, pendingVotes) { derivedStateOf { pendingVotes?.value?.get(pollId) } }
+    val votePending = submitted != null
+    var selected by remember(pollId, callbacks?.currentPubkey, tally.ownResponseId) { mutableStateOf(tally.ownChoices) }
+    LaunchedEffect(submitted) { submitted?.let { selected = it } }
     var resultsRevealed by remember(pollId) { mutableStateOf(false) }
     var showVoters by remember(pollId) { mutableStateOf(false) }
-    LaunchedEffect(tally.ownResponseId) {
-        if (tally.ownResponseId != null) selected = tally.ownChoices
-    }
     val counts = tally.counts
     val totalVotes = tally.totalVotes
     val nowSeconds by produceState(System.currentTimeMillis() / 1000L, poll.endsAt) {
@@ -210,7 +213,7 @@ fun PollCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         poll.options.forEach { option ->
-            val checked = option.id in selected
+            val checked = option.id in (submitted ?: selected)
             val count = counts[option.id] ?: 0
             val fraction = if (totalVotes == 0) 0f else count.toFloat() / totalVotes
             val shape = RoundedCornerShape(6.dp)
@@ -222,7 +225,7 @@ fun PollCard(
                     .border(1.dp, if (checked) BrandDeep.copy(alpha = 0.75f) else BorderFaint, shape)
                     .toggleable(
                         value = checked,
-                        enabled = interactive,
+                        enabled = interactive && !votePending,
                         role = if (poll.multipleChoice) Role.Checkbox else Role.RadioButton,
                         onValueChange = { value ->
                             selected = if (poll.multipleChoice) {
@@ -329,7 +332,7 @@ fun PollCard(
                             endsAt = poll.endsAt,
                         ))
                     },
-                    enabled = selected.isNotEmpty() && selected != tally.ownChoices,
+                    enabled = !votePending && selected.isNotEmpty() && selected != tally.ownChoices,
                     shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = BrandDeep,
@@ -338,7 +341,12 @@ fun PollCard(
                         disabledContentColor = TextSecondary,
                     ),
                 ) {
-                    Text(if (tally.ownResponseId == null) "Vote" else "Update", fontWeight = FontWeight.SemiBold)
+                    val label = when {
+                        votePending -> "Vote pending"
+                        tally.ownResponseId != null -> "Update"
+                        else -> "Vote"
+                    }
+                    Text(label, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

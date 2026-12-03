@@ -153,12 +153,15 @@ abstract class EngagementPublishFixture {
         return JSONArray(wire[index]).getJSONObject(1).getString("id")
     }
 
-    protected fun ack(id: String, accepted: Boolean) {
+    protected fun ack(id: String, accepted: Boolean, from: RelayConnection = conn) {
         RelayPool::class.java.getDeclaredMethod("handleOk", RelayConnection::class.java, String::class.java)
-            .apply { isAccessible = true }.invoke(pool, conn, """["OK","$id",$accepted,"fixture"]""")
+            .apply { isAccessible = true }.invoke(pool, from, """["OK","$id",$accepted,"fixture"]""")
     }
 
-    protected fun restoredCount(target: String = note, boost: Boolean = false): Int = runBlocking {
+    protected fun restoredCount(target: String = note, boost: Boolean = false): Int =
+        restoredStore().let { if (boost) it.repostCount(target) else it.reactionCount(target) }
+
+    protected fun restoredStore(): MemoryEventStore = runBlocking {
         val file = File.createTempFile("reaction-", ".bin", ui.activity.cacheDir)
         try {
             file.outputStream().use { store.saveSnapshotBinary(it) }
@@ -168,7 +171,7 @@ abstract class EngagementPublishFixture {
             val fresh = MemoryEventStore(object : MuteKeyProvider {}, { timeline })
             fresh.ownPubkey = owner
             DataInputStream(file.inputStream().buffered()).use { fresh.restoreSnapshotBinary(it) }
-            if (boost) fresh.repostCount(target) else fresh.reactionCount(target)
+            fresh
         } finally { file.delete() }
     }
 }

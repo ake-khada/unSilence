@@ -48,6 +48,7 @@ import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 @androidx.compose.runtime.Stable
 data class PollActionCallbacks(
@@ -55,6 +56,7 @@ data class PollActionCallbacks(
     val responses: (String) -> Flow<List<com.unsilence.app.data.memory.NostrEvent>>,
     val load: (String, List<String>, Long?) -> Unit,
     val vote: (com.unsilence.app.ui.feed.PollVoteRequest) -> Unit,
+    val pendingVotes: StateFlow<Map<String, Set<String>>>,
 )
 
 fun NoteActionsViewModel.pollActionCallbacks() = PollActionCallbacks(
@@ -62,6 +64,7 @@ fun NoteActionsViewModel.pollActionCallbacks() = PollActionCallbacks(
     responses = ::pollResponsesFlow,
     load = ::loadPollResponses,
     vote = ::votePoll,
+    pendingVotes = pendingVotes,
 )
 
 /**
