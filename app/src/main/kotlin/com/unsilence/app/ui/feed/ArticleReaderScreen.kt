@@ -805,6 +805,7 @@ fun ArticleReaderScreen(
         canDelete = { activeRow -> commentActionsVm.isOwnPubkey(activeRow.pubkey) },
         onMuteUser = commentActionsVm::muteUser,
         onReport = { activeRow, type -> commentActionsVm.reportEvent(activeRow.id, activeRow.pubkey, type) },
+        pendingDeletions = commentActionsVm.pendingDeletions,
         onDelete = { activeRow -> commentActionsVm.deleteEvent(activeRow.id, activeRow.pubkey) },
         eventModelProvider = commentActionsVm::getEventModel,
         relayProvenance = commentActionsVm::relayProvenance,

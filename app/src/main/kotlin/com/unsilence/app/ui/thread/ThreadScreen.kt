@@ -443,6 +443,7 @@ fun ThreadScreen(
         canDelete = { row -> actionsViewModel.isOwnPubkey(row.pubkey) },
         onMuteUser = actionsViewModel::muteUser,
         onReport = { row, type -> actionsViewModel.reportEvent(row.id, row.pubkey, type) },
+        pendingDeletions = actionsViewModel.pendingDeletions,
         onDelete = { row -> actionsViewModel.deleteEvent(row.id, row.pubkey) },
         eventModelProvider = actionsViewModel::getEventModel,
         relayProvenance = actionsViewModel::relayProvenance,

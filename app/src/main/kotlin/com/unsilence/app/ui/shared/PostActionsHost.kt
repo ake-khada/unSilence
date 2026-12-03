@@ -5,6 +5,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +64,7 @@ fun PostActionsHost(
     onMuteUser: suspend (String) -> MuteResult,
     onReport: (FeedRow, ReportType) -> Unit,
     onDelete: (FeedRow) -> Unit,
+    pendingDeletions: StateFlow<Map<String, Unit>>,
     eventModelProvider: ((String) -> EventModel?)? = null,
     relayProvenance: (String) -> List<RelayProvenanceItem> = { emptyList() },
     onDismiss: () -> Unit,
@@ -74,6 +79,17 @@ fun PostActionsHost(
     var deleteRow by remember { mutableStateOf<FeedRow?>(null) }
 
     row?.let { activeRow ->
+        val ownPost = canDelete(activeRow)
+        val deletionPending = ownPost && activeRow.id in pendingDeletions.collectAsStateWithLifecycle().value
+        if (ownPost) {
+            // A reopened menu may outlive its original post when a relay accepts.
+            LaunchedEffect(activeRow.id, pendingDeletions) {
+                if (activeRow.id in pendingDeletions.value) {
+                    pendingDeletions.first { activeRow.id !in it }
+                    onDismiss()
+                }
+            }
+        }
         val authorProfile = collectProfileAsState(activeRow.pubkey, profileFlow)
         // Never copy a kind-6/16 wire envelope. Prefer the authenticated inner
         // model, then follow a reference to an independently verified target.
@@ -120,7 +136,8 @@ fun PostActionsHost(
                 reportRow = activeRow
                 onDismiss()
             },
-            canDelete = canDelete(activeRow),
+            canDelete = ownPost,
+            deletionPending = deletionPending,
             onDelete = {
                 deleteRow = activeRow
                 onDismiss()
@@ -130,22 +147,35 @@ fun PostActionsHost(
     }
 
     deleteRow?.let { activeRow ->
+        var submitted by remember(activeRow.id) { mutableStateOf(false) }
+        val pending = submitted || activeRow.id in pendingDeletions.collectAsStateWithLifecycle().value
+        if (pending) {
+            LaunchedEffect(activeRow.id, pendingDeletions) {
+                pendingDeletions.first { activeRow.id !in it }
+                deleteRow = null
+            }
+        }
         AlertDialog(
             onDismissRequest = { deleteRow = null },
-            title = { Text("Delete post?", color = Color.White) },
-            text = { Text("This will publish a deletion request for this event.", color = TextSecondary) },
+            title = { Text(if (pending) "Delete post" else "Delete post?", color = Color.White) },
+            text = {
+                Text(
+                    if (pending) "Waiting for a relay to accept the request."
+                    else "This will publish a deletion request for this event.",
+                    color = TextSecondary,
+                )
+            },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(enabled = !pending, onClick = {
+                    submitted = true
                     onDelete(activeRow)
-                    deleteRow = null
-                    showSnackbar("Delete requested")
                 }) {
-                    Text("Delete", color = Zap)
+                    Text(if (pending) "Deletion pending" else "Delete", color = if (pending) TextSecondary else Zap)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deleteRow = null }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(if (pending) "Close" else "Cancel", color = TextSecondary)
                 }
             },
             containerColor = Black,

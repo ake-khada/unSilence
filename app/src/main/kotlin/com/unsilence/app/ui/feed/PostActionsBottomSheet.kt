@@ -65,6 +65,7 @@ fun PostActionsBottomSheet(
     onMuteUser: () -> Unit,
     onReport: () -> Unit,
     canDelete: Boolean = false,
+    deletionPending: Boolean = false,
     onDelete: () -> Unit = {},
     showModerationActions: Boolean = true,
 ) {
@@ -181,10 +182,12 @@ fun PostActionsBottomSheet(
                         color = Color.White.copy(alpha = 0.1f),
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
-                    SheetActionRow(Icons.Default.Delete, "Delete", Zap) {
-                        onDelete()
-                        onDismiss()
-                    }
+                    SheetActionRow(
+                        Icons.Default.Delete,
+                        if (deletionPending) "Deletion pending" else "Delete",
+                        if (deletionPending) TextSecondary else Zap,
+                        enabled = !deletionPending,
+                    ) { onDelete() }
                 }
 
                 if (showModerationActions) {
@@ -210,12 +213,13 @@ internal fun SheetActionRow(
     icon: ImageVector,
     label: String,
     tint: Color = Color.White,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

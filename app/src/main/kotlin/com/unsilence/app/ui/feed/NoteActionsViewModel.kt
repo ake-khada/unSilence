@@ -108,6 +108,7 @@ data class EngagementActionState(val confirmed: Set<String> = emptySet(), val pe
 
 private enum class EngagementChange(val label: String, val missingOriginal: String? = null, val successNotice: String? = null) {
     Reaction("Reaction"),
+    Delete("Deletion request", successNotice = "Deletion request accepted"),
     Vote("Vote", successNotice = "Vote confirmed"),
     Unlike("Reaction removal", "Unlike failed — original reaction not found"),
     Boost("Boost", "Repost failed — original note not found", "Boosted"),
@@ -265,7 +266,10 @@ class NoteActionsViewModel @Inject constructor(
         if (tags.size < 2) return
         val choices = tags.drop(1).mapTo(linkedSetOf()) { it[1] }
         publishEngagement(pollId, pollAuthorPubkey, pendingVoteChoices, choices, EngagementChange.Vote,
-            responseRelays = responseRelays,
+            resolveTargets = {
+                responseRelays.asSequence().mapNotNull(::normalizeRelayUrl).distinct().take(6).toSet()
+                    .ifEmpty { engagementTargets(pollAuthorPubkey).mapNotNull(::normalizeRelayUrl).toSet() }
+            },
         ) { _, _ ->
             EventTemplate<Event>(createdAt = nowSeconds, kind = 1018, tags = tags, content = "")
         }
@@ -622,7 +626,7 @@ class NoteActionsViewModel @Inject constructor(
         pendingValue: T,
         addition: EngagementChange,
         removal: () -> EngagementChange? = { null },
-        responseRelays: List<String> = emptyList(),
+        resolveTargets: () -> Set<String> = { engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() },
         prepare: (String, EngagementChange) -> EventTemplate<out Event>?,
     ) {
         val owner = pubkeyHex ?: return
@@ -653,8 +657,7 @@ class NoteActionsViewModel @Inject constructor(
                 }
                 if (!canSend()) return@launch
                 val blocked = memoryEventStore.getBlockedRelayUrls(owner).mapNotNull(::normalizeRelayUrl).toSet()
-                val declared = responseRelays.asSequence().mapNotNull(::normalizeRelayUrl).distinct().take(6).toSet()
-                val targets = declared.ifEmpty { engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() } - blocked
+                val targets = resolveTargets() - blocked
                 val outcome = awaitPublishOutcome(
                     targetRelays = targets,
                     timeoutMs = ENGAGEMENT_ACK_TIMEOUT_MS,
@@ -695,28 +698,27 @@ class NoteActionsViewModel @Inject constructor(
         reportRepository.reportEvent(eventId, authorPubkey, type)
     }
 
+    private val pendingDeleteIds = MutableStateFlow<Map<String, Unit>>(emptyMap())
+    val pendingDeletions = pendingDeleteIds.asStateFlow()
+
     fun deleteEvent(eventId: String, eventPubkey: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val own = pubkeyHex
-            if (own == null || own != eventPubkey) {
-                _actionError.tryEmit("Delete failed — only your own events can be deleted")
-                return@launch
-            }
-            val original = memoryEventStore.getNostrEvent(eventId)
-            if (original == null) {
-                _actionError.tryEmit("Delete failed — event not found")
-                return@launch
-            }
-            if (original.pubkey != own) {
-                _actionError.tryEmit("Delete failed — event author mismatch")
-                return@launch
-            }
-            publishDeletionRequest(
-                deletedEvents = listOf(original),
-                relayTargets = ownEventDeletionTargets(original),
-                signingError = "Delete failed — signing rejected (check Amber permissions)",
-            )
+        val own = pubkeyHex
+        if (own == null || own != eventPubkey) {
+            _actionError.tryEmit("Delete failed — only your own events can be deleted")
+            return
         }
+        val original = memoryEventStore.getNostrEvent(eventId)
+        if (original == null) {
+            _actionError.tryEmit("Delete failed — event not found")
+            return
+        }
+        if (original.pubkey != own) {
+            _actionError.tryEmit("Delete failed — event author mismatch")
+            return
+        }
+        publishEngagement(eventId, own, pendingDeleteIds, Unit, EngagementChange.Delete,
+            resolveTargets = { ownEventDeletionTargets(original).toSet() },
+        ) { _, _ -> deletionTemplate(listOf(original)) }
     }
 
     private fun ownReactionsForTarget(owner: String, eventId: String): List<NostrEvent> =
@@ -754,22 +756,6 @@ class NoteActionsViewModel @Inject constructor(
         tags = buildDeletionRequestTags(events),
         content = "",
     )
-
-    private suspend fun publishDeletionRequest(
-        deletedEvents: List<NostrEvent>,
-        relayTargets: List<String>,
-        signingError: String,
-    ) {
-        if (deletedEvents.isEmpty()) return
-        val signed = signingManager.sign(deletionTemplate(deletedEvents)) ?: run {
-            _actionError.tryEmit(signingError)
-            return
-        }
-
-        memoryEventStore.insert(signedEventToNostrEvent(signed))
-        snapshotScheduler.scheduleImmediate()
-        relayPool.publish(toEventJson(signed), relayTargets)
-    }
 
     fun zap(eventId: String, eventPubkey: String, relayUrl: String, request: ZapRequest) {
         if (eventId in _zapLoading.value) return
