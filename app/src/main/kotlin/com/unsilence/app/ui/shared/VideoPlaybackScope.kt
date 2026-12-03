@@ -30,9 +30,11 @@ import com.unsilence.app.ui.feed.allowVideoPlayback
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 
 /**
  * Consolidated video playback state for a scrolling list of events.
@@ -530,6 +532,7 @@ fun rememberVideoPlaybackScope(
     val showFullscreenRef = rememberUpdatedState(scope.showFullscreenVideo)
     val activeRef = rememberUpdatedState(scope.activeVideoNoteId)
     ResumedEffect(scope) {
+        var firstPaint = activeRef.value == null
         // Include the video row ids in the emitted value. snapshotFlow observes
         // every state read, but it only emits when the block's returned value
         // changes. Returning layoutInfo alone means a late-resolved nested video
@@ -541,6 +544,7 @@ fun rememberVideoPlaybackScope(
 
                 val isScrolling = listState.isScrollInProgress
                 if (isScrolling) {
+                    firstPaint = false
                     scope.lastScrollObservedAtElapsedMs = SystemClock.elapsedRealtime()
                 }
 
@@ -616,25 +620,16 @@ fun rememberVideoPlaybackScope(
                     scope.confirmationAttempts += 1
                     delay(VideoPlaybackScope.ACTIVATION_CONFIRMATION_MS)
 
-                    // Initial activation should not wait for scroll settle. On
-                    // first paint of a tab/profile/thread, LazyColumn can still
-                    // report transient scroll/layout motion; waiting for settle
-                    // keeps autoplay dark until the user nudges the list.
-                    if (activeRef.value == null) {
-                        scope.confirmationFires += 1
-                        emit(candidate)
-                        return@flow
+                    // On a fresh, stationary screen the confirmation is enough. An empty
+                    // player between scrolling cards still needs a continuous quiet interval.
+                    if (!firstPaint || activeRef.value != null || listState.isScrollInProgress) {
+                        snapshotFlow { listState.isScrollInProgress }
+                            .mapLatest { scrolling ->
+                                if (!scrolling) delay(VideoPlaybackScope.SCROLL_SETTLE_MS)
+                                !scrolling
+                            }
+                            .first { settled -> settled }
                     }
-
-                    // Wait for scroll to fully settle — don't activate during
-                    // momentary scroll pauses. The user must be stationary for
-                    // SCROLL_SETTLE_MS after the last scroll gesture.
-                    do {
-                        while (listState.isScrollInProgress) {
-                            delay(50)
-                        }
-                        delay(VideoPlaybackScope.SCROLL_SETTLE_MS)
-                    } while (listState.isScrollInProgress)
 
                     scope.confirmationFires += 1
                     emit(candidate)
@@ -662,6 +657,7 @@ fun rememberVideoPlaybackScope(
                         }
                     }
 
+                    firstPaint = false
                     val oldId = scope.activeVideoNoteId
                     scope.clearExplicitPlayback()
                     val modelsAgeMs = scope.modelsResolvedAtElapsedMs
