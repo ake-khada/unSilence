@@ -1601,7 +1601,67 @@ class RelayRequestPacingTest {
                     !state.loadingMore && !state.hasMoreFollowers && state.rows.any { it.pubkey == nextFollower.pubkey }
                 } }
             } finally {
-                vm.viewModelScope.cancel()
+                vm.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
+                (field(pipeline, "pipelineScope") as CoroutineScope).cancel()
+                (field(resolver, "scope") as CoroutineScope).cancel()
+                Dispatchers.resetMain()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `overlapping connection rows request each missing contact list once per relay while pending`() = runBlocking {
+        Fixture(followerIndexes = true).use { f ->
+            val indexes = FOLLOWER_INDEX_RELAY_URLS.take(2)
+            f.pool.onBlockedRelaysChanged(FOLLOWER_INDEX_RELAY_URLS.toSet() - indexes.toSet())
+            indexes.forEach { prepare(f, it) }
+            val (a, b, c, known) = (1..4).map { it.toString(16).padStart(64, '0') }
+            f.store.updateFollows(known, emptySet(), 1)
+            val resolver = ProfileResolver(f.store, Lazy { f.pool })
+            val users = UserRepository(f.store, resolver)
+            val pipeline = ProfilePipeline(f.pool, f.store, users, f.preferences, f.capabilities,
+                f.monitor, PrimalCacheClient(f.client))
+            Dispatchers.setMain(Dispatchers.Unconfined)
+            val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
+                WotHydrationCoalescer(f.store, f.scope) { true })
+            f.store.cacheFollowerCount(known, 0)
+            vm.initialize(known, ConnectionsTab.Following)
+            val owner = vm.viewModelScope.coroutineContext[Job]!!
+            val existingJobs = owner.children.toSet()
+            fun requests() = f.requests.filter { it.second[1].jsonPrimitive.content.startsWith("connections-verify-") }
+            fun authors(frame: JsonArray) = frame[2].jsonObject.getValue("authors").jsonArray.map { it.jsonPrimitive.content }
+            suspend fun finishRowRequests() {
+                f.held.clear()
+                for ((url, frame) in requests()) f.sockets.getValue(url).send("""["EOSE",${frame[1]}]""")
+                withTimeout(3_000) { (owner.children.toList() - existingJobs).joinAll() }
+            }
+            try {
+                vm.requestVisibleRows(setOf(a, b, known))
+                f.until { requests().size == indexes.size }
+                repeat(8) {
+                    vm.requestVisibleRows(setOf(known))
+                    vm.requestVisibleRows(setOf(b, a, known))
+                }
+                vm.requestVisibleRows(setOf(b, c))
+                f.until { requests().count { c in authors(it.second) } == indexes.size }
+                finishRowRequests()
+                for (url in indexes) {
+                    val pages = requests().filter { it.first == url }
+                    val counts = pages.flatMap { authors(it.second) }.groupingBy { it }.eachCount()
+                    assertEquals("Only entering, unresolved authors need another request at $url (${pages.size} REQs)",
+                        mapOf(a to 1, b to 1, c to 1), counts)
+                }
+                // Retry refreshes the subject and the still-visible missing author once. B is already resident.
+                f.store.updateFollows(b, emptySet(), 2)
+                val beforeRetry = requests().size
+                vm.retry()
+                f.until { requests().size == beforeRetry + 2 * indexes.size }
+                for (url in indexes) {
+                    val retry = requests().drop(beforeRetry).filter { it.first == url }
+                    assertEquals(listOf(listOf(known), listOf(c)), retry.map { authors(it.second) })
+                }
+            } finally {
+                vm.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
                 (field(pipeline, "pipelineScope") as CoroutineScope).cancel()
                 (field(resolver, "scope") as CoroutineScope).cancel()
                 Dispatchers.resetMain()

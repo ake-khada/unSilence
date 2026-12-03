@@ -46,7 +46,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.relay.FollowerCount
@@ -66,7 +69,6 @@ import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
-import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun ConnectionsScreen(
@@ -86,15 +88,23 @@ fun ConnectionsScreen(
 
     LaunchedEffect(state.selectedTab) { listState.scrollToItem(0) }
 
-    LaunchedEffect(listState, state.rows) {
-        snapshotFlow {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                state.rows.getOrNull(item.index)?.pubkey
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(listState, state.selectedTab, viewModel, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                snapshotFlow {
+                    val rows = state.rows
+                    buildSet {
+                        for (i in 0 until minOf(30, rows.size)) add(rows[i].pubkey)
+                        for (item in listState.layoutInfo.visibleItemsInfo) {
+                            rows.getOrNull(item.index)?.let { add(it.pubkey) }
+                        }
+                    }
+                }.collect(viewModel::requestVisibleRows)
+            } finally {
+                viewModel.requestVisibleRows(emptySet())
             }
-        }.distinctUntilChanged().collect(viewModel::requestVisibleRows)
-    }
-    LaunchedEffect(state.rows) {
-        viewModel.requestVisibleRows(state.rows.take(30).map(ConnectionRow::pubkey))
+        }
     }
 
     Column(

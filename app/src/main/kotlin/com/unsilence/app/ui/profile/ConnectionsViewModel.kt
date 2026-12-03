@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 @kotlinx.serialization.Serializable
@@ -95,6 +96,8 @@ class ConnectionsViewModel @Inject constructor(
     private var initializedKey: Pair<String, ConnectionsTab>? = null
     private val followerVerificationMutex = Mutex()
     private val verifiedContactListVersions = mutableMapOf<String, Long>()
+    @Volatile private var visibleRowPubkeys: Set<String> = emptySet()
+    private val pendingRowContactLists = ConcurrentHashMap.newKeySet<String>()
 
     private val membership = combine(
         subjectPubkey,
@@ -209,6 +212,7 @@ class ConnectionsViewModel @Inject constructor(
                 } finally {
                     loadingFollowing.value = false
                 }
+                refreshVisibleRows(ConnectionsTab.Following)
             }
         }
         if (initialTab == ConnectionsTab.Followers) loadMoreFollowers(initial = true)
@@ -224,16 +228,25 @@ class ConnectionsViewModel @Inject constructor(
         }
     }
 
-    fun requestVisibleRows(pubkeys: Collection<String>) {
-        val visible = pubkeys.distinct()
-        if (visible.isEmpty()) return
-        wotHydrationCoalescer.requestHydration(visible)
-        viewModelScope.launch { userRepository.fetchMissingProfiles(visible) }
-        val missingContactLists = visible.filter { memoryEventStore.getFollows(it) == null }
+    fun requestVisibleRows(pubkeys: Set<String>) {
+        val previous = visibleRowPubkeys
+        visibleRowPubkeys = pubkeys
+        warmRows(pubkeys - previous)
+    }
+
+    private fun refreshVisibleRows(tab: ConnectionsTab) {
+        if (selectedTab.value == tab) warmRows(visibleRowPubkeys)
+    }
+
+    private fun warmRows(pubkeys: Set<String>) {
+        if (pubkeys.isEmpty()) return
+        wotHydrationCoalescer.requestHydration(pubkeys)
+        viewModelScope.launch { userRepository.fetchMissingProfiles(pubkeys.toList()) }
+        val missingContactLists = pubkeys.filter { memoryEventStore.getFollows(it) == null && pendingRowContactLists.add(it) }
         if (missingContactLists.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
                 relayPool.fetchLatestFollowLists(missingContactLists)
-            }
+            }.invokeOnCompletion { missingContactLists.forEach(pendingRowContactLists::remove) }
         }
     }
 
@@ -282,6 +295,7 @@ class ConnectionsViewModel @Inject constructor(
                 loadingFollowers.value = false
                 loadingMoreFollowers.value = false
             }
+            refreshVisibleRows(ConnectionsTab.Followers)
         }
     }
 
@@ -301,6 +315,7 @@ class ConnectionsViewModel @Inject constructor(
                     } finally {
                         loadingFollowing.value = false
                     }
+                    refreshVisibleRows(ConnectionsTab.Following)
                 }
             }
             ConnectionsTab.Followers -> loadMoreFollowers(initial = followerPubkeys.value.isEmpty())
@@ -317,7 +332,6 @@ class ConnectionsViewModel @Inject constructor(
             // Candidate contact lists have already passed EventProcessor verification.
             // Publish them before the relay freshness pass so partial indexes remain useful.
             followerPubkeys.value = candidates
-            requestVisibleRows(candidates.take(30))
 
             val changedCandidates = candidates.filter { author ->
                 memoryEventStore.getFollowsCreatedAt(author) != verifiedContactListVersions[author]
@@ -346,7 +360,6 @@ class ConnectionsViewModel @Inject constructor(
                 fetchCompleted = freshnessComplete,
                 hasFollowers = confirmed.isNotEmpty(),
             )
-            requestVisibleRows(confirmed.take(30))
         }
     }
 }
