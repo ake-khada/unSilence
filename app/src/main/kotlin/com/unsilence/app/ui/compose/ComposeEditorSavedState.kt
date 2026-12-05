@@ -113,11 +113,7 @@ internal fun SavedComposeEditor.restoreBlocks(): List<ComposeBlock> {
             else -> null
         }
     }
-    return when {
-        restored.isEmpty() -> listOf(ComposeBlock.Text(""))
-        restored.last() is ComposeBlock.Text -> restored
-        else -> restored + ComposeBlock.Text("")
-    }
+    return restored.withMediaTextFields()
 }
 
 internal fun SavedComposeEditor.restorePoll(): PollDraft = PollDraft(

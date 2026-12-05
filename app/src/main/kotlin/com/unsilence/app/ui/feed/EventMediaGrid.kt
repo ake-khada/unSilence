@@ -311,9 +311,10 @@ internal fun EventMediaImage(
 /** Full-screen image viewer dialog with zoomable horizontal pager pages. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun FullScreenImageDialog(
+internal fun FullScreenImageDialog(
     imageUrls: List<String>,
     initialIndex: Int = 0,
+    allowSave: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -330,7 +331,7 @@ private fun FullScreenImageDialog(
                 initialPage = initialIndex,
                 pageCount   = { imageUrls.size },
             )
-            val saveController = rememberMediaSaveController(SaveMediaKind.IMAGE)
+            val saveController = if (allowSave) rememberMediaSaveController(SaveMediaKind.IMAGE) else null
             val zoomFractions = remember(imageUrls) { mutableStateMapOf<Int, Float>() }
             val currentZoomFraction = zoomFractions[pagerState.currentPage] ?: 0f
             val isZoomed = currentZoomFraction > 0.01f
@@ -391,7 +392,7 @@ private fun FullScreenImageDialog(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.weight(1f))
-                    imageUrls.getOrNull(pagerState.currentPage)?.let { currentUrl ->
+                    if (saveController != null) imageUrls.getOrNull(pagerState.currentPage)?.let { currentUrl ->
                         MediaDownloadButton(
                             url        = currentUrl,
                             controller = saveController,

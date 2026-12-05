@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.Icon
@@ -65,6 +66,11 @@ import com.unsilence.app.ui.theme.Mint
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
+import androidx.compose.ui.platform.LocalContext
+import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.ui.theme.OnMedia
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -159,6 +165,13 @@ fun AttachmentBlock(
     onQualityChange: (AttachmentQuality) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val showNotice = LocalShowSnackbar.current
+    var opening by remember(state.id) { mutableStateOf(false) }
+    var preview by remember(state.id) { mutableStateOf<AttachmentPreviewSource?>(null) }
+    preview?.let { AttachmentPreview(it, onDismiss = { preview = null }) }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -171,7 +184,18 @@ fun AttachmentBlock(
                 modifier = Modifier
                     .size(60.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(MediaScrim.copy(alpha = 0.4f)),
+                    .background(MediaScrim.copy(alpha = 0.4f))
+                    .clickable(enabled = !opening, onClickLabel = "Preview attachment") {
+                        opening = true
+                        scope.launch {
+                            try {
+                                preview = withContext(Dispatchers.IO) { state.previewSource(context.contentResolver) }
+                                if (preview == null) showNotice("Attachment unavailable")
+                            } finally {
+                                opening = false
+                            }
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(
@@ -205,6 +229,13 @@ fun AttachmentBlock(
                     }
                     else -> {}
                 }
+                Icon(
+                    imageVector = Icons.Filled.Fullscreen,
+                    contentDescription = "Preview ${state.displayName}",
+                    tint = OnMedia,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .background(MediaScrim.copy(alpha = 0.6f), RoundedCornerShape(4.dp)).size(18.dp),
+                )
             }
 
             Spacer(Modifier.width(12.dp))

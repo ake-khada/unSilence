@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -464,8 +465,8 @@ fun ComposeScreen(
                     ) {
                         DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = initialDraft != null)
                         val readyForFocus = rememberDraftReadyForFocus(draftOrigin)
-                        val firstTextId = blocks.firstOrNull { it is ComposeBlock.Text }?.id
-                        blocks.forEach { block ->
+                        val focusId = viewModel.editorFocusId ?: blocks.lastOrNull { it is ComposeBlock.Text }?.id
+                        blocks.forEachIndexed { index, block ->
                             key(block.id) {
                                 when (block) {
                                     is ComposeBlock.Text -> {
@@ -486,17 +487,17 @@ fun ComposeScreen(
                                                 if (mentionForBlock != null) viewModel.consumeMentionInsert()
                                                 else viewModel.consumeEmojiInsert()
                                             },
-                                            autoFocus = initialized && readyForFocus && if (initialDraft != null) {
-                                                block.id == (viewModel.restoredFocusId ?: firstTextId)
-                                            } else block.id == blocks.lastOrNull { it is ComposeBlock.Text }?.id,
+                                            autoFocus = initialized && readyForFocus && block.id == focusId,
                                             placeholder = when {
-                                                block.id != firstTextId -> ""
+                                                index > 0 -> "Add text…"
                                                 isReply -> "Write your reply\u2026"
                                                 isQuote -> "Add your comment\u2026"
                                                 pollDraft.enabled -> "Ask a question\u2026"
                                                 else -> "Break the silence..."
                                             },
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier.fillMaxWidth().then(
+                                                if (index > 0) Modifier.heightIn(min = 48.dp) else Modifier,
+                                            ),
                                         )
                                     }
                                     is ComposeBlock.Attachment -> {

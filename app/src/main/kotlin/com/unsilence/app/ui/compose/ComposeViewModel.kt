@@ -596,8 +596,7 @@ class ComposeViewModel @Inject constructor(
     private var editorSelection: Pair<String, TextRange>? = savedStateHandle.get<Bundle>(EDITOR_STATE_KEY)?.let { state ->
         state.getString("cursor_block")?.let { it to TextRange(state.getInt("cursor_start"), state.getInt("cursor_end")) }
     }
-    internal var restoredFocusId: String? = editorSelection?.first
-        private set
+    internal val editorFocusId: String? get() = editorSelection?.first
     internal fun selectionFor(id: String) = editorSelection?.takeIf { it.first == id }?.second
     internal fun updateSelection(id: String, range: TextRange) {
         editorSelection = id to range
@@ -628,22 +627,19 @@ class ComposeViewModel @Inject constructor(
                     )
                 }
             }
-        }.ifEmpty { listOf(ComposeBlock.Text("")) }
-        _blocks.value = if (restored.lastOrNull() is ComposeBlock.Text) {
-            restored
-        } else {
-            restored + ComposeBlock.Text("")
         }
-        val textBlocks = _blocks.value.filterIsInstance<ComposeBlock.Text>()
-        val cursor = draft.cursor
-        val active = cursor?.let { textBlocks.getOrNull(it.textBlock) } ?: textBlocks.firstOrNull()
-        restoredFocusId = active?.id
-        if (active != null && cursor != null) {
-            val length = active.content.length
-            updateSelection(active.id, TextRange(
-                cursor.start.coerceIn(0, length), cursor.end.coerceIn(0, length),
-            ))
-        }
+        val editable = restored.withMediaTextFields()
+        _blocks.value = editable
+        // Saved cursor indices refer to the original text blocks, before adding gaps to older drafts.
+        val textBlocks = restored.filterIsInstance<ComposeBlock.Text>()
+        val cursor = draft.cursor?.takeIf { it.textBlock in textBlocks.indices }
+        val active = cursor?.let { textBlocks[it.textBlock] } ?: textBlocks.firstOrNull()
+            ?: editable.last() as ComposeBlock.Text
+        val length = active.content.length
+        updateSelection(active.id, TextRange(
+            cursor?.start?.coerceIn(0, length) ?: length,
+            cursor?.end?.coerceIn(0, length) ?: length,
+        ))
         _isSensitive.value = draft.isSensitive
         _pollDraft.value = draft.poll?.let { saved ->
             PollDraft(
@@ -730,6 +726,7 @@ class ComposeViewModel @Inject constructor(
     }
 
     fun addAttachments(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         val newAttachments = uris.map { uri ->
             val mime = contentResolver.getType(uri) ?: ""
             val defaultQuality = if (mime.startsWith("video/"))
@@ -744,18 +741,17 @@ class ComposeViewModel @Inject constructor(
                 )
             )
         }
-        _blocks.update { blocks ->
-            val lastBlock = blocks.lastOrNull()
-            if (lastBlock is ComposeBlock.Text && lastBlock.content.isEmpty()) {
-                // Trailing empty Text already exists — insert new
-                // attachments BEFORE it, keep that Text as the
-                // type-here target.
-                blocks.dropLast(1) + newAttachments + lastBlock
-            } else {
-                // No trailing empty Text — append attachments + a
-                // fresh empty Text block for continued typing.
-                blocks + newAttachments + ComposeBlock.Text("")
-            }
+        applyMediaEdit { insertEditorMedia(it, newAttachments, editorSelection) }
+    }
+
+    private fun applyMediaEdit(transform: (List<ComposeBlock>) -> ComposeMediaEdit) {
+        lateinit var edit: ComposeMediaEdit
+        _blocks.update { current ->
+            edit = transform(current)
+            edit.blocks
+        }
+        edit.cursor?.let { (id, range) ->
+            updateSelection(id, range)
         }
     }
 
@@ -807,11 +803,7 @@ class ComposeViewModel @Inject constructor(
             }
             return
         }
-        _blocks.update { blocks ->
-            blocks.filterNot {
-                it is ComposeBlock.Attachment && it.state.id == id
-            }
-        }
+        applyMediaEdit { removeEditorMedia(it, id, editorSelection) }
     }
 
     fun retryAttachment(id: String) {
@@ -1005,7 +997,6 @@ class ComposeViewModel @Inject constructor(
         savedStateHandle.set<String?>(SAVED_DRAFT_KEY, null)
         savedStateHandle.remove<String>(STANDALONE_KEY)
         editorSelection = null
-        restoredFocusId = null
         cancelPendingSigning()
         cancelAttachmentUploads()
         replyToEventId = null

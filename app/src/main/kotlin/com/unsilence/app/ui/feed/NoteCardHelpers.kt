@@ -555,6 +555,7 @@ internal fun ZapButton(
 fun FullScreenVideoDialog(
     exoPlayer: ExoPlayer,
     videoUrl: String? = null,
+    allowSave: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -563,7 +564,7 @@ fun FullScreenVideoDialog(
     ) {
         MediaDialogSystemBars()
         Box(modifier = Modifier.fillMaxSize().background(MediaScrim)) {
-            val saveController = rememberMediaSaveController(SaveMediaKind.VIDEO)
+            val saveController = if (allowSave) rememberMediaSaveController(SaveMediaKind.VIDEO) else null
             val resolvedVideoUrl = videoUrl
                 ?: exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
             var dialogView by remember { mutableStateOf<PlayerView?>(null) }
@@ -611,7 +612,7 @@ fun FullScreenVideoDialog(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                resolvedVideoUrl
+                if (saveController != null) resolvedVideoUrl
                     ?.takeIf { isSavableVideoSource(it) }
                     ?.let { url ->
                         MediaDownloadButton(
