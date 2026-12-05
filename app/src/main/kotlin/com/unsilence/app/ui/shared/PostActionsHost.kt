@@ -2,7 +2,6 @@ package com.unsilence.app.ui.shared
 
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.Background
-import android.content.Intent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -112,13 +111,7 @@ fun PostActionsHost(
                 clipboard.setText(AnnotatedString("nostr:$nevent"))
                 showSnackbar("Link copied")
             },
-            onShare = {
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, "https://njump.me/${activeRow.id}")
-                }
-                context.startActivity(Intent.createChooser(shareIntent, null))
-            },
+            onShare = { shareNostrLink(context, activeRow.id) },
             relayItemsProvider = { relayProvenance(activeRow.id) },
             onRelayClick = openRelayDetail,
             onMuteUser = {

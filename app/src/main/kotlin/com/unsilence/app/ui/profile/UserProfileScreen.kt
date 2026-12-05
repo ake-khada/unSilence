@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -74,6 +76,7 @@ import com.unsilence.app.data.relay.formatFollowerCount
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalNip05VerificationController
+import com.unsilence.app.ui.shared.shareNostrLink
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.ShimmerNoteCard
 import com.unsilence.app.ui.common.tabSwipe
@@ -162,6 +165,7 @@ fun UserProfileScreen(
     val optimisticSats  by actionsViewModel.optimisticZapSats.collectAsStateWithLifecycle()
     val zapFlash        by actionsViewModel.zapFlashState.collectAsStateWithLifecycle()
     val isNwcConfigured = actionsViewModel.isNwcConfigured
+    val context = LocalContext.current
     val clipboard        = LocalClipboardManager.current
     val showSnackbar     = LocalShowSnackbar.current
     val followState    by viewModel.followState.collectAsStateWithLifecycle()
@@ -179,7 +183,7 @@ fun UserProfileScreen(
     val listState = rememberLazyListState()
     val cardWidthPx = LocalWindowInfo.current.containerSize.width
     var actionsRow by remember { mutableStateOf<FeedRow?>(null) }
-    var showProfileActions by remember { mutableStateOf(false) }
+    var showProfileActions by remember(pubkey) { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
     var showWotBreakdown by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -362,7 +366,13 @@ fun UserProfileScreen(
         ?: user?.name?.takeIf { it.isNotBlank() }
         ?: pubkeyHex?.let { "${it.take(6)}…${it.takeLast(4)}" }
 
-    val npubShort = viewModel.npub?.let { "${it.take(6)}…${it.takeLast(4)}" }
+    val npub = remember(pubkey, pubkeyHex) {
+        if (pubkeyHex == pubkey && pubkey.length == 64) viewModel.npub else null
+    }
+    val copyUserId: (String) -> Unit = { id ->
+        clipboard.setText(AnnotatedString(id))
+        showSnackbar("Copied npub")
+    }
     val scoredWotInline = profileWotLookup as? WotLookup.Scored
 
     val tabs = ProfileTab.entries
@@ -475,21 +485,16 @@ fun UserProfileScreen(
                     }
 
                     // npub — tappable row with copy icon
-                    if (npubShort != null) {
+                    if (npub != null) {
                         Row(
                             modifier = Modifier
-                                .clickable {
-                                    viewModel.npub?.let { full ->
-                                        clipboard.setText(AnnotatedString(full))
-                                        showSnackbar("Copied npub")
-                                    }
-                                }
+                                .clickable { copyUserId(npub) }
                                 .padding(horizontal = Spacing.medium),
                             verticalAlignment     = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
                             Text(
-                                text     = npubShort,
+                                text     = "${npub.take(6)}…${npub.takeLast(4)}",
                                 color    = TextSecondary,
                                 fontSize = 10.5.appSp,
                                 fontFamily = FontFamily.Monospace,
@@ -659,6 +664,24 @@ fun UserProfileScreen(
                             onDismissRequest = { showProfileActions = false },
                             onSetFollowing = viewModel::setFollowing,
                         ) {
+                            if (npub != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy user ID", style = AppTextStyles.body, color = TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, null, Modifier.size(20.dp), tint = TextSecondary) },
+                                    onClick = {
+                                        showProfileActions = false
+                                        copyUserId(npub)
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Share profile", style = AppTextStyles.body, color = TextPrimary) },
+                                    leadingIcon = { Icon(Icons.Outlined.Share, null, Modifier.size(20.dp), tint = TextSecondary) },
+                                    onClick = {
+                                        showProfileActions = false
+                                        shareNostrLink(context, npub)
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
                                     Text(

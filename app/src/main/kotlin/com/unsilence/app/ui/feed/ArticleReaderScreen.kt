@@ -10,7 +10,7 @@ import com.unsilence.app.ui.shared.collectCardDataAsState
 
 import com.unsilence.app.ui.shared.CardDataFlow
 
-import android.content.Intent
+import com.unsilence.app.ui.shared.shareNostrLink
 import android.icu.lang.UCharacter
 import android.util.Log
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -463,13 +463,7 @@ fun ArticleReaderScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 // Share lives here — EventActionBar (below) has no Share slot.
-                IconButton(onClick = {
-                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                        putExtra(Intent.EXTRA_TEXT, "https://njump.me/${model.navigateId}")
-                        type = "text/plain"
-                    }
-                    context.startActivity(Intent.createChooser(sendIntent, null))
-                }) {
+                IconButton(onClick = { shareNostrLink(context, model.navigateId) }) {
                     Icon(
                         imageVector        = Icons.Filled.Share,
                         contentDescription = "Share",
