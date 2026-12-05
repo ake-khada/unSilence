@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -53,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.unsilence.app.ui.common.scrollAwayHeader
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -104,7 +105,6 @@ import androidx.compose.material.icons.outlined.Article
 import androidx.compose.material.icons.outlined.Chat
 import com.unsilence.app.ui.common.EmptyState
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
@@ -303,7 +303,7 @@ fun ProfileScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         // ── Scrollable content ────────────────────────────────────────────────
         AvatarLazyColumn(
@@ -360,7 +360,7 @@ fun ProfileScreen(
 
                         // Avatar overlapping banner bottom
                         val avatarBorderColor = if (user?.banner.isNullOrBlank())
-                            Color.White.copy(alpha = 0.2f) else Black
+                            TextPrimary.copy(alpha = 0.2f) else Background
                         ProfileAvatar(
                             pubkeyHex  = viewModel.pubkeyHex,
                             pictureUrl = user?.picture,
@@ -375,7 +375,7 @@ fun ProfileScreen(
                     if (displayName != null) {
                         Text(
                             text       = displayName,
-                            color      = Color.White,
+                            color      = TextPrimary,
                             style = AppTextStyles.heading,
                             fontWeight = FontWeight.Bold,
                             textAlign  = TextAlign.Center,
@@ -617,7 +617,7 @@ fun ProfileScreen(
                 .align(Alignment.TopStart)
                 .scrollAwayHeader(headerVisible)
                 .fillMaxWidth()
-                .background(Black)
+                .background(Background)
                 .statusBarsPadding(),
         ) {
             Row(
@@ -633,7 +633,7 @@ fun ProfileScreen(
                     Icon(
                         imageVector        = Icons.Filled.Edit,
                         contentDescription = "Edit profile",
-                        tint               = Color.White,
+                        tint               = TextPrimary,
                         modifier           = Modifier.size(22.dp),
                     )
                 }
@@ -641,7 +641,7 @@ fun ProfileScreen(
                     Icon(
                         imageVector        = Icons.Filled.Settings,
                         contentDescription = "Settings",
-                        tint               = Color.White,
+                        tint               = TextPrimary,
                         modifier           = Modifier.size(22.dp),
                     )
                 }
@@ -683,7 +683,7 @@ fun ProfileScreen(
             ) {
                 Text(
                     text = "Web of trust",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -755,7 +755,7 @@ private fun StatLabel(label: String, value: String?, onClick: (() -> Unit)? = nu
         value?.let {
             Text(
                 text       = it,
-                color      = Color.White,
+                color      = TextPrimary,
                 style = AppTextStyles.bodySmall,
                 fontWeight = FontWeight.SemiBold,
             )

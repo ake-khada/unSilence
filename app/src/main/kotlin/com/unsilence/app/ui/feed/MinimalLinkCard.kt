@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.shared.LocalMediaLoadPermissions
 import com.unsilence.app.ui.shared.rememberMediaAdmission
 
@@ -26,14 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 
@@ -90,7 +89,7 @@ fun MinimalLinkCard(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .border(1.dp, TextPrimary.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .clickable { onClick() }
             .padding(horizontal = Spacing.medium, vertical = Spacing.small),
@@ -116,7 +115,7 @@ fun MinimalLinkCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = displayLabel,
-                color = Color.White.copy(alpha = 0.85f),
+                color = TextPrimary.copy(alpha = 0.85f),
                 fontWeight = FontWeight.SemiBold,
                 style = AppTextStyles.bodySmall.copy(textDirection = TextDirection.Ltr),
                 maxLines = 1,

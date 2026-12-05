@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -104,7 +107,7 @@ private val NotifTextStyle = TextStyle(
 private fun NotificationPrimaryText(
     text: String,
     modifier: Modifier = Modifier,
-    color: Color = Color.White,
+    color: Color = TextPrimary,
     fontWeight: FontWeight = FontWeight.Normal,
 ) {
     Text(
@@ -183,10 +186,10 @@ private fun SingleNotificationRow(
                     .size(16.dp)
                     .clip(CircleShape)
                     .background(badgeTint)
-                    .border(2.dp, Color.Black, CircleShape),
+                    .border(2.dp, Background, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(badgeIcon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(9.dp))
+                Icon(badgeIcon, contentDescription = null, tint = OnAccent, modifier = Modifier.size(9.dp))
             }
         }
 
@@ -195,7 +198,7 @@ private fun SingleNotificationRow(
         Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             NotificationPrimaryText(
                 text = actorLabel,
-                color = Color.White,
+                color = TextPrimary,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f, fill = false),
             )
@@ -317,7 +320,7 @@ private fun ActorStrip(
                 modifier = Modifier
                     .size(27.dp)
                     .clip(CircleShape)
-                    .border(2.dp, Color.Black, CircleShape),
+                    .border(2.dp, Background, CircleShape),
             ) {
                 val pk = actor.pubkey
                 if (pk != null) {
@@ -341,7 +344,7 @@ private fun ActorStrip(
                     .size(27.dp)
                     .clip(CircleShape)
                     .background(Surface2)
-                    .border(2.dp, Color.Black, CircleShape),
+                    .border(2.dp, Background, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -369,6 +372,7 @@ internal data class NotifMeta(
     val actionText: String,
 )
 
+@Composable
 internal fun notifMeta(notifType: String): NotifMeta = when (notifType) {
     "reaction" -> NotifMeta(Icons.Filled.Favorite, Like, "liked your note")
     "reply" -> NotifMeta(Icons.AutoMirrored.Filled.Chat, Brand, "replied to your note")

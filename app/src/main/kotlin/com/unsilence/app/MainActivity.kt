@@ -10,6 +10,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.media.MediaLoadingPolicy
@@ -79,7 +81,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         val root by viewModels<RootViewModel>()
         splash.setKeepOnScreenCondition { root.opening }
-        // unSilence is always dark, independently of the device's night-mode setting.
+        // Keep the system bar icons legible over the branded launch screen.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -118,7 +120,16 @@ class MainActivity : FragmentActivity() {
         }
 
         setContent {
-            UnsilenceTheme(textSize = root.textSize) {
+            val dark = root.theme.isDark(androidx.compose.foundation.isSystemInDarkTheme())
+            val mediaBackdrop = remember { mutableStateOf(false) }
+            val lightSystemBars = !dark && !mediaBackdrop.value
+            DisposableEffect(lightSystemBars) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val bars = if (lightSystemBars) SystemBarStyle.light(transparent, transparent) else SystemBarStyle.dark(transparent)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                onDispose { }
+            }
+            UnsilenceTheme(textSize = root.textSize, dark = dark) {
                 DisposableEffect(Unit) {
                     val launcher: (Intent) -> Unit = { intent ->
                         amberSignLauncher.launch(intent)
@@ -131,7 +142,7 @@ class MainActivity : FragmentActivity() {
                     LocalMediaLoadPermissions provides mediaPermissions,
                     LocalNip05VerificationController provides nip05Verifier,
                 ) {
-                    ProvideMinuteClock { RootScreen(activityNotices = noticeFlow, viewModel = root) }
+                    ProvideMinuteClock { RootScreen(activityNotices = noticeFlow, viewModel = root, onMediaBackdropChange = { mediaBackdrop.value = it }) }
                 }
             }
         }

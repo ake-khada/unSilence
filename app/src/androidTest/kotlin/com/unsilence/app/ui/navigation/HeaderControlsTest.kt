@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unsilence.app.domain.model.GlobalFeedLens
 import com.unsilence.app.ui.notifications.NotifFilter
-import com.unsilence.app.ui.theme.Brand
+import com.unsilence.app.ui.theme.DarkPalette
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -49,7 +49,7 @@ class HeaderControlsTest {
         compose.setContent {
             densityScale = LocalDensity.current.density
             UnsilenceTheme {
-                HeaderFrame(Brand, false, false,
+                HeaderFrame(DarkPalette.brand, false, false,
                     start = { Box(Modifier.size(52.dp)) },
                     center = {
                         when (sample.value) {
@@ -121,7 +121,7 @@ class HeaderControlsTest {
 
     @Test fun onlyTheGlobalShieldCarriesLensColorAndTheLabelBackingIsBlack() {
         val lens = mutableStateOf(GlobalFeedLens.TRUSTED)
-        val line = mutableStateOf(Brand)
+        val line = mutableStateOf(DarkPalette.brand)
         var clicks = 0
         var densityScale = 1f
         compose.setContent {
@@ -142,7 +142,7 @@ class HeaderControlsTest {
             pill.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
                 "Global, ${globalLensDescription(mode)}"))
             assertEquals(bounds, pill.fetchSemanticsNode().boundsInRoot)
-            val accent = globalLensAccent(mode)
+            val accent = if (mode == GlobalFeedLens.TRUSTED) DarkPalette.mint else DarkPalette.zap
             val fill = Color.Black
             repeat(2) {
                 val pixels = pill.captureToImage().toPixelMap()
@@ -406,7 +406,7 @@ class HeaderControlsTest {
                     if (notifications.value) {
                         NotificationHeader(NotifFilter.Global, false, false, true, {}, Modifier.testTag("header"))
                     } else {
-                        HeaderFrame(Brand, false, false,
+                        HeaderFrame(DarkPalette.brand, false, false,
                             start = { Box(Modifier.size(52.dp)) },
                             center = { FeedSourcePill("Following", {}) },
                             end = { Box(Modifier.size(32.dp)) },
@@ -442,7 +442,7 @@ class HeaderControlsTest {
             CompositionLocalProvider(LocalDensity provides Density(density.density, if (largeFont.value) 2f else 1f)) {
                 UnsilenceTheme {
                     Box(Modifier.width(320.dp)) {
-                        HeaderFrame(Brand, false, false,
+                        HeaderFrame(DarkPalette.brand, false, false,
                             start = { Box(Modifier.size(52.dp).testTag("leading")) },
                             center = { FeedSourcePill("relay.long-example.net", {}) },
                             end = { Box(Modifier.size(32.dp).testTag("trailing")) },

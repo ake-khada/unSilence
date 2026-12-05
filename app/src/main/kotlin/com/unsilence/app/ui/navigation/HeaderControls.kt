@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.navigation
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -77,6 +80,7 @@ import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
 
+@Composable
 internal fun globalLensAccent(lens: GlobalFeedLens): Color = when (lens) {
     GlobalFeedLens.TRUSTED -> Mint
     GlobalFeedLens.RAW -> Zap
@@ -145,7 +149,7 @@ internal fun FeedSourcePill(
     }
     SideEffect { previousLens = lens }
     val shieldColor by animateColorAsState(
-        targetValue = lens?.let(::globalLensAccent) ?: TextSecondary,
+        targetValue = if (lens == null) TextSecondary else globalLensAccent(lens),
         animationSpec = tintSpec,
         label = "shieldTint",
     )
@@ -266,16 +270,17 @@ private fun HeaderControl(
             ),
         contentAlignment = Alignment.Center,
     ) {
+        val colors = AppColors
         Box(
             modifier = Modifier
                 // Invisible backing masks the line behind the label. Only the
                 // junction's connector crosses the trailing padding.
                 .clipToBounds()
-                .background(Color.Black)
+                .background(Background)
                 .drawWithCache {
                     val start = size.width - 10.dp.toPx()
                     val connector = Brush.horizontalGradient(
-                        listOf(TextSecondary.copy(alpha = .55f), Color.White.copy(alpha = .08f)),
+                        listOf(colors.textSecondary.copy(alpha = .55f), colors.textPrimary.copy(alpha = .08f)),
                         startX = start, endX = size.width,
                     )
                     onDrawWithContent {
@@ -325,7 +330,7 @@ private fun HeaderContents(
                 }
                 Text(
                     text = label,
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     textAlign = TextAlign.Center,
@@ -369,6 +374,7 @@ internal fun HeaderJunction(
         animationSpec = if (motionEnabled) tween(160) else snap(),
         label = "selectorJunction",
     )
+    val strokeColor = TextSecondary
     Box(modifier.size(width = if (kind == HeaderJunctionKind.SELECTOR) 8.dp else 12.dp, height = 16.dp)
         .drawWithCache {
             val y = size.height / 2f
@@ -379,7 +385,7 @@ internal fun HeaderJunction(
             val right = size.width - stroke / 2f
             onDrawBehind {
                 fun segment(from: Offset, to: Offset) = drawLine(
-                    TextSecondary, from, to, strokeWidth = stroke, cap = StrokeCap.Round,
+                    strokeColor, from, to, strokeWidth = stroke, cap = StrokeCap.Round,
                 )
                 if (kind == HeaderJunctionKind.SELECTOR) {
                     // Read animation only while drawing, never in header composition.

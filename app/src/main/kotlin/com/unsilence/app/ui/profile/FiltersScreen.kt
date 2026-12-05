@@ -1,5 +1,9 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.foundation.Canvas
@@ -54,7 +58,6 @@ import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
@@ -76,7 +79,6 @@ import com.unsilence.app.data.repository.MuteSyncState
 import com.unsilence.app.ui.feed.AvatarImage
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Like
@@ -133,7 +135,7 @@ fun FiltersScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 
@@ -141,7 +143,7 @@ fun FiltersScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Black)
+                    .background(Background)
                     .statusBarsPadding()
                     .height(Sizing.topBarHeight)
                     .padding(horizontal = Spacing.medium),
@@ -149,7 +151,7 @@ fun FiltersScreen(
             ) {
                 Text(
                     text = "Filters",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -200,7 +202,7 @@ fun FiltersScreen(
 
                 // ── Sensitive content toggle ─────────────────────────
                 item {
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    HorizontalDivider(color = TextPrimary.copy(alpha = 0.08f))
                     SettingsSectionLabel("SENSITIVE CONTENT")
                     SegmentedToggle(
                         current = sensitiveMode,
@@ -218,7 +220,7 @@ fun FiltersScreen(
                         onSelect = viewModel::setHashtagCap,
                     )
                     Spacer(Modifier.height(Spacing.medium))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                    HorizontalDivider(color = TextPrimary.copy(alpha = 0.08f))
                 }
 
                 // ── Mute tabs ────────────────────────────────────────
@@ -349,7 +351,7 @@ private fun HashtagCapSelector(
     ) {
         Text(
             text = "Hide hashtag-stuffed notes",
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
@@ -379,7 +381,7 @@ private fun HashtagCapSelector(
                         .background(Surface2)
                         .border(
                             width = 1.dp,
-                            color = if (selected) Brand else Color.White.copy(alpha = 0.10f),
+                            color = if (selected) Brand else TextPrimary.copy(alpha = 0.10f),
                             shape = RoundedCornerShape(8.dp),
                         )
                         .clickable { onSelect(value) },
@@ -468,7 +470,7 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
         BasicTextField(
             value = query,
             onValueChange = onQueryChange,
-            textStyle = TextStyle(color = Color.White, fontSize = AppType.body),
+            textStyle = TextStyle(color = TextPrimary, fontSize = AppType.body),
             cursorBrush = SolidColor(Brand),
             singleLine = true,
             modifier = Modifier.weight(1f),
@@ -515,7 +517,7 @@ internal fun MutedUserRow(
                 text = profile?.displayName?.takeIf { it.isNotBlank() }
                     ?: profile?.name?.takeIf { it.isNotBlank() }
                     ?: "${pubkey.take(8)}…",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
             )
             profile?.nip05?.takeIf { it.isNotBlank() }?.let {
@@ -532,7 +534,7 @@ internal fun MutedUserRow(
         }
     }
     HorizontalDivider(
-        color = Color.White.copy(alpha = 0.06f),
+        color = TextPrimary.copy(alpha = 0.06f),
         modifier = Modifier.padding(start = Spacing.large + 36.dp + Spacing.medium),
     )
 }
@@ -566,7 +568,7 @@ private fun AddBar(
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
-            textStyle = TextStyle(color = Color.White, fontSize = AppType.body),
+            textStyle = TextStyle(color = TextPrimary, fontSize = AppType.body),
             cursorBrush = SolidColor(Brand),
             singleLine = true,
             modifier = Modifier.weight(1f),
@@ -607,7 +609,7 @@ private fun MutedTagRow(text: String, onRemove: () -> Unit) {
     ) {
         Text(
             text = text,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             modifier = Modifier.weight(1f),
         )
@@ -621,7 +623,7 @@ private fun MutedTagRow(text: String, onRemove: () -> Unit) {
         }
     }
     HorizontalDivider(
-        color = Color.White.copy(alpha = 0.06f),
+        color = TextPrimary.copy(alpha = 0.06f),
         modifier = Modifier.padding(start = Spacing.large),
     )
 }
@@ -677,7 +679,7 @@ private fun MuteSyncBanner(
                 shape = RoundedCornerShape(Spacing.small),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Warn,
-                    contentColor = Black,
+                    contentColor = OnAccent,
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -704,11 +706,12 @@ internal fun MinimumScoreControl(
         in 1..50 -> lerp(Like, BrandDeep, (value - 1) / 49f)
         else -> lerp(BrandDeep, Mint, (value - 50) / 50f)
     }
-    val scaleColors = remember { listOf(Like, BrandDeep, Mint) }
+    val palette = AppColors
+    val scaleColors = remember(palette) { listOf(palette.like, palette.brandDeep, palette.mint) }
     val description = if (value == 0) "Off" else "$value out of 100"
     Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.medium, vertical = Spacing.small)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Minimum WoT score", Modifier.weight(1f), color = Color.White, style = AppTextStyles.body)
+            Text("Minimum WoT score", Modifier.weight(1f), color = TextPrimary, style = AppTextStyles.body)
             Text(if (value == 0) "Off" else "$value / 100", color = accent,
                 style = AppTextStyles.bodySmall, fontWeight = FontWeight.SemiBold)
         }

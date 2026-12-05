@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.OnMedia
+import com.unsilence.app.ui.theme.MediaScrim
+import com.unsilence.app.ui.theme.MediaPlaceholderColor
 import com.unsilence.app.ui.shared.AutomaticMediaGate
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -23,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -35,9 +37,7 @@ import coil3.compose.AsyncImage
 import com.unsilence.app.data.model.Segment
 import com.unsilence.app.ui.common.rememberFullWidthImageRequest
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Surface1
 
-private val MediaPlaceholder = Surface1
 
 internal fun youtubeThumbnailUrls(videoId: String): List<String> = listOf(
     "https://i.ytimg.com/vi_webp/$videoId/hqdefault.webp",
@@ -69,7 +69,7 @@ private fun YouTubeCardContent(segment: Segment.YouTube, modifier: Modifier) {
             .fillMaxWidth()
             .aspectRatio(16f / 9f, matchHeightConstraintsFirst = false)
             .clip(RoundedCornerShape(Sizing.mediaCornerRadius))
-            .background(MediaPlaceholder)
+            .background(MediaPlaceholderColor)
             .semantics { contentDescription = "Open YouTube video" }
             .clickable {
                 val intent = android.content.Intent(
@@ -93,26 +93,26 @@ private fun YouTubeCardContent(segment: Segment.YouTube, modifier: Modifier) {
         Box(
             modifier = Modifier
                 .size(56.dp)
-                .background(Color.Black.copy(alpha = 0.62f), RoundedCornerShape(16.dp)),
+                .background(MediaScrim.copy(alpha = 0.62f), RoundedCornerShape(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Filled.PlayArrow,
                 contentDescription = null,
-                tint = Color.White,
+                tint = OnMedia,
                 modifier = Modifier.size(38.dp),
             )
         }
 
         Text(
             text = "YouTube",
-            color = Color.White,
+            color = OnMedia,
             style = AppTextStyles.footnote,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .padding(10.dp)
-                .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(4.dp))
+                .background(MediaScrim.copy(alpha = 0.68f), RoundedCornerShape(4.dp))
                 .padding(horizontal = 7.dp, vertical = 4.dp),
         )
     }

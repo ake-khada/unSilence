@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.DarkPalette
 import androidx.compose.ui.text.buildAnnotatedString
 import com.unsilence.app.data.model.Segment
 import org.junit.Assert.*
@@ -20,7 +21,7 @@ class PreviewActivationTest {
             assertFalse(url, isOpenableContentLink(url))
             assertNull(url, previewHostLabel(url))
             assertNull(url, contentLinkLabel(url))
-            val span = buildAnnotatedString { appendLinkSpan(url, "Label") }
+            val span = buildAnnotatedString { appendLinkSpan(DarkPalette, url, "Label") }
             assertEquals("Label", span.text)
             assertTrue(url, span.getLinkAnnotations(0, span.length).isEmpty())
             assertTrue(url, span.spanStyles.isEmpty())
@@ -49,7 +50,7 @@ class PreviewActivationTest {
         for (url in rejected) {
             val source = listOf(Segment.Link(url))
             assertEquals(url, listOf(InlineRunBlock.Text(source)), planInlineRun(source, true))
-            val span = buildAnnotatedString { appendLinkSpan(url) }
+            val span = buildAnnotatedString { appendLinkSpan(DarkPalette, url) }
             assertEquals(url, span.text)
             assertTrue(url, span.getLinkAnnotations(0, span.length).isEmpty())
             assertTrue(url, span.spanStyles.isEmpty())

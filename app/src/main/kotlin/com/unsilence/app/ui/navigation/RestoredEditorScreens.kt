@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.navigation
 
+import com.unsilence.app.ui.theme.Background
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,7 +22,6 @@ import com.unsilence.app.ui.drafts.DraftsViewModel
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import com.unsilence.app.ui.relays.RelayManagementViewModel
 import com.unsilence.app.ui.relays.RelaySetEditorScreen
-import com.unsilence.app.ui.theme.Black
 
 private data class ResolvedDraft(val draft: Draft?)
 private data class ResolvedRelaySet(val relaySet: RelaySet?)
@@ -77,7 +77,7 @@ internal fun EditRelaySetScreen(
 @Composable
 internal fun MissingDestination(message: String, onDismiss: () -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().background(Black),
+        modifier = Modifier.fillMaxSize().background(Background),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

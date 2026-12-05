@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.thread
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.shared.rememberWotReplyFilter
 import com.unsilence.app.ui.shared.WotHiddenReply
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -40,7 +42,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -70,7 +71,6 @@ import com.unsilence.app.ui.shared.pollActionCallbacks
 import com.unsilence.app.ui.shared.replyListItems
 import com.unsilence.app.ui.shared.rememberVideoPlaybackScope
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -275,7 +275,7 @@ fun ThreadScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 
@@ -283,7 +283,7 @@ fun ThreadScreen(
             Row(
                 modifier          = Modifier
                     .fillMaxWidth()
-                    .background(Black)
+                    .background(Background)
                     .statusBarsPadding()
                     .height(Sizing.topBarHeight)
                     .padding(horizontal = Spacing.small),
@@ -293,12 +293,12 @@ fun ThreadScreen(
                     Icon(
                         imageVector        = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint               = Color.White,
+                        tint               = TextPrimary,
                     )
                 }
                 Text(
                     text     = "Thread",
-                    color    = Color.White,
+                    color    = TextPrimary,
                     style = AppTextStyles.subheading,
                 )
             }

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.drafts
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppType
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionScope
@@ -35,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,7 +58,6 @@ import com.unsilence.app.ui.shared.FeedDivider
 import com.unsilence.app.ui.shared.LocalMediaLoadPermissions
 import com.unsilence.app.ui.shared.rememberMediaAdmission
 import com.unsilence.app.ui.theme.AppTextStyles
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -142,7 +142,7 @@ internal fun InlineDraftCard(
     onShowDrafts: (() -> Unit)? = null,
 ) {
     val origin = "${LocalDraftEntry.current}/$place/${draft.key}"
-    Column(modifier.fillMaxWidth().draftBounds(origin).clipToBounds().background(Black)
+    Column(modifier.fillMaxWidth().draftBounds(origin).clipToBounds().background(Background)
         .clickable(onClickLabel = "Resume draft") { onResume(draft.key, origin) }
         .padding(horizontal = AppType.card.side, vertical = AppType.card.gap)) {
         DraftAuthorHeader(pubkey, profile, showDraftMark = true) {
@@ -154,7 +154,7 @@ internal fun InlineDraftCard(
             Text("Sensitive content", style = AppTextStyles.body, color = TextSecondary)
         } else {
             if (draft.previewText.isNotEmpty()) Text(draft.previewText, style = AppTextStyles.bodyLarge,
-                color = Color.White, maxLines = 4, overflow = TextOverflow.Ellipsis,
+                color = TextPrimary, maxLines = 4, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = AppType.card.gap))
             val poster = remember(draft.blocks) {
                 draft.blocks.filterIsInstance<DraftBlock.Attachment>().firstNotNullOfOrNull { attachment ->

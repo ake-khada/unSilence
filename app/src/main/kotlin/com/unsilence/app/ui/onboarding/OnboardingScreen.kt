@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.onboarding
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import android.content.ActivityNotFoundException
@@ -46,7 +49,6 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -60,17 +62,14 @@ import com.unsilence.app.data.auth.AmberSigner
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.ui.common.LogoMark
 import com.unsilence.app.ui.common.rememberAnimatorDurationScale
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderDefault
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
-import com.unsilence.app.ui.theme.White
 
 private val ButtonShape  = RoundedCornerShape(16.dp)
-private val NeutralBorder = BorderStroke(1.dp, BorderDefault)
+
 private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
 
 @Composable
@@ -112,7 +111,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black)
+            .background(Background)
             .padding(horizontal = 28.dp),
     ) {
         // 1. Status bar inset
@@ -134,7 +133,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
         // 5. Headline
         Text(
             text = buildAnnotatedString {
-                withStyle(SpanStyle(color = White)) {
+                withStyle(SpanStyle(color = TextPrimary)) {
                     append("Find your\npeople. Speak\n")
                 }
                 withStyle(SpanStyle(color = Brand)) {
@@ -177,7 +176,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
             contentPadding = ButtonPadding,
             colors         = ButtonDefaults.buttonColors(
                 containerColor = Brand,
-                contentColor   = com.unsilence.app.ui.theme.Black,
+                contentColor   = OnAccent,
             ),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -191,9 +190,9 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
         OutlinedButton(
             onClick        = { showImportField = !showImportField; importError = null },
             shape          = ButtonShape,
-            border         = NeutralBorder,
+            border         = BorderStroke(1.dp, BorderDefault),
             contentPadding = ButtonPadding,
-            colors         = ButtonDefaults.outlinedButtonColors(contentColor = White),
+            colors         = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
             modifier       = Modifier.fillMaxWidth(),
         ) {
             Text("I already have keys", style = AppTextStyles.bodyLarge)
@@ -216,7 +215,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
                         }
                     },
                     shape          = ButtonShape,
-                    border         = NeutralBorder,
+                    border         = BorderStroke(1.dp, BorderDefault),
                     contentPadding = ButtonPadding,
                     colors         = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
                     modifier       = Modifier.fillMaxWidth(),
@@ -240,7 +239,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
                 ) {
                     Text(
                         text       = "Key pasted \u2014 tap to import",
-                        color      = White,
+                        color      = TextPrimary,
                         style = AppTextStyles.body,
                         maxLines   = 1,
                         modifier   = Modifier.weight(1f).padding(end = Spacing.small),

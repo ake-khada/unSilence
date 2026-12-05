@@ -1,5 +1,9 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.OnMedia
+import com.unsilence.app.ui.theme.MediaDialogSystemBars
+import com.unsilence.app.ui.theme.MediaScrim
+import com.unsilence.app.ui.theme.MediaPlaceholderColor
 import com.unsilence.app.ui.shared.AutomaticMediaGate
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -55,7 +59,6 @@ import com.unsilence.app.ui.common.rememberFullWidthImageRequest
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
-import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -63,7 +66,6 @@ import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
 
-private val MediaPlaceholder = Surface1
 
 /**
  * Image display for pre-parsed [Segment.Image] list from [EventModel.media.images].
@@ -152,7 +154,7 @@ private fun EventMediaGridContent(
                     .fillMaxWidth()
                     .aspectRatio(frameAspect, matchHeightConstraintsFirst = false)
                     .clip(RoundedCornerShape(Sizing.mediaCornerRadius))
-                    .background(MediaPlaceholder),
+                    .background(MediaPlaceholderColor),
             ) { page ->
                 var hasError by remember { mutableStateOf(false) }
                 Box(
@@ -273,7 +275,7 @@ internal fun EventMediaImage(
         .fillMaxWidth()
         .aspectRatio(displayAspect, matchHeightConstraintsFirst = false)
         .clip(RoundedCornerShape(Sizing.mediaCornerRadius))
-        .background(MediaPlaceholder)
+        .background(MediaPlaceholderColor)
         .clickable { onImageClick() }
 
     Box(modifier = imageModifier, contentAlignment = Alignment.Center) {
@@ -318,10 +320,11 @@ private fun FullScreenImageDialog(
         onDismissRequest = onDismiss,
         properties       = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        MediaDialogSystemBars()
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(MediaScrim),
         ) {
             val pagerState = rememberPagerState(
                 initialPage = initialIndex,
@@ -359,7 +362,7 @@ private fun FullScreenImageDialog(
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    Color.Black.copy(alpha = 0.70f),
+                                    MediaScrim.copy(alpha = 0.70f),
                                     Color.Transparent,
                                 ),
                             ),
@@ -377,13 +380,13 @@ private fun FullScreenImageDialog(
                         Icon(
                             imageVector        = Icons.Filled.Close,
                             contentDescription = "Close",
-                            tint               = Color.White,
+                            tint               = OnMedia,
                         )
                     }
                     Spacer(Modifier.weight(1f))
                     Text(
                         text       = "${pagerState.currentPage + 1} / ${imageUrls.size}",
-                        color      = Color.White,
+                        color      = OnMedia,
                         style = AppTextStyles.body,
                         fontWeight = FontWeight.SemiBold,
                     )

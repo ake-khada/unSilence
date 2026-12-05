@@ -1,5 +1,9 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.domain.model.quotedMediaPolicy
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -78,7 +82,6 @@ import com.unsilence.app.ui.common.LoadingScreen
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.tabSwipe
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.shared.EngagementSnapshot
 import com.unsilence.app.ui.shared.pollActionCallbacks
 import com.unsilence.app.ui.shared.CardRole
@@ -86,12 +89,10 @@ import com.unsilence.app.ui.shared.PostActionsHost
 import com.unsilence.app.ui.shared.eventFeedItems
 import com.unsilence.app.ui.shared.rememberVideoPlaybackScope
 import com.unsilence.app.ui.shared.threadParentVideoSourceCandidateIds
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
-import com.unsilence.app.ui.theme.White
 import com.unsilence.app.ui.thread.ThreadViewModel
 import androidx.compose.foundation.layout.padding
 import kotlinx.coroutines.flow.filter
@@ -390,7 +391,7 @@ fun FeedScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         if (immersiveMode) {
             // Hard composition boundary: the card list must not remain hit-testable
@@ -672,7 +673,7 @@ fun FeedScreen(
                     .offset { IntOffset(0, (staticTopPadding + tabRowOffset).roundToPx()) }
                     .fillMaxWidth()
                     .height(tabRowHeight)
-                    .background(Black),
+                    .background(Background),
             ) {
                 FeedContentTabs(
                     selected = contentFilter,
@@ -739,7 +740,7 @@ private fun EmptyFollowingGraphState(onFindPeople: () -> Unit) {
         LogoMark(sizeDp = 76.dp, static = true)
         Text(
             text = "Your feed is waiting",
-            color = White,
+            color = TextPrimary,
             style = AppTextStyles.subheading,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.padding(top = Spacing.medium),
@@ -755,7 +756,7 @@ private fun EmptyFollowingGraphState(onFindPeople: () -> Unit) {
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Brand,
-                contentColor = Black,
+                contentColor = OnAccent,
             ),
             modifier = Modifier.padding(top = Spacing.large),
         ) {
@@ -772,7 +773,7 @@ private fun FeedContentTabs(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Black),
+            .background(Background),
     ) {
         for (tab in FeedContentFilter.entries) {
             val label = when (tab) {
@@ -793,7 +794,7 @@ private fun FeedContentTabs(
             ) {
                 Text(
                     text = label,
-                    color = if (isSelected) White else White.copy(alpha = 0.4f),
+                    color = if (isSelected) TextPrimary else AppColors.mutedLabel,
                     style = AppTextStyles.body,
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                 )

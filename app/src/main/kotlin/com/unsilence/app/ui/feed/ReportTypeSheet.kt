@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -13,10 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.data.model.ReportType
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.TextSecondary
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -34,10 +33,10 @@ fun ReportTypeSheet(
             Text(
                 "Why are you reporting?",
                 style = AppTextStyles.subheading,
-                color = Color.White,
+                color = TextPrimary,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
             )
-            HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+            HorizontalDivider(color = TextPrimary.copy(alpha = 0.1f))
             for (type in ReportType.entries) {
                 SheetActionRow(Icons.Default.Flag, type.displayName) {
                     onTypeSelected(type)

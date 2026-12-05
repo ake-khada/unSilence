@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppColors
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.InlineTextContent
@@ -121,7 +122,8 @@ internal fun InlineText(
         }
     }
 
-    val annotatedText = remember(textSegments, type, kind, profileMap, onAuthorClick, onHashtagClick, customEmojis) {
+    val colors = AppColors
+    val annotatedText = remember(colors, textSegments, type, kind, profileMap, onAuthorClick, onHashtagClick, customEmojis) {
         buildAnnotatedString {
             for (segment in textSegments) {
                 when (segment) {
@@ -141,13 +143,13 @@ internal fun InlineText(
                             ?: profile?.name?.takeIf { it.isNotBlank() && !looksLikeHexPubkey(it) }
                             ?: npubFallback
 
-                        appendMentionSpan(segment.pubkeyHex, displayName, onAuthorClick)
+                        appendMentionSpan(colors, segment.pubkeyHex, displayName, onAuthorClick)
                     }
                     is Segment.Link -> {
-                        appendLinkSpan(segment.url)
+                        appendLinkSpan(colors, segment.url)
                     }
                     is Segment.Hashtag -> {
-                        appendHashtagSpan(segment.tag, onHashtagClick)
+                        appendHashtagSpan(colors, segment.tag, onHashtagClick)
                     }
                     else -> { /* skip non-text segments */ }
                 }

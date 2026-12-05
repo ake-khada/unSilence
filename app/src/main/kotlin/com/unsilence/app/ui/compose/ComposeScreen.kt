@@ -1,5 +1,9 @@
 package com.unsilence.app.ui.compose
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -103,7 +107,6 @@ import com.unsilence.app.ui.feed.ComposePreviewCard
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import com.unsilence.app.ui.feed.eventCardServices
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Like
@@ -331,7 +334,7 @@ fun ComposeScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(
             modifier = Modifier
@@ -440,7 +443,7 @@ fun ComposeScreen(
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text       = parentText.take(140),
-                            color      = Color.White.copy(alpha = 0.82f),
+                            color      = TextPrimary.copy(alpha = 0.82f),
                             style = AppTextStyles.bodySmall,
                             maxLines   = if (draftOrigin != null) 1 else 2,
                             overflow   = TextOverflow.Ellipsis,
@@ -455,7 +458,7 @@ fun ComposeScreen(
                     // The expanded draft keeps the same author header and text insets as the reading card.
                     Column(
                         modifier = Modifier.fillMaxWidth().weight(1f).draftBounds(draftOrigin)
-                            .background(Black).verticalScroll(rememberScrollState())
+                            .background(Background).verticalScroll(rememberScrollState())
                             .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
                         verticalArrangement = Arrangement.spacedBy(AppType.card.gap),
                     ) {
@@ -579,7 +582,7 @@ fun ComposeScreen(
                                     Spacer(Modifier.height(2.dp))
                                     Text(
                                         text       = quoteText.take(200),
-                                        color      = Color.White.copy(alpha = 0.82f),
+                                        color      = TextPrimary.copy(alpha = 0.82f),
                                         style = AppTextStyles.bodySmall,
                                         maxLines   = 3,
                                         overflow   = TextOverflow.Ellipsis,
@@ -667,7 +670,7 @@ fun ComposeScreen(
                             Icon(
                                 imageVector = Icons.Filled.WarningAmber,
                                 contentDescription = if (isSensitive) "Marked sensitive" else "Mark as sensitive",
-                                tint = if (isSensitive) Warn else TextSecondary.copy(alpha = 0.5f),
+                                tint = if (isSensitive) Warn else AppColors.mutedHint,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -709,9 +712,9 @@ fun ComposeScreen(
                             shape = RoundedCornerShape(24.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = BrandDeep,
-                                contentColor = Color.Black,
+                                contentColor = OnAccent,
                                 disabledContainerColor = BrandDeep.copy(alpha = 0.3f),
-                                disabledContentColor = Color.Black.copy(alpha = 0.5f),
+                                disabledContentColor = OnAccent.copy(alpha = 0.5f),
                             ),
                             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
                         ) {
@@ -865,7 +868,7 @@ fun ComposeScreen(
                             shape = RoundedCornerShape(24.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = BrandDeep,
-                                contentColor = Color.Black,
+                                contentColor = OnAccent,
                             ),
                             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
                         ) {
@@ -919,7 +922,7 @@ fun ComposeScreen(
                             shape = RoundedCornerShape(24.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = BrandDeep,
-                                contentColor = Color.Black,
+                                contentColor = OnAccent,
                             ),
                             contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
                         ) {
@@ -1168,7 +1171,7 @@ private fun NotifyChip(
             .border(
                 width = 1.dp,
                 color = if (isActive) BrandDeep
-                        else Color.White.copy(alpha = 0.18f),
+                        else TextPrimary.copy(alpha = 0.18f),
                 shape = RoundedCornerShape(999.dp),
             )
             .clickable(onClick = onClick)
@@ -1191,7 +1194,7 @@ private fun NotifyChip(
         Spacer(Modifier.width(6.dp))
         Text(
             text = displayName,
-            color = if (isActive) Color.White else TextSecondary,
+            color = if (isActive) TextPrimary else TextSecondary,
             style = AppTextStyles.footnote,
             fontWeight = if (isActive) FontWeight.Medium else FontWeight.Normal,
             textDecoration = if (isActive) null else TextDecoration.LineThrough,
@@ -1220,7 +1223,7 @@ private fun PublishStatusPanel(
             text = if (total == 0) "Preparing to send…"
                    else if (accepted == 0) "Publishing to $total relays\u2026"
                    else "Published to $accepted of $total relays",
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )

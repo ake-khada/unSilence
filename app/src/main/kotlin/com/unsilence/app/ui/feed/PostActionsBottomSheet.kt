@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -45,7 +46,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.ui.common.ProvideAvatarViewport
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
 import com.unsilence.app.ui.relays.RelayIcon
@@ -103,7 +103,7 @@ fun PostActionsBottomSheet(
                                 ?: authorProfile?.name?.takeIf { it.isNotBlank() }
                                 ?: "${authorPubkey.take(8)}…",
                             style = AppTextStyles.body,
-                            color = Color.White,
+                            color = TextPrimary,
                         )
                         authorProfile?.nip05?.takeIf { it.isNotBlank() }?.let {
                             Text(it, style = AppTextStyles.caption, color = TextSecondary)
@@ -111,7 +111,7 @@ fun PostActionsBottomSheet(
                     }
                 }
 
-                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                HorizontalDivider(color = TextPrimary.copy(alpha = 0.1f))
 
                 if (onCopyText != null) {
                     SheetActionRow(Icons.Default.ContentCopy, "Copy text") { onCopyText(); onDismiss() }
@@ -130,14 +130,14 @@ fun PostActionsBottomSheet(
                         Icon(
                             imageVector = Icons.Outlined.Dns,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = TextPrimary,
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.width(16.dp))
                         Text(
                             text = "Seen on ${relayItems.size} ${if (relayItems.size == 1) "relay" else "relays"}",
                             style = AppTextStyles.body,
-                            color = Color.White,
+                            color = TextPrimary,
                             modifier = Modifier.weight(1f),
                         )
                         Icon(
@@ -179,7 +179,7 @@ fun PostActionsBottomSheet(
                 }
                 if (canDelete) {
                     HorizontalDivider(
-                        color = Color.White.copy(alpha = 0.1f),
+                        color = TextPrimary.copy(alpha = 0.1f),
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
                     SheetActionRow(
@@ -192,7 +192,7 @@ fun PostActionsBottomSheet(
 
                 if (showModerationActions) {
                     HorizontalDivider(
-                        color = Color.White.copy(alpha = 0.1f),
+                        color = TextPrimary.copy(alpha = 0.1f),
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
 
@@ -212,7 +212,7 @@ fun PostActionsBottomSheet(
 internal fun SheetActionRow(
     icon: ImageVector,
     label: String,
-    tint: Color = Color.White,
+    tint: Color = TextPrimary,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {

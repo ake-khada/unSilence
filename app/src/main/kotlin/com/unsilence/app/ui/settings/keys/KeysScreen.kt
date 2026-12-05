@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings.keys
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -78,7 +80,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.auth.AmberSigner
 import com.unsilence.app.ui.common.LocalAppSessionKey
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
@@ -250,7 +251,7 @@ fun KeysScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             KeysTopBar(onDismiss = onDismiss)
             LazyColumn(
@@ -352,7 +353,7 @@ private fun KeysTopBar(onDismiss: () -> Unit) {
     ) {
         Text(
             text = "Keys",
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 19.appSp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
@@ -371,7 +372,7 @@ private fun PublicKeyCard(
     KeyCard(title = "Public key", icon = Icons.Filled.Key) {
         Text(
             text = publicNpub ?: "No public key loaded.",
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.footnote,
             lineHeight = 17.appSp,
             fontFamily = FontFamily.Monospace,
@@ -425,7 +426,7 @@ private fun LocalSecretKeyCard(
             val value = if (showHex) secret.hex else secret.nsec
             Text(
                 text = value,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.footnote,
                 lineHeight = 17.appSp,
                 fontFamily = FontFamily.Monospace,
@@ -472,7 +473,7 @@ private fun AmberModeCard(
     KeyCard(title = "Signer", icon = Icons.Filled.Lock) {
         Text(
             text = if (state.amberInstalled) "Amber identity connected" else "Amber not installed",
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
@@ -524,7 +525,7 @@ private fun LocalStorageCard() {
         )
         Text(
             text = "Losing this device without a backup of your nsec means losing the account.",
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 12.5.appSp,
             lineHeight = 18.appSp,
             modifier = Modifier.padding(top = 8.dp),
@@ -568,10 +569,10 @@ private fun KeyCard(
                     .background(Surface2),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(10.dp))
-            Text(title, color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
+            Text(title, color = TextPrimary, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(12.dp))
         content()
@@ -598,12 +599,12 @@ private fun KeyButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = if (enabled) Color.White else Text4, modifier = Modifier.size(15.dp))
+            Icon(icon, contentDescription = null, tint = if (enabled) TextPrimary else Text4, modifier = Modifier.size(15.dp))
             Spacer(Modifier.width(6.dp))
         }
         Text(
             text = text,
-            color = if (enabled) Color.White else Text4,
+            color = if (enabled) TextPrimary else Text4,
             style = AppTextStyles.footnote,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

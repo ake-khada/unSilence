@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.drafts
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -50,7 +53,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,9 +64,7 @@ import com.unsilence.app.data.drafts.DraftBlock
 import com.unsilence.app.data.drafts.DraftContext
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
-import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Like
@@ -92,7 +92,7 @@ fun DraftsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black)
+            .background(Background)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -105,7 +105,7 @@ fun DraftsScreen(
         ) {
             Text(
                 text = "Drafts",
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = AppType.subheading,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
@@ -143,7 +143,7 @@ fun DraftsSheet(
         Column(modifier = Modifier.padding(bottom = 24.dp)) {
             Text(
                 text = "Drafts",
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = AppType.subheading,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -188,7 +188,7 @@ fun CloseDraftSheet(
         ) {
             Text(
                 text = "Close composer?",
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = AppType.subheading,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -212,7 +212,7 @@ fun CloseDraftSheet(
                 shape = RoundedCornerShape(24.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BrandDeep,
-                    contentColor = Color.Black,
+                    contentColor = OnAccent,
                     disabledContainerColor = Surface2,
                     disabledContentColor = TextSecondary,
                 ),
@@ -273,7 +273,7 @@ private fun DraftsList(
             }
             Text(
                 text = emptyTitle,
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = AppType.body,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(top = Spacing.medium),
@@ -361,7 +361,7 @@ private fun DraftRow(
             }
             Text(
                 text = preview,
-                color = Color.White,
+                color = TextPrimary,
                 fontSize = AppType.body,
                 lineHeight = AppType.subheading,
                 maxLines = 2,

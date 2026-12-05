@@ -1,5 +1,10 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.AppPalette
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import androidx.compose.ui.semantics.contentDescription
@@ -96,7 +101,6 @@ import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.memory.RelayConfig
 import com.unsilence.app.data.memory.RelaySet
 import com.unsilence.app.ui.common.LocalAppSessionKey
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Mint
@@ -109,7 +113,6 @@ import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.BrandSoft
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Text4
-import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
 import kotlinx.coroutines.delay
@@ -150,7 +153,7 @@ private fun RelayCategoryRail(
             ) {
                 itemsIndexed(RelayCategories) { i, cat ->
                     val active = i == selectedIndex
-                    val fg = if (active) com.unsilence.app.ui.theme.Black else TextSecondary
+                    val fg = if (active) OnAccent else TextSecondary
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -173,7 +176,7 @@ private fun RelayCategoryRail(
                 Box(
                     modifier = Modifier
                         .matchParentSize()
-                        .background(Brush.horizontalGradient(0.86f to Color.Transparent, 1f to Black)),
+                        .background(Brush.horizontalGradient(0.86f to Color.Transparent, 1f to Background)),
                 )
             }
         }
@@ -235,7 +238,7 @@ fun RelayManagementScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top bar ─────────────────────────────────────────────────────
@@ -249,7 +252,7 @@ fun RelayManagementScreen(
                 ) {
                     Text(
                         text       = "Relay Settings",
-                        color      = Color.White,
+                        color      = TextPrimary,
                         style = AppTextStyles.subheading,
                         fontWeight = FontWeight.SemiBold,
                         modifier   = Modifier.weight(1f),
@@ -472,7 +475,7 @@ private fun AddRelayInput(placeholder: String, onAdd: (String) -> Unit) {
         BasicTextField(
             value         = input,
             onValueChange = { input = it },
-            textStyle     = TextStyle(color = Color.White, fontSize = 12.appSp, fontFamily = FontFamily.Monospace),
+            textStyle     = TextStyle(color = TextPrimary, fontSize = 12.appSp, fontFamily = FontFamily.Monospace),
             cursorBrush   = SolidColor(Brand),
             singleLine    = true,
             decorationBox = { inner ->
@@ -544,19 +547,19 @@ private fun SwipeToRemove(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(Icons.Filled.Delete, null, tint = Black, modifier = Modifier.size(15.dp))
-                    Text("Remove", color = Black, style = AppTextStyles.caption, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Filled.Delete, null, tint = OnAccent, modifier = Modifier.size(15.dp))
+                    Text("Remove", color = OnAccent, style = AppTextStyles.caption, fontWeight = FontWeight.Bold)
                 }
             }
         },
-        content = { Box(modifier = Modifier.background(Black)) { content() } },
+        content = { Box(modifier = Modifier.background(Background)) { content() } },
     )
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             confirmButton = { TextButton(onClick = { confirm = false; onRemove() }) { Text("Remove", color = Like) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel", color = TextSecondary) } },
-            title = { Text(title, color = Color.White) },
+            title = { Text(title, color = TextPrimary) },
             text = { Text(label, color = TextSecondary) },
             containerColor = Surface1,
         )
@@ -629,7 +632,7 @@ private fun SimpleRelayRow(
             Spacer(Modifier.width(8.dp))
             Text(
                 text     = displayUrl(url),
-                color    = Color.White,
+                color    = TextPrimary,
                 style = AppTextStyles.bodySmall,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
@@ -665,7 +668,7 @@ private fun ReadWriteRelayRow(
             Spacer(Modifier.width(8.dp))
             Text(
                 text     = displayUrl(relay.url),
-                color    = Color.White,
+                color    = TextPrimary,
                 style = AppTextStyles.bodySmall,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
@@ -714,7 +717,7 @@ private fun FavoriteRelayRow(
         Spacer(Modifier.width(8.dp))
         Text(
             text = displayUrl(url),
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.bodySmall,
             modifier = Modifier.weight(1f),
             maxLines = 1,
@@ -725,7 +728,7 @@ private fun FavoriteRelayRow(
         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
             if (relaySets.isNotEmpty()) {
                 DropdownMenuItem(
-                    text = { Text("Add to Set", color = Color.White, style = AppTextStyles.body) },
+                    text = { Text("Add to Set", color = TextPrimary, style = AppTextStyles.body) },
                     onClick = {},
                     enabled = false,
                 )
@@ -764,7 +767,7 @@ private fun RelaySetRow(
             ) {
                 Text(
                     text     = set.title ?: set.dTag,
-                    color    = Color.White,
+                    color    = TextPrimary,
                     style = AppTextStyles.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
@@ -875,17 +878,20 @@ private fun SummarySeg(color: Color, text: String) {
 
 // ── Relay health components ─────────────────────────────────────────────────
 
-private val HealthGray   = Text3
+
 
 // §02/§03 latency tiers: mint <150 (fast) · zap 150–500 (slow) · like >500 or offline.
 // ms == null → no data (neutral "—"); ms < 0 → test got no response.
 // Shared by the feed picker, relay lists and detail page; never a reputation score.
-internal fun latencyTier(ms: Int?): Color = when {
-    ms == null -> HealthGray
-    ms < 0     -> Like
-    ms < 150   -> Mint
-    ms <= 500  -> Zap
-    else       -> Like
+@Composable
+internal fun latencyTier(ms: Int?): Color = latencyTier(ms, AppColors)
+
+internal fun latencyTier(ms: Int?, colors: AppPalette): Color = when {
+    ms == null -> colors.text3
+    ms < 0     -> colors.like
+    ms < 150   -> colors.mint
+    ms <= 500  -> colors.zap
+    else       -> colors.like
 }
 
 private fun latencyLabel(ms: Int?): String = when {
@@ -897,8 +903,9 @@ private fun latencyLabel(ms: Int?): String = when {
 
 @Composable
 internal fun RelayLatencyDot(latencyMs: Int?, deviceTest: Boolean = false, modifier: Modifier = Modifier.size(10.dp)) {
+    val color = latencyTier(latencyMs)
     Canvas(modifier = modifier.semantics { contentDescription = relayLatencyDescription(latencyMs, deviceTest) }) {
-        drawCircle(color = latencyTier(latencyMs))
+        drawCircle(color = color)
     }
 }
 

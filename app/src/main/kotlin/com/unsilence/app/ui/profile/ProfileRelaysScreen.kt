@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -34,7 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,8 +48,6 @@ import com.unsilence.app.data.relay.profileRelaySectionEntries
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.relays.RelayIcon
 import com.unsilence.app.ui.shared.relayDisplayHost
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Mint
@@ -79,7 +78,7 @@ fun ProfileRelaysScreen(
     val blockedRows = sectionEntries.filter { it.section == ProfileRelaySection.BLOCKED }
     val hasRows = sectionEntries.isNotEmpty()
 
-    Column(modifier = Modifier.fillMaxSize().background(Black)) {
+    Column(modifier = Modifier.fillMaxSize().background(Background)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -90,7 +89,7 @@ fun ProfileRelaysScreen(
         ) {
             Text(
                 text = "Relays",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.subheading,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
@@ -202,7 +201,7 @@ private fun ProfileRelayRow(
             Spacer(Modifier.width(Spacing.small))
             Text(
                 text = relayDisplayHost(url),
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

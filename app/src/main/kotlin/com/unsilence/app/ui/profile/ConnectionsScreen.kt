@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -41,7 +43,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,8 +60,6 @@ import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.shared.WotInlineLabel
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Sizing
@@ -111,7 +110,7 @@ fun ConnectionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Row(
             modifier = Modifier
@@ -123,7 +122,7 @@ fun ConnectionsScreen(
         ) {
             Text(
                 text = "Connections",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.subheading,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
@@ -263,7 +262,7 @@ private fun ConnectionsTabs(
                             else -> "Followers ${formatFollowerCount(followerCount)}"
                         }
                     },
-                    color = if (active) Color.White else Text3,
+                    color = if (active) TextPrimary else Text3,
                     style = AppTextStyles.body,
                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                 )
@@ -313,7 +312,7 @@ private fun ConnectionPersonRow(row: ConnectionRow, onClick: () -> Unit) {
                     text = row.user.displayName?.takeIf(String::isNotBlank)
                         ?: row.user.name?.takeIf(String::isNotBlank)
                         ?: shortConnectionNpub(row.pubkey),
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,

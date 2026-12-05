@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.settings
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +27,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -33,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.AppTextStyles
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Sizing
@@ -45,13 +46,13 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AppearanceSettingsScreen(textSize: AppTextSize, onSizeChange: (AppTextSize) -> Unit) {
-    Column(Modifier.fillMaxSize().background(Black)) {
+    Column(Modifier.fillMaxSize().background(Background)) {
         Box(
             Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = Sizing.topBarHeight)
                 .padding(horizontal = Spacing.medium),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Text("Size", color = Color.White, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
+            Text("Size", color = TextPrimary, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = Spacing.large)) {
@@ -60,13 +61,13 @@ internal fun AppearanceSettingsScreen(textSize: AppTextSize, onSizeChange: (AppT
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(AppType.card.gap),
             ) {
-                Text("Interface size", Modifier.weight(1f), style = AppTextStyles.body, color = Color.White)
+                Text("Interface size", Modifier.weight(1f), style = AppTextStyles.body, color = TextPrimary)
                 Text(textSize.name, style = AppTextStyles.footnote, color = TextSecondary)
             }
             val interaction = remember { MutableInteractionSource() }
             val colors = SliderDefaults.colors(
                 thumbColor = BrandDeep, activeTrackColor = BrandDeep, inactiveTrackColor = Surface2,
-                activeTickColor = Black, inactiveTickColor = TextSecondary,
+                activeTickColor = OnAccent, inactiveTickColor = TextSecondary,
             )
             Slider(
                 value = textSize.ordinal.toFloat(),

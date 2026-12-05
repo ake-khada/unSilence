@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.shared.AutomaticMediaGate
@@ -32,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -241,6 +241,7 @@ fun EventCard(
         return
     }
 
+    val flashColor = TextPrimary
     // Standard note layout
     Column(
         modifier = modifier
@@ -248,7 +249,7 @@ fun EventCard(
             // drawBehind defers the Animatable read to the draw phase — reading
             // flashAlpha.value in composition recomposed the whole card subtree
             // every animation frame.
-            .drawBehind { drawRect(Color.White.copy(alpha = flashAlpha.value * 0.05f)) },
+            .drawBehind { drawRect(flashColor.copy(alpha = flashAlpha.value * 0.05f)) },
     ) {
         // Content area gestures live here so they don't intercept action-bar
         // gestures (heart long-press -> emoji picker, zap long-press -> amount
@@ -539,7 +540,7 @@ private fun ArticleLayout(
             if (!article?.title.isNullOrBlank()) {
                 Text(
                     text       = article.title,
-                    color      = Color.White,
+                    color      = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     style = AppTextStyles.subheading,
                     lineHeight = 22.appSp,

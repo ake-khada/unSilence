@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.markdown
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.DividerColor
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,7 +25,6 @@ import androidx.compose.ui.unit.dp
 import com.unsilence.app.data.model.markdown.MdAlign
 import com.unsilence.app.data.model.markdown.MdInline
 import com.unsilence.app.data.model.markdown.MdTable
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Surface2
 
 /**
@@ -84,7 +85,7 @@ internal fun MarkdownTable(
     }
 }
 
-private val GridColor = com.unsilence.app.ui.theme.DividerColor
+
 
 @Composable
 private fun TableCell(
@@ -106,12 +107,13 @@ private fun TableCell(
     }
     Box(
         modifier = modifier
-            .border(1.dp, GridColor)
+            .border(1.dp, DividerColor)
             .padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        val text = remember(inlines, onHashtagClick) {
-            buildAnnotatedString { appendMdInlines(inlines, onHashtagClick) }
+        val colors = AppColors
+        val text = remember(colors, inlines, onHashtagClick) {
+            buildAnnotatedString { appendMdInlines(colors, inlines, onHashtagClick) }
         }
         androidx.compose.material3.Text(
             text       = text,

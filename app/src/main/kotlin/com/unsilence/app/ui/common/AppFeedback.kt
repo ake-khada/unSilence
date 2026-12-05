@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.common
 
+import com.unsilence.app.ui.theme.TextPrimary
 import android.os.Build
 import android.view.Gravity
 import android.view.WindowManager
@@ -33,7 +34,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -44,7 +44,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.theme.Surface2
-import com.unsilence.app.ui.theme.White
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import kotlinx.coroutines.flow.Flow
@@ -131,12 +130,12 @@ internal fun AppFeedback(
                         modifier = Modifier.widthIn(max = availableWidth.coerceIn(1.dp, 360.dp)),
                         shape = RoundedCornerShape(18.dp),
                         color = Surface2.copy(alpha = 0.94f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        border = BorderStroke(1.dp, TextPrimary.copy(alpha = 0.22f)),
                     ) {
                         Text(
                             text = data.visuals.message,
                             modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                            color = White,
+                            color = TextPrimary,
                             style = AppTextStyles.body,
                             textAlign = TextAlign.Center,
                         )

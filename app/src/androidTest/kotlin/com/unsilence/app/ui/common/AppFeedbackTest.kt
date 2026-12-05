@@ -38,12 +38,17 @@ class AppFeedbackTest {
     }
 
     @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
-    @Test fun noticeAppearsAboveAnOpenDialogAndLeavesItsEditorFocused() {
+    @Test fun noticeAppearsAboveAnOpenDialogAndLeavesItsEditorFocused() = verifyEditorNotice(dark = true)
+
+    @androidx.test.filters.SdkSuppress(minSdkVersion = 29)
+    @Test fun lightNoticeLeavesTheDialogEditorFocused() = verifyEditorNotice(dark = false)
+
+    private fun verifyEditorNotice(dark: Boolean) {
         val activity = ui.activity
         lateinit var notify: (String) -> Unit
         ui.runOnUiThread {
             activity.setContent {
-                UnsilenceTheme {
+                UnsilenceTheme(dark = dark) {
                     AppFeedback("", emptyFlow()) {
                         notify = LocalShowSnackbar.current
                         Dialog(onDismissRequest = {}) {

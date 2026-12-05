@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.settings.console
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -63,7 +66,6 @@ import com.unsilence.app.data.relay.ConnectionPurpose
 import com.unsilence.app.data.relay.Reachability
 import com.unsilence.app.data.relay.RelayState
 import com.unsilence.app.ui.common.LocalAppSessionKey
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
@@ -92,7 +94,7 @@ fun ConsoleScreen(
 
     LaunchedEffect(Unit) { viewModel.refresh() }
 
-    Box(modifier = Modifier.fillMaxSize().background(Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             ConsoleTopBar(
                 refreshing = state.refreshing,
@@ -147,7 +149,7 @@ private fun ConsoleTopBar(
     ) {
         Text(
             text = "Console",
-            color = Color.White,
+            color = TextPrimary,
             fontSize = 19.appSp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
@@ -174,7 +176,7 @@ private fun RelaysCard(state: ConsoleUiState) {
     ConsoleCard(title = "Relays", icon = Icons.Filled.Wifi) {
         Text(
             text = state.relaySummary,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
@@ -210,7 +212,7 @@ private fun RelayRow(row: ConsoleRelayRow) {
             Spacer(Modifier.width(8.dp))
             Text(
                 text = row.url,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.footnote,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
@@ -247,7 +249,7 @@ private fun StoreCard(state: ConsoleUiState) {
         }
         Text(
             text = "${store.eventCount} events · ${formatConsoleBytes(store.totalEstimatedBytes)} estimated",
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
@@ -269,7 +271,7 @@ private fun StoreCard(state: ConsoleUiState) {
         Spacer(Modifier.height(Spacing.small))
         Text(
             text = state.gatesSummary,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.footnote,
             fontFamily = FontFamily.Monospace,
         )
@@ -379,10 +381,10 @@ private fun ConsoleCard(
                     .background(Surface2),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.width(10.dp))
-            Text(title, color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
+            Text(title, color = TextPrimary, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(12.dp))
         content()
@@ -407,9 +409,9 @@ private fun ConsoleButton(
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+        Icon(icon, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(15.dp))
         Spacer(Modifier.width(6.dp))
-        Text(text, color = Color.White, style = AppTextStyles.footnote, fontWeight = FontWeight.SemiBold)
+        Text(text, color = TextPrimary, style = AppTextStyles.footnote, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -436,7 +438,7 @@ private fun FilterChip(
 ) {
     Text(
         text = label,
-        color = if (selected) Color.Black else TextSecondary,
+        color = if (selected) OnAccent else TextSecondary,
         style = AppTextStyles.caption,
         fontWeight = FontWeight.SemiBold,
         modifier = Modifier
@@ -448,6 +450,7 @@ private fun FilterChip(
     )
 }
 
+@Composable
 private fun relayStateColor(state: RelayState?): Color = when (state) {
     RelayState.CONNECTED -> Mint
     RelayState.CONNECTING -> Brand
@@ -455,6 +458,7 @@ private fun relayStateColor(state: RelayState?): Color = when (state) {
     RelayState.DISCONNECTED, null -> Text4
 }
 
+@Composable
 private fun logLevelColor(level: String): Color = when (level) {
     "E", "F" -> Warn
     "W" -> Warn

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import android.content.Intent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -14,7 +16,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -31,7 +32,6 @@ import com.unsilence.app.ui.common.LocalOpenRelayDetail
 import com.unsilence.app.ui.feed.PostActionsBottomSheet
 import com.unsilence.app.ui.feed.ReportTypeSheet
 import com.unsilence.app.ui.feed.collectProfileAsState
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
 import com.vitorpamplona.quartz.nip01Core.relay.normalizer.NormalizedRelayUrl
@@ -157,7 +157,7 @@ fun PostActionsHost(
         }
         AlertDialog(
             onDismissRequest = { deleteRow = null },
-            title = { Text(if (pending) "Delete post" else "Delete post?", color = Color.White) },
+            title = { Text(if (pending) "Delete post" else "Delete post?", color = TextPrimary) },
             text = {
                 Text(
                     if (pending) "Waiting for a relay to accept the request."
@@ -178,7 +178,7 @@ fun PostActionsHost(
                     Text(if (pending) "Close" else "Cancel", color = TextSecondary)
                 }
             },
-            containerColor = Black,
+            containerColor = Background,
         )
     }
 

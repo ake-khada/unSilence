@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.compose
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -25,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,7 +36,6 @@ import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.shared.WotTierDot
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -64,10 +63,10 @@ fun MentionPickerSheet(
                 modifier = Modifier.fillMaxWidth(),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = BrandDeep,
-                    unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
+                    unfocusedBorderColor = TextPrimary.copy(alpha = 0.12f),
                     cursorColor = BrandDeep,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
                 ),
             )
             Spacer(Modifier.height(Spacing.small))
@@ -126,7 +125,7 @@ private fun UserRow(
                 text = user.displayName?.takeIf { it.isNotBlank() }
                     ?: user.name?.takeIf { it.isNotBlank() }
                     ?: "${user.pubkey.take(6)}\u2026${user.pubkey.takeLast(4)}",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

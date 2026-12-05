@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.navigation
 
+import com.unsilence.app.ui.theme.TextPrimary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -51,7 +52,7 @@ internal fun FavoriteFeedSelectorRow(
             Spacer(Modifier.width(14.dp))
             Text(
                 text       = label,
-                color      = if (selected) Brand else com.unsilence.app.ui.theme.White,
+                color      = if (selected) Brand else TextPrimary,
                 style = AppTextStyles.bodyLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines   = 1,

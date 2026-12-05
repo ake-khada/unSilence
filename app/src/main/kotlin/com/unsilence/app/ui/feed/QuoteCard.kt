@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +31,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -184,7 +184,7 @@ internal fun QuoteCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(quoteCornerRadius))
+            .border(1.dp, TextPrimary.copy(alpha = 0.08f), RoundedCornerShape(quoteCornerRadius))
             .clip(RoundedCornerShape(quoteCornerRadius))
             .pointerInput(quoteNavigationId) {
                 awaitEachGesture {
@@ -226,7 +226,7 @@ internal fun QuoteCard(
                         text     = author?.displayName?.takeIf { it.isNotBlank() }
                             ?: author?.name?.takeIf { it.isNotBlank() && !looksLikeHexPubkey(it) }
                             ?: "${displayPubkey.take(6)}…${displayPubkey.takeLast(4)}",
-                        color    = Color.White.copy(alpha = 0.7f),
+                        color    = TextPrimary.copy(alpha = 0.7f),
                         fontWeight = FontWeight.SemiBold,
                         style = AppTextStyles.bodySmall,
                         maxLines = 1,

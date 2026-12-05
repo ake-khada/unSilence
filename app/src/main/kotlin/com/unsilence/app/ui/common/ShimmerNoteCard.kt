@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.common
 
+import androidx.compose.runtime.remember
+import com.unsilence.app.ui.theme.AppColors
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -25,28 +27,28 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
-import com.unsilence.app.ui.theme.Surface1
-import com.unsilence.app.ui.theme.Surface2
 
-private val ShimmerDark = Surface1
-private val ShimmerLight = Surface2
-private val ShimmerColors = listOf(ShimmerDark, ShimmerLight, ShimmerDark)
+
 
 /** Draws the animated shimmer gradient at draw time — reading [offset] inside
  *  the draw lambda keeps the per-frame animation out of composition. */
-private fun Modifier.shimmerBackground(offset: () -> Float): Modifier = drawBehind {
-    val x = offset()
-    drawRect(
-        Brush.linearGradient(
-            colors = ShimmerColors,
-            start = Offset(x, 0f),
-            end = Offset(x + 300f, 0f),
-        ),
-    )
+@Composable
+private fun Modifier.shimmerBackground(offset: () -> Float): Modifier {
+    val palette = AppColors
+    val colors = remember(palette) { listOf(palette.surface1, palette.surface2, palette.surface1) }
+    return drawBehind {
+        val x = offset()
+        drawRect(
+            Brush.linearGradient(
+                colors = colors,
+                start = Offset(x, 0f),
+                end = Offset(x + 300f, 0f),
+            ),
+        )
+    }
 }
 
 @Composable

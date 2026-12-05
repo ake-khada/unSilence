@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
@@ -450,7 +451,7 @@ internal fun EventZapButton(
     val baseTint = if (!enabled) ActionTint.copy(alpha = 0.38f)
         else if (hasZapped) Zap else ActionTint
     val tint = if (flashAlpha.value > 0f) {
-        lerp(baseTint, Color.White, flashAlpha.value)
+        lerp(baseTint, TextPrimary, flashAlpha.value)
     } else baseTint
 
     Box(contentAlignment = Alignment.Center) {

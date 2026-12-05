@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.markdown
 
+import com.unsilence.app.ui.theme.AppPalette
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.shared.AutomaticMediaGate
@@ -82,7 +85,7 @@ internal fun MarkdownContent(
         verticalArrangement = Arrangement.spacedBy(Spacing.medium),
     ) {
         blocks.forEach { block ->
-            MdBlockView(block, textColor = Color.White, onHashtagClick = onHashtagClick)
+            MdBlockView(block, textColor = TextPrimary, onHashtagClick = onHashtagClick)
         }
     }
 }
@@ -103,7 +106,7 @@ private fun MdBlockView(
             }
             InlineMd(
                 inlines       = block.inlines,
-                textColor     = Color.White,
+                textColor     = TextPrimary,
                 fontSize      = size,
                 lineHeight    = line,
                 fontWeight    = FontWeight.Bold,
@@ -215,8 +218,9 @@ private fun InlineMd(
     onHashtagClick: (String) -> Unit,
     fontWeight: FontWeight? = null,
 ) {
-    val text = remember(inlines, onHashtagClick) {
-        buildAnnotatedString { appendMdInlines(inlines, onHashtagClick) }
+    val colors = AppColors
+    val text = remember(colors, inlines, onHashtagClick) {
+        buildAnnotatedString { appendMdInlines(colors, inlines, onHashtagClick) }
     }
     Text(
         text       = text,
@@ -237,6 +241,7 @@ private fun InlineMd(
  * links — 0.7.3 doesn't resolve definitions) render as plain styled text.
  */
 internal fun AnnotatedString.Builder.appendMdInlines(
+    colors: AppPalette,
     inlines: List<MdInline>,
     onHashtagClick: (String) -> Unit,
 ) {
@@ -244,24 +249,24 @@ internal fun AnnotatedString.Builder.appendMdInlines(
         when (inline) {
             is MdInline.Text -> append(inline.text)
             is MdInline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) {
-                appendMdInlines(inline.children, onHashtagClick)
+                appendMdInlines(colors, inline.children, onHashtagClick)
             }
             is MdInline.Emphasis -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) {
-                appendMdInlines(inline.children, onHashtagClick)
+                appendMdInlines(colors, inline.children, onHashtagClick)
             }
             is MdInline.Strikethrough -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) {
-                appendMdInlines(inline.children, onHashtagClick)
+                appendMdInlines(colors, inline.children, onHashtagClick)
             }
             is MdInline.Code -> withStyle(
-                SpanStyle(fontFamily = FontFamily.Monospace, background = Surface2),
+                SpanStyle(fontFamily = FontFamily.Monospace, background = colors.surface2),
             ) {
                 append(inline.text)
             }
             is MdInline.Link -> {
                 val label = flattenMdInlines(inline.children).ifEmpty { inline.url }
-                if (inline.url.isBlank()) append(label) else appendLinkSpan(inline.url, label)
+                if (inline.url.isBlank()) append(label) else appendLinkSpan(colors, inline.url, label)
             }
-            is MdInline.Hashtag -> appendHashtagSpan(inline.tag, onHashtagClick)
+            is MdInline.Hashtag -> appendHashtagSpan(colors, inline.tag, onHashtagClick)
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppPalette
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -7,7 +8,6 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
-import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BrandDeep
 
 /**
@@ -27,7 +27,7 @@ import com.unsilence.app.ui.theme.BrandDeep
  * authored address claims disclose a different destination origin. Rejected links
  * remain plain text; accepted [LinkAnnotation.Url] destinations stay untouched.
  */
-internal fun AnnotatedString.Builder.appendLinkSpan(url: String, text: String = url) {
+internal fun AnnotatedString.Builder.appendLinkSpan(colors: AppPalette, url: String, text: String = url) {
     val label = contentLinkLabel(url, text) ?: run {
         append(text)
         return
@@ -37,7 +37,7 @@ internal fun AnnotatedString.Builder.appendLinkSpan(url: String, text: String = 
             url = url,
             styles = TextLinkStyles(
                 style = SpanStyle(
-                    color          = BrandDeep,
+                    color          = colors.brandDeep,
                     // Second, non-color affordance so links aren't color-only.
                     fontWeight     = FontWeight.Medium,
                     textDecoration = TextDecoration.None,
@@ -50,13 +50,13 @@ internal fun AnnotatedString.Builder.appendLinkSpan(url: String, text: String = 
 }
 
 /** BrandDeep tappable `#tag`; [onTap] receives the bare tag (no `#`). */
-internal fun AnnotatedString.Builder.appendHashtagSpan(tag: String, onTap: (String) -> Unit) {
+internal fun AnnotatedString.Builder.appendHashtagSpan(colors: AppPalette, tag: String, onTap: (String) -> Unit) {
     withLink(
         LinkAnnotation.Clickable(
             tag = "hashtag:$tag",
             styles = TextLinkStyles(
                 style = SpanStyle(
-                    color          = BrandDeep,
+                    color          = colors.brandDeep,
                     // Second, non-color affordance so hashtags aren't color-only.
                     fontWeight     = FontWeight.Medium,
                     textDecoration = TextDecoration.None,
@@ -71,6 +71,7 @@ internal fun AnnotatedString.Builder.appendHashtagSpan(tag: String, onTap: (Stri
 
 /** Cyan medium-weight `@name` mention; [onTap] receives the pubkey hex. */
 internal fun AnnotatedString.Builder.appendMentionSpan(
+    colors: AppPalette,
     pubkeyHex: String,
     displayName: String,
     onTap: (String) -> Unit,
@@ -80,7 +81,7 @@ internal fun AnnotatedString.Builder.appendMentionSpan(
             tag = pubkeyHex,
             styles = TextLinkStyles(
                 style = SpanStyle(
-                    color          = Brand,
+                    color          = colors.brand,
                     fontWeight     = FontWeight.Medium,
                     textDecoration = TextDecoration.None,
                 ),

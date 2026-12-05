@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.search
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -76,7 +78,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -120,8 +121,6 @@ import com.unsilence.app.ui.shared.eventFeedItems
 import com.unsilence.app.ui.shared.pollActionCallbacks
 import com.unsilence.app.data.relay.ImpersonationRisk
 import com.unsilence.app.ui.navigation.DeepLinkTarget
-import com.unsilence.app.ui.theme.Black
-import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BrandSoft
@@ -452,7 +451,7 @@ fun SearchScreen(
                             onShowControls()
                             viewModel.search(it)
                         },
-                        textStyle     = TextStyle(color = Color.White, fontSize = AppType.bodySmall),
+                        textStyle     = TextStyle(color = TextPrimary, fontSize = AppType.bodySmall),
                         cursorBrush   = SolidColor(Brand),
                         singleLine    = true,
                         modifier      = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(focusRequester)
@@ -498,12 +497,13 @@ fun SearchScreen(
 
                 // ── Underlined tab row (only visible with active search) ─────────────
                 if (state.hasSearched) {
+                    val colors = AppColors
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .drawBehind {
                                 drawLine(
-                                    color       = BorderFaint,
+                                    color       = colors.borderFaint,
                                     start       = Offset(0f, size.height),
                                     end         = Offset(size.width, size.height),
                                     strokeWidth = 1f,
@@ -519,7 +519,7 @@ fun SearchScreen(
                                     .drawBehind {
                                         if (isActive) {
                                             drawLine(
-                                                color       = Brand,
+                                                color       = colors.brand,
                                                 start       = Offset(0f, size.height),
                                                 end         = Offset(size.width, size.height),
                                                 strokeWidth = 2.dp.toPx(),
@@ -531,7 +531,7 @@ fun SearchScreen(
                             ) {
                                 Text(
                                     text       = label,
-                                    color      = if (isActive) Color.White else Text3,
+                                    color      = if (isActive) TextPrimary else Text3,
                                     style = AppTextStyles.footnote,
                                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                                 )
@@ -843,7 +843,7 @@ private fun SearchEntityResultRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = "Open note",
-                color = Color.White,
+                color = TextPrimary,
                 fontWeight = FontWeight.SemiBold,
                 style = AppTextStyles.body,
             )
@@ -908,7 +908,7 @@ private fun ProfileCard(
             ) {
                 Text(
                     text       = title,
-                    color      = Color.White,
+                    color      = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     style = AppTextStyles.body,
                     maxLines   = 1,
@@ -1186,7 +1186,7 @@ private fun HashtagPill(tag: String, count: Int, filled: Boolean, onClick: () ->
     ) {
         Text(
             text       = "#$tag",
-            color      = if (filled) Brand else Color.White,
+            color      = if (filled) Brand else TextPrimary,
             style = AppTextStyles.caption,
             fontWeight = if (filled) FontWeight.Medium else FontWeight.Normal,
         )
@@ -1237,7 +1237,7 @@ private fun TrendingUserRow(
             if (displayName != null) {
                 Text(
                     text       = displayName,
-                    color      = Color.White,
+                    color      = TextPrimary,
                     fontWeight = FontWeight.SemiBold,
                     style = AppTextStyles.body,
                     maxLines   = 1,

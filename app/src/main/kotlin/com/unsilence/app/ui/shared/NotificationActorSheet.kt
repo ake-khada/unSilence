@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,7 +30,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,7 +41,6 @@ import com.unsilence.app.data.memory.NotificationRow
 import com.unsilence.app.data.memory.ReactionContent
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.TextSecondary
@@ -78,7 +77,7 @@ fun NotificationActorSheet(
                     Spacer(Modifier.width(Spacing.small))
                     Text(
                         text = "${row.people} $verb",
-                        color = Color.White,
+                        color = TextPrimary,
                         style = AppTextStyles.subheading,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -93,7 +92,7 @@ fun NotificationActorSheet(
                         )
                     }
                 }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.1f))
+                HorizontalDivider(color = TextPrimary.copy(alpha = 0.1f))
 
                 AvatarLazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                     items(row.actors, key = { it.pubkey ?: "anon-${it.createdAt}" }) { actor ->
@@ -171,7 +170,7 @@ private fun ActorSheetRow(
         Text(
             text = label,
             modifier = Modifier.weight(1f),
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.bodyLarge,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

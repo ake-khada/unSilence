@@ -1,5 +1,10 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnMedia
+import com.unsilence.app.ui.theme.MediaDialogSystemBars
+import com.unsilence.app.ui.theme.MediaScrim
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.collectCardDataAsState
 
@@ -101,7 +106,7 @@ import java.util.concurrent.TimeUnit
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-internal val ActionTint = Text3
+internal val ActionTint: Color @Composable get() = Text3
 
 // Matches URLs ending in image extensions, or from known Nostr/Bluesky image hosts.
 internal val IMAGE_URL_REGEX = Regex(
@@ -365,7 +370,9 @@ internal fun NostrRichText(
         }
     }
 
+    val colors = AppColors
     val annotatedText = remember(
+        colors,
         content,
         kind,
         references,
@@ -392,10 +399,10 @@ internal fun NostrRichText(
                                 it.isNotBlank() && !looksLikeHexPubkey(it)
                             }
                             ?: npubFallback
-                        appendMentionSpan(pubkeyHex, displayName, onAuthorClick)
+                        appendMentionSpan(colors, pubkeyHex, displayName, onAuthorClick)
                     }
                     is NostrRichTextReference.Hashtag -> {
-                        appendHashtagSpan(reference.tag, onHashtagClick)
+                        appendHashtagSpan(colors, reference.tag, onHashtagClick)
                     }
                 }
 
@@ -495,7 +502,7 @@ internal fun ZapButton(
 
     val baseTint = if (hasZapped) Zap else ActionTint
     val tint = if (flashAlpha.value > 0f) {
-        lerp(baseTint, Color.White, flashAlpha.value)
+        lerp(baseTint, TextPrimary, flashAlpha.value)
     } else baseTint
 
     Box(contentAlignment = Alignment.Center) {
@@ -554,7 +561,8 @@ fun FullScreenVideoDialog(
         onDismissRequest = onDismiss,
         properties       = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+        MediaDialogSystemBars()
+        Box(modifier = Modifier.fillMaxSize().background(MediaScrim)) {
             val saveController = rememberMediaSaveController(SaveMediaKind.VIDEO)
             val resolvedVideoUrl = videoUrl
                 ?: exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
@@ -581,7 +589,7 @@ fun FullScreenVideoDialog(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.70f),
+                                MediaScrim.copy(alpha = 0.70f),
                                 Color.Transparent,
                             ),
                         ),
@@ -599,7 +607,7 @@ fun FullScreenVideoDialog(
                     Icon(
                         imageVector        = Icons.Filled.Close,
                         contentDescription = "Close",
-                        tint               = Color.White,
+                        tint               = OnMedia,
                     )
                 }
                 Spacer(Modifier.weight(1f))

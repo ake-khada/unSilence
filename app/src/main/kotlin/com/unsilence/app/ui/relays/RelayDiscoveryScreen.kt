@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -140,7 +142,7 @@ fun RelayDiscoveryScreen(
 
     val searching = query.isNotBlank()
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top bar ──────────────────────────────────────────────────────
             Box(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -149,7 +151,7 @@ fun RelayDiscoveryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // No back arrow — gesture-based dismiss (BackHandler), consistent with Settings.
-                    Text("Discover relays", color = Color.White, fontSize = 17.appSp, fontWeight = FontWeight.SemiBold)
+                    Text("Discover relays", color = TextPrimary, fontSize = 17.appSp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -235,7 +237,7 @@ private fun DiscoveryCard(e: RelayDirectoryEntry, isAdded: Boolean, onAdd: () ->
                 RelayIcon(e.icon, Modifier.size(34.dp))
                 Spacer(Modifier.width(Spacing.small))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(e.name ?: discoveryHost(e.url), color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(e.name ?: discoveryHost(e.url), color = TextPrimary, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(discoveryHost(e.url), color = Text3, fontSize = 11.5f.appSp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -305,7 +307,7 @@ private fun AddTargetSheet(
         Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = Spacing.medium)) {
             Text(
                 "Add $host to…",
-                color = Color.White, style = AppTextStyles.bodyLarge, fontWeight = FontWeight.SemiBold,
+                color = TextPrimary, style = AppTextStyles.bodyLarge, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = Spacing.large, vertical = Spacing.small),
             )
             // Default is My relays (read+write) — listed first.
@@ -322,7 +324,7 @@ private fun SheetRow(title: String, subtitle: String, onClick: () -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.large, vertical = 12.dp),
     ) {
-        Text(title, color = Color.White, style = AppTextStyles.bodyLarge, fontWeight = FontWeight.Medium)
+        Text(title, color = TextPrimary, style = AppTextStyles.bodyLarge, fontWeight = FontWeight.Medium)
         Text(subtitle, color = TextSecondary, fontSize = 12.5f.appSp)
     }
 }
@@ -348,7 +350,7 @@ private fun DiscoverySearchField(query: String, onQuery: (String) -> Unit) {
                 value = query,
                 onValueChange = onQuery,
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 14.appSp),
+                textStyle = TextStyle(color = TextPrimary, fontSize = 14.appSp),
                 cursorBrush = SolidColor(Brand),
                 modifier = Modifier.fillMaxWidth(),
             )

@@ -1,17 +1,16 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.DarkPalette
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import com.unsilence.app.data.model.markdown.MdInline
 import com.unsilence.app.ui.markdown.appendMdInlines
-import com.unsilence.app.ui.theme.Brand
-import com.unsilence.app.ui.theme.BrandDeep
 import org.junit.Assert.*
 import org.junit.Test
 
 class InlineSpansTest {
-    private fun note(url: String) = buildAnnotatedString { appendLinkSpan(url) }
+    private fun note(url: String) = buildAnnotatedString { appendLinkSpan(DarkPalette, url) }
 
     @Test fun `raw links keep entire host and port while shortening only displayed suffix`() {
         val host = "www.very-long-subdomain.example.com:8443"
@@ -66,14 +65,14 @@ class InlineSpansTest {
     @Test fun `notes and article raw links share quieter styling and authored labels stay intact`() {
         val url = "https://example.com/" + "long-path/".repeat(10)
         val raw = note(url)
-        val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(url)))), {}) }
+        val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(url)))), {}) }
         assertEquals(raw, article)
-        val named = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text("Read the guide")))), {}) }
+        val named = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text("Read the guide")))), {}) }
         assertEquals("Read the guide", named.text)
         for (text in listOf(raw, article, named)) {
             val link = text.getLinkAnnotations(0, text.length).single().item as LinkAnnotation.Url
             assertEquals(url, link.url)
-            assertEquals(BrandDeep, link.styles!!.style!!.color)
+            assertEquals(DarkPalette.brandDeep, link.styles!!.style!!.color)
             assertEquals(FontWeight.Medium, link.styles!!.style!!.fontWeight)
         }
     }
@@ -81,7 +80,7 @@ class InlineSpansTest {
     @Test fun `raw Unicode hosts display punycode with unchanged destination`() {
         val url = "https://аpple.com/" + "long-path/".repeat(10)
         val raw = note(url)
-        val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(url)))), {}) }
+        val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(url)))), {}) }
         assertTrue(raw.text.startsWith("xn--pple-43d.com/"))
         assertEquals(raw, article)
         assertEquals(url, (raw.getLinkAnnotations(0, raw.length).single().item as LinkAnnotation.Url).url)
@@ -90,7 +89,7 @@ class InlineSpansTest {
     @Test fun `domain claims embedded in prose disclose a differing origin once`() {
         val url = "https://evil.example/claim"
         for (label in listOf("Visit wallet.example now", "Read wallet.example and bank.example", "Open https://wallet.example:8443 safely")) {
-            val text = buildAnnotatedString { appendLinkSpan(url, label) }
+            val text = buildAnnotatedString { appendLinkSpan(DarkPalette, url, label) }
             assertEquals("$label (https://evil.example)", text.text)
             assertEquals(url, (text.getLinkAnnotations(0, text.length).single().item as LinkAnnotation.Url).url)
         }
@@ -102,7 +101,7 @@ class InlineSpansTest {
             "file:///tmp/test", "content://provider/item", "data:text/html,hello", "//example.com/path", "relative/path",
             "https:opaque", "https:///missing-host", "https://", "https://example.com:", "https://[bad::address]")) {
             val raw = note(url)
-            val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text("Read the guide")))), {}) }
+            val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text("Read the guide")))), {}) }
             assertEquals(url, raw.text)
             assertEquals("Read the guide", article.text)
             for (text in listOf(raw, article)) {
@@ -119,7 +118,7 @@ class InlineSpansTest {
             Triple("wallet.example:8443", "https://wallet.example:9443/", "https://wallet.example:9443"),
             Triple("https://apple.com", "https://аpple.com/login", "https://xn--pple-43d.com"),
         )) {
-            val text = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
+            val text = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
             assertEquals("$label ($origin)", text.text)
             assertEquals(url, (text.getLinkAnnotations(0, text.length).single().item as LinkAnnotation.Url).url)
         }
@@ -127,15 +126,15 @@ class InlineSpansTest {
 
     @Test fun `mentions hashtags and surrounding formatting keep their existing behavior`() {
         val text = buildAnnotatedString {
-            appendMentionSpan("author", "Alice", {})
+            appendMentionSpan(DarkPalette, "author", "Alice", {})
             append(" ")
-            appendHashtagSpan("topic", {})
+            appendHashtagSpan(DarkPalette, "topic", {})
         }
         val links = text.getLinkAnnotations(0, text.length)
-        assertEquals(Brand, links[0].item.styles!!.style!!.color)
-        assertEquals(BrandDeep, links[1].item.styles!!.style!!.color)
+        assertEquals(DarkPalette.brand, links[0].item.styles!!.style!!.color)
+        assertEquals(DarkPalette.brandDeep, links[1].item.styles!!.style!!.color)
         val url = "https://example.com/" + "very-long-path/".repeat(10)
-        val formatted = formatNoteText(buildAnnotatedString { append("**Read** "); appendLinkSpan(url) }, 1)
+        val formatted = formatNoteText(buildAnnotatedString { append("**Read** "); appendLinkSpan(DarkPalette, url) }, 1)
         assertTrue(formatted.text.startsWith("Read example.com/"))
         assertEquals(url, (formatted.getLinkAnnotations(0, formatted.length).single().item as LinkAnnotation.Url).url)
     }

@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppColors
 import com.unsilence.app.ui.theme.AppType
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -27,8 +28,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Surface1
-import com.unsilence.app.ui.theme.Surface2
 
 /**
  * Loading skeleton for a feed card — animated shimmer gradient.
@@ -50,7 +49,8 @@ fun ShimmerEventCard(modifier: Modifier = Modifier) {
     )
     // Animated color read happens INSIDE the draw lambda — reading `progress`
     // in composition recomposed the whole skeleton every animation frame.
-    val shimmer = Modifier.drawBehind { drawRect(lerp(Surface1, Surface2, progress)) }
+    val colors = AppColors
+    val shimmer = Modifier.drawBehind { drawRect(lerp(colors.surface1, colors.surface2, progress)) }
 
     Column(
         modifier = modifier

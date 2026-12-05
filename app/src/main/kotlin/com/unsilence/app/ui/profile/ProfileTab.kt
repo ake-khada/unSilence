@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
@@ -7,8 +9,6 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.TextSecondary
 
@@ -21,8 +21,8 @@ fun ProfileTabRow(
 ) {
     TabRow(
         selectedTabIndex = selectedTab.ordinal,
-        containerColor   = Black,
-        contentColor     = Color.White,
+        containerColor   = Background,
+        contentColor     = TextPrimary,
         indicator        = { tabPositions ->
             if (selectedTab.ordinal < tabPositions.size) {
                 TabRowDefaults.SecondaryIndicator(
@@ -43,7 +43,7 @@ fun ProfileTabRow(
                             ProfileTab.REPLIES  -> "Replies"
                             ProfileTab.LONGFORM -> "Longform"
                         },
-                        color = if (selectedTab == tab) Color.White else TextSecondary,
+                        color = if (selectedTab == tab) TextPrimary else TextSecondary,
                     )
                 },
             )

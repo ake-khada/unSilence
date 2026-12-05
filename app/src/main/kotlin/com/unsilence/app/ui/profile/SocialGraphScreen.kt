@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -77,7 +80,6 @@ import com.unsilence.app.data.relay.isDefaultWotProvider
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.feed.AvatarImage
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
@@ -111,13 +113,13 @@ fun SocialGraphScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Black)
+                    .background(Background)
                     .statusBarsPadding()
                     .height(Sizing.topBarHeight)
                     .padding(horizontal = Spacing.medium),
@@ -125,7 +127,7 @@ fun SocialGraphScreen(
             ) {
                 Text(
                     text = "Social graph",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -187,7 +189,7 @@ fun SocialGraphScreen(
             onDismissRequest = { confirmPublishProviderList = false },
             containerColor = Surface1,
             title = {
-                Text("Publish provider list", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Publish provider list", color = TextPrimary, fontWeight = FontWeight.SemiBold)
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
@@ -238,7 +240,7 @@ private fun PublishProviderListCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Publish provider list",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.Medium,
                 )
@@ -253,11 +255,11 @@ private fun PublishProviderListCard(
             Button(
                 onClick = onClick,
                 enabled = !state.publishingProviderList,
-                colors = ButtonDefaults.buttonColors(containerColor = Zap, contentColor = Black),
+                colors = ButtonDefaults.buttonColors(containerColor = Zap, contentColor = OnAccent),
             ) {
                 if (state.publishingProviderList) {
                     CircularProgressIndicator(
-                        color = Black,
+                        color = OnAccent,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(16.dp),
                     )
@@ -278,7 +280,7 @@ private fun FeedScoreModeCard(
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.small)) {
             Text(
                 text = "Feed scores",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 fontWeight = FontWeight.Medium,
             )
@@ -412,7 +414,7 @@ private fun ProviderIdentityRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = name,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -458,7 +460,7 @@ private fun ProviderOptionRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = providerOptionTitle(option.source),
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -511,7 +513,7 @@ private fun CustomProviderFields(
         }
         Button(
             onClick = onApply,
-            colors = ButtonDefaults.buttonColors(containerColor = Brand, contentColor = Black),
+            colors = ButtonDefaults.buttonColors(containerColor = Brand, contentColor = OnAccent),
             modifier = Modifier.align(Alignment.End),
         ) {
             Text("Use custom provider", style = AppTextStyles.bodySmall, fontWeight = FontWeight.SemiBold)
@@ -530,7 +532,7 @@ private fun SocialGraphTextField(
         onValueChange = onValueChange,
         label = { Text(label, color = TextSecondary) },
         singleLine = true,
-        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = AppType.bodySmall),
+        textStyle = androidx.compose.ui.text.TextStyle(color = TextPrimary, fontSize = AppType.bodySmall),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = Brand,
             unfocusedBorderColor = BorderSubtle,
@@ -569,7 +571,7 @@ private fun ProvenanceBanner(state: SocialGraphUiState) {
         Icon(Icons.Filled.Visibility, null, tint = Zap, modifier = Modifier.size(18.dp))
         Text(
             text = text,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.bodySmall,
             lineHeight = 17.appSp,
             modifier = Modifier.weight(1f),
@@ -650,6 +652,7 @@ private fun NeutralStanding(text: String) {
 
 @Composable
 private fun RankRing(rank: Int) {
+    val trackColor = BorderSubtle
     val color = wotTierColor(rank)
     Box(modifier = Modifier.size(78.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -657,7 +660,7 @@ private fun RankRing(rank: Int) {
             val inset = stroke / 2f
             val arcSize = Size(size.width - stroke, size.height - stroke)
             drawArc(
-                color = BorderSubtle,
+                color = trackColor,
                 startAngle = 0f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -676,7 +679,7 @@ private fun RankRing(rank: Int) {
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(rank.toString(), color = Color.White, fontSize = 23.appSp, fontWeight = FontWeight.Bold)
+            Text(rank.toString(), color = TextPrimary, fontSize = 23.appSp, fontWeight = FontWeight.Bold)
             Text("WoT", color = color, fontSize = 9.appSp, fontFamily = FontFamily.Monospace)
         }
     }
@@ -709,7 +712,7 @@ internal fun CoverageCard(
         }
         Text(
             text = "${state.coverage.scored} of ${state.coverage.total} follows scored",
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
@@ -816,6 +819,7 @@ private fun providerOptionTitle(source: WotProviderSource): String = when (sourc
     WotProviderSource.CUSTOM -> "Custom provider"
 }
 
+@Composable
 private fun wotTierColor(score: Int): Color = when {
     score >= 70 -> Mint
     score >= 40 -> Zap

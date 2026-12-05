@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.settings
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.foundation.background
@@ -56,7 +59,6 @@ import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.feed.ConnectWalletDialog
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Spacing
@@ -90,7 +92,7 @@ fun ZapSettingsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black)
+            .background(Background)
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState()),
@@ -105,7 +107,7 @@ fun ZapSettingsScreen(
         ) {
             Text(
                 "Zap settings",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.subheading,
                 fontWeight = FontWeight.Medium,
             )
@@ -141,7 +143,7 @@ fun ZapSettingsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = Spacing.medium)
                             .height(1.dp)
-                            .background(Color.White.copy(alpha = 0.04f)),
+                            .background(TextPrimary.copy(alpha = 0.04f)),
                     )
                 }
             }
@@ -182,7 +184,7 @@ fun ZapSettingsScreen(
         AlertDialog(
             onDismissRequest = { showConfirmDisconnect = false },
             containerColor = Surface1,
-            title = { Text("Disconnect wallet", color = Color.White) },
+            title = { Text("Disconnect wallet", color = TextPrimary) },
             text = { Text("One-tap zaps will stop working until you reconnect.", color = TextSecondary) },
             confirmButton = {
                 TextButton(enabled = !walletBusy, onClick = {
@@ -261,7 +263,7 @@ private fun WalletCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 if (connected) (label ?: "Connected") else "No wallet connected",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.bodySmall,
             )
             if (connected && balanceSats != null) {
@@ -355,13 +357,13 @@ private fun PresetRow(
                 messageText = v.take(140)
                 messageDirty = true
             },
-            textStyle = TextStyle(color = Color.White.copy(alpha = 0.78f), fontSize = AppType.bodySmall),
+            textStyle = TextStyle(color = TextPrimary.copy(alpha = 0.78f), fontSize = AppType.bodySmall),
             cursorBrush = SolidColor(Brand),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
             modifier = Modifier.weight(1f),
             decorationBox = { inner ->
                 if (messageText.isEmpty()) {
-                    Text("optional message", color = TextSecondary.copy(alpha = 0.5f), style = AppTextStyles.bodySmall)
+                    Text("optional message", color = AppColors.mutedHint, style = AppTextStyles.bodySmall)
                 }
                 inner()
             },
@@ -413,7 +415,7 @@ private fun PrivacyPill(
             )
             .border(
                 width = 1.dp,
-                color = if (selected) Brand else Color.White.copy(alpha = 0.08f),
+                color = if (selected) Brand else TextPrimary.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick)

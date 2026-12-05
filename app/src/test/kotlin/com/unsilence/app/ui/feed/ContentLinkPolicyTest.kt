@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.DarkPalette
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.buildAnnotatedString
 import com.unsilence.app.data.model.markdown.MdInline
@@ -11,7 +12,7 @@ class ContentLinkPolicyTest {
     @Test fun `only the six permitted schemes remain active with exact destinations`() {
         for (url in listOf("http://example.com", "HTTPS://example.com", "nostr:npub1example",
             "mailto:person@example.com", "lightning:lnurl1example", "bitcoin:bc1qexample")) {
-            val span = buildAnnotatedString { appendLinkSpan(url) }
+            val span = buildAnnotatedString { appendLinkSpan(DarkPalette, url) }
             val link = span.getLinkAnnotations(0, span.length).single().item as LinkAnnotation.Url
             assertEquals(url, link.url)
         }
@@ -23,7 +24,7 @@ class ContentLinkPolicyTest {
             "market://details", "file:///file", "content://provider/item", "data:text/plain,hello",
             "//example.com", "/relative", "relative/path", "", ":empty", "https:opaque", "https:", "nostr:")) {
             assertNull(url, contentLinkLabel(url))
-            val span = buildAnnotatedString { appendLinkSpan(url, "Read") }
+            val span = buildAnnotatedString { appendLinkSpan(DarkPalette, url, "Read") }
             assertEquals("Read", span.text)
             assertTrue(url, span.getLinkAnnotations(0, span.length).isEmpty())
             assertTrue(url, span.spanStyles.isEmpty())
@@ -39,7 +40,7 @@ class ContentLinkPolicyTest {
             "https://example.com\n.evil", " https://example.com", "https://example.com ", "https://127.1",
             "https://2130706433", "https://0x7f000001", "https://0177.0.0.1")) {
             assertNull(url, contentLinkLabel(url))
-            val span = buildAnnotatedString { appendLinkSpan(url) }
+            val span = buildAnnotatedString { appendLinkSpan(DarkPalette, url) }
             assertTrue(url, span.getLinkAnnotations(0, span.length).isEmpty())
         }
     }
@@ -103,8 +104,8 @@ class ContentLinkPolicyTest {
     @Test fun `authored web claims disclose allowed non-web schemes without changing targets`() {
         for (url in listOf("lightning:lnurl1example", "bitcoin:bc1qexample", "mailto:person@example.com", "nostr:npub1example")) {
             for (label in listOf("https://wallet.example", "Visit wallet.example now")) {
-                val shared = buildAnnotatedString { appendLinkSpan(url, label) }
-                val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
+                val shared = buildAnnotatedString { appendLinkSpan(DarkPalette, url, label) }
+                val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
                 assertEquals("$label (${url.substringBefore(':')}:)", shared.text)
                 assertEquals(shared, article)
                 assertEquals(url, (shared.getLinkAnnotations(0, shared.length).single().item as LinkAnnotation.Url).url)
@@ -117,15 +118,15 @@ class ContentLinkPolicyTest {
     @Test fun `email labels are not web claims for non-web destinations in notes and articles`() {
         for (url in listOf("mailto:person@example.com", "lightning:lnurl1example", "bitcoin:bc1qexample", "nostr:npub1example")) {
             for (label in listOf("person@example.com", "Email support@bank.example now", "first.last+help@bank.example")) {
-                val note = buildAnnotatedString { appendLinkSpan(url, label) }
-                val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
+                val note = buildAnnotatedString { appendLinkSpan(DarkPalette, url, label) }
+                val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
                 assertEquals(label, note.text)
                 assertEquals(note, article)
                 assertEquals(url, (note.getLinkAnnotations(0, note.length).single().item as LinkAnnotation.Url).url)
             }
             val label = "Email person@example.com or visit wallet.example"
-            val note = buildAnnotatedString { appendLinkSpan(url, label) }
-            val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
+            val note = buildAnnotatedString { appendLinkSpan(DarkPalette, url, label) }
+            val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
             assertEquals("$label (${url.substringBefore(':')}:)", note.text)
             assertEquals(note, article)
         }
@@ -137,8 +138,8 @@ class ContentLinkPolicyTest {
                 "https://evil.example" to "$label (https://evil.example)",
                 "https://bank.example" to label,
             )) {
-                val note = buildAnnotatedString { appendLinkSpan(url, label) }
-                val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
+                val note = buildAnnotatedString { appendLinkSpan(DarkPalette, url, label) }
+                val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
                 assertEquals(expected, note.text)
                 assertEquals(note, article)
                 assertEquals(url, (note.getLinkAnnotations(0, note.length).single().item as LinkAnnotation.Url).url)
@@ -153,8 +154,8 @@ class ContentLinkPolicyTest {
             "https:opaque" to "Read this", "nostrsigner:request" to "Verify",
             "mailto:person@example.com" to "Mail", "https://example.com" to "Read the guide",
         )) {
-            val shared = buildAnnotatedString { appendLinkSpan(url, label) }
-            val article = buildAnnotatedString { appendMdInlines(listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
+            val shared = buildAnnotatedString { appendLinkSpan(DarkPalette, url, label) }
+            val article = buildAnnotatedString { appendMdInlines(DarkPalette, listOf(MdInline.Link(url, listOf(MdInline.Text(label)))), {}) }
             assertEquals(shared, article)
             shared.getLinkAnnotations(0, shared.length).forEach { assertEquals(url, (it.item as LinkAnnotation.Url).url) }
         }

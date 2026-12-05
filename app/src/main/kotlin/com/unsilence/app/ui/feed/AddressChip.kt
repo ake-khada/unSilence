@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -28,13 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.model.Segment
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -117,7 +116,7 @@ internal fun AddressChip(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .border(1.dp, TextPrimary.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .clickable {
                 if (resolutionState == AddressResolutionState.RESOLVING) return@clickable
@@ -144,7 +143,7 @@ internal fun AddressChip(
                     text     = author?.displayName?.takeIf { it.isNotBlank() }
                         ?: author?.name?.takeIf { it.isNotBlank() && !looksLikeHexPubkey(it) }
                         ?: "${segment.author.take(6)}…${segment.author.takeLast(4)}",
-                    color    = Color.White.copy(alpha = 0.7f),
+                    color    = TextPrimary.copy(alpha = 0.7f),
                     fontWeight = FontWeight.SemiBold,
                     style = AppTextStyles.bodySmall,
                     maxLines = 1,
@@ -173,7 +172,7 @@ internal fun AddressChip(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text       = segment.dTag.replace("-", " "),
-                    color      = Color.White.copy(alpha = 0.7f),
+                    color      = TextPrimary.copy(alpha = 0.7f),
                     style = AppTextStyles.body,
                     lineHeight = 18.appSp,
                     maxLines   = 2,

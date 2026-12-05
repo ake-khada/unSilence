@@ -1,5 +1,10 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.Background
+import com.unsilence.app.ui.theme.DarkPalette
+import com.unsilence.app.ui.theme.AppPalette
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.BitcoinOrange
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import android.content.ClipData
@@ -51,12 +56,10 @@ import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
-import com.unsilence.app.ui.theme.Zap
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 import java.text.NumberFormat
 
-private val BitcoinOrange = Color(0xFFF7931A)
 
 private data class PaymentCardPresentation(
     val title: String,
@@ -75,7 +78,8 @@ internal fun PaymentTargetCard(
     val clipboard = LocalClipboard.current
     val uriHandler = LocalUriHandler.current
     val coroutineScope = rememberCoroutineScope()
-    val presentation = remember(target) { target.presentation() }
+    val colors = AppColors
+    val presentation = remember(target, colors) { target.presentation(colors) }
     val showNotice = LocalShowSnackbar.current
 
     val shape = RoundedCornerShape(12.dp)
@@ -134,7 +138,7 @@ internal fun PaymentTargetCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = Spacing.small)
-                .background(Color.Black.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
+                .background(Background.copy(alpha = 0.24f), RoundedCornerShape(6.dp))
                 .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
                 .padding(horizontal = Spacing.small, vertical = Spacing.micro),
         )
@@ -183,7 +187,7 @@ internal fun PaymentTargetCard(
     }
 }
 
-private fun PaymentTarget.presentation(): PaymentCardPresentation = when (this) {
+private fun PaymentTarget.presentation(colors: AppPalette): PaymentCardPresentation = when (this) {
     is PaymentTarget.LightningInvoice -> PaymentCardPresentation(
         title = "Lightning invoice",
         summary = listOfNotNull(
@@ -191,21 +195,21 @@ private fun PaymentTarget.presentation(): PaymentCardPresentation = when (this) 
             network.label(),
         ).joinToString(" · "),
         action = "Pay",
-        accent = Zap,
+        accent = colors.zap,
         icon = Icons.Filled.ElectricBolt,
     )
     is PaymentTarget.LightningAddress -> PaymentCardPresentation(
         title = "Lightning address",
         summary = domain,
         action = "Open wallet",
-        accent = Zap,
+        accent = colors.zap,
         icon = Icons.Filled.ElectricBolt,
     )
     is PaymentTarget.Lnurl -> PaymentCardPresentation(
         title = "LNURL",
         summary = host,
         action = "Open wallet",
-        accent = Zap,
+        accent = colors.zap,
         icon = Icons.Filled.ElectricBolt,
     )
     is PaymentTarget.Bitcoin -> PaymentCardPresentation(
@@ -216,7 +220,7 @@ private fun PaymentTarget.presentation(): PaymentCardPresentation = when (this) 
             format.label(),
         ).joinToString(" · "),
         action = "Open wallet",
-        accent = BitcoinOrange,
+        accent = if (colors === DarkPalette) BitcoinOrange else colors.zap,
         icon = Icons.Filled.CurrencyBitcoin,
     )
 }

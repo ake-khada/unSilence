@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
@@ -74,6 +75,7 @@ class TextSizeSurfacesTest {
         val surface = mutableStateOf(Surface.Feed)
         val stop = mutableStateOf(AppTextSize.Default)
         val systemFont = mutableFloatStateOf(1f)
+        val dark = mutableStateOf(true)
         try {
             keys.saveAmberLogin(owner)
             runBlocking { activity.relayPreferencesStore.ensureWotPrefsOwner(owner) }
@@ -91,7 +93,7 @@ class TextSizeSurfacesTest {
                 activity.setContent {
                     val system = LocalDensity.current
                     CompositionLocalProvider(LocalDensity provides Density(system.density, systemFont.floatValue)) {
-                        UnsilenceTheme(stop.value) {
+                        UnsilenceTheme(stop.value, dark = dark.value) {
                             SessionContent(owner) {
                                 Box(Modifier.width(320.dp)) {
                                     when (surface.value) {
@@ -102,7 +104,7 @@ class TextSizeSurfacesTest {
                                         Surface.Profile -> ProfileScreen(onArticleClick = {}, onOpenSettings = {}, onEditProfile = {})
                                         Surface.Article -> ArticleReaderScreen(parent, article, articleModel,
                                             onDismiss = {}, onComment = {}, onReply = {})
-                                        Surface.Settings -> SettingsScreen({}, {}, {}, {})
+                                        Surface.Settings -> SettingsScreen({}, {}, {}, {}, theme = com.unsilence.app.domain.model.AppTheme.Dark)
                                         Surface.Composer -> ComposeScreen(onDismiss = {}, initialDraft = draft)
                                     }
                                 }
@@ -112,23 +114,26 @@ class TextSizeSurfacesTest {
                 }
             }
 
-            val cases = AppTextSize.entries.map { it to 1f } + (AppTextSize.Larger to 2f)
+            val cases = AppTextSize.entries.map { Triple(it, 1f, true) } +
+                listOf(Triple(AppTextSize.Larger, 2f, true), Triple(AppTextSize.Default, 1f, false))
             for (page in Surface.entries) {
                 ui.runOnIdle { surface.value = page }
                 val matcher = if (page == Surface.Composer) hasSetTextAction() else hasText(page.sample)
                 ui.waitUntil(10_000) { ui.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
                 val sample = ui.onAllNodes(matcher, useUnmergedTree = true).onFirst()
                 var previousSize = 0f
-                for ((choice, androidFont) in cases) {
+                var darkTextLuminance = 0f
+                for ((choice, androidFont, darkMode) in cases) {
                     ui.runOnIdle {
                         stop.value = choice
                         systemFont.floatValue = androidFont
+                        dark.value = darkMode
                     }
                     sample.assertIsDisplayed()
                     if (page == Surface.Settings) {
                         ui.onNode(hasText("Size") and hasText("Text, icons and spacing") and hasText(choice.name))
                             .assertHasClickAction().assertIsDisplayed()
-                        ui.onNode(hasText("Theme") and hasText("App colors") and hasText("Dark")).assertHasNoClickAction()
+                        ui.onNode(hasText("Theme") and hasText("App colors") and hasText("Dark")).assertHasClickAction()
                         ui.onNode(hasText("Relays") and hasText("Where your notes are published & read")).assertHasClickAction()
                     }
                     val layouts = mutableListOf<TextLayoutResult>()
@@ -136,8 +141,13 @@ class TextSizeSurfacesTest {
                     val layout = layouts.single()
                     assertEquals("$page $choice text", page.sample, layout.layoutInput.text.text)
                     val font = layout.layoutInput.style.fontSize.value
-                    if (androidFont == 1f) assertTrue("$page $choice nominal sp $font", font > previousSize)
+                    if (darkMode && androidFont == 1f) assertTrue("$page $choice nominal sp $font", font > previousSize)
                     previousSize = font
+                    if (choice == AppTextSize.Default && androidFont == 1f) {
+                        val luminance = layout.layoutInput.style.color.luminance()
+                        if (darkMode) darkTextLuminance = luminance
+                        else assertTrue("$page content did not switch to darker ink", luminance < darkTextLuminance)
+                    }
                     assertFalse("$page $choice lines clipped", layout.didOverflowHeight)
                     assertTrue("$page $choice width", layout.size.width > 0)
                     assertTrue("$page $choice clipped by parent",

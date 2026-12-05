@@ -13,7 +13,8 @@ import com.unsilence.app.data.blossom.BlossomServersStore
 import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.relay.RelayPreferencesStore
 import com.unsilence.app.domain.model.AppTextSize
-import com.unsilence.app.ui.settings.TextSizePreference
+import com.unsilence.app.ui.settings.DevicePreference
+import com.unsilence.app.domain.model.AppTheme
 import com.unsilence.app.data.settings.SettingsStore
 import com.unsilence.app.data.wallet.NwcManager
 import com.unsilence.app.data.wallet.ZapPreferencesStore
@@ -56,22 +57,35 @@ class RootViewModel @Inject constructor(
     var logoutError by mutableStateOf<String?>(null)
         private set
 
-    private var appearance by mutableStateOf<TextSizePreference?>(null)
-    val textSize: AppTextSize get() = appearance?.selected ?: AppTextSize.Default
+    private var sizePreference by mutableStateOf<DevicePreference<AppTextSize>?>(null)
+    val textSize: AppTextSize get() = sizePreference?.selected ?: AppTextSize.Default
 
-    private val initialTextSize = viewModelScope.async {
+    private var themePreference by mutableStateOf<DevicePreference<AppTheme>?>(null)
+    val theme: AppTheme get() = themePreference?.selected ?: AppTheme.Dark
+
+    private val initialAppearance = viewModelScope.async {
         val stored = try {
             preferences.readTextSize()
         } catch (_: IOException) {
             AppTextSize.Default
         }
-        appearance = TextSizePreference(stored, viewModelScope, preferences::setTextSize)
+        sizePreference = DevicePreference(stored, viewModelScope, preferences::setTextSize)
+        val theme = try {
+            withContext(Dispatchers.IO) { preferences.readTheme() }
+        } catch (_: IOException) {
+            AppTheme.Dark
+        }
+        themePreference = DevicePreference(theme, viewModelScope, preferences::setTheme)
     }
 
     init { openIdentity(newLogin = false) }
 
+    fun setTheme(theme: AppTheme, onFailure: () -> Unit) {
+        themePreference?.select(theme, onFailure)
+    }
+
     fun setTextSize(size: AppTextSize, onFailure: () -> Unit) {
-        appearance?.select(size, onFailure)
+        sizePreference?.select(size, onFailure)
     }
 
     fun retryOpen() { if (!opening) openIdentity(newLogin = false) }
@@ -96,7 +110,7 @@ class RootViewModel @Inject constructor(
                 isLoggedIn = true
                 viewModelScope.launch(Dispatchers.IO) { bootstrapper.bootstrap(pubkey, initSession) }
             }
-            initialTextSize.await()
+            initialAppearance.await()
             opening = false
         }
     }

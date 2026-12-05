@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.notifications
 
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -49,8 +50,6 @@ import com.unsilence.app.ui.shared.EmbeddedEventCard
 import com.unsilence.app.ui.shared.FeedDivider
 import com.unsilence.app.ui.shared.MutedContentHiddenCard
 import com.unsilence.app.ui.shared.NotificationEventRow
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -171,7 +170,7 @@ fun NotificationsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         when {
             state.loading -> {

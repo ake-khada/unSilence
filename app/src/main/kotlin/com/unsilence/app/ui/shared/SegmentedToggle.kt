@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.TextPrimary
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +34,7 @@ internal fun <T> SegmentedToggle(
 ) {
     val shape = RoundedCornerShape(8.dp)
     Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.large).clip(shape)
-        .border(1.dp, Color.White.copy(alpha = 0.15f), shape)) {
+        .border(1.dp, TextPrimary.copy(alpha = 0.15f), shape)) {
         options.forEach { option ->
             val selected = option == current
             Box(Modifier.weight(1f)

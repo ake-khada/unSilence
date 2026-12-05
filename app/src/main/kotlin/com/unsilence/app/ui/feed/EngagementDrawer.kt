@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.DarkPalette
+import com.unsilence.app.ui.theme.MediaScrim
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.collectCardDataAsState
 
@@ -47,7 +49,6 @@ import com.unsilence.app.data.memory.ReactionInfo
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.ZapDetail
 import com.unsilence.app.data.memory.ZapAttribution
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
@@ -59,8 +60,8 @@ enum class EngagementSection { REPLIES, REPOSTS, REACTIONS, ZAPS }
 /** Dark gradient under sats labels in zap chips — hoisted so recompositions reuse one instance. */
 private val ZapChipGradientColors = listOf(
     Color.Transparent,
-    Color.Black.copy(alpha = 0.85f),
-    Color.Black.copy(alpha = 0.9f),
+    MediaScrim.copy(alpha = 0.85f),
+    MediaScrim.copy(alpha = 0.9f),
 )
 private val ZapChipGradient = Brush.verticalGradient(colors = ZapChipGradientColors)
 
@@ -401,7 +402,7 @@ private fun ZapChip(
         )
         Text(
             text = zap.sats.toCompactSats(),
-            color = Zap,
+            color = DarkPalette.zap,
             style = AppTextStyles.caption,
             fontWeight = FontWeight.Bold,
             maxLines = 1,

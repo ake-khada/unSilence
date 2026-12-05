@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,21 +51,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.unsilence.app.domain.model.AppTheme
 import com.unsilence.app.BuildConfig
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.drafts.DraftsViewModel
 import com.unsilence.app.ui.feed.AvatarImage
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Mint
@@ -75,7 +76,7 @@ import com.unsilence.app.ui.theme.Text4
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.appSp
 
-enum class SettingsPage { APPEARANCE, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
+enum class SettingsPage { APPEARANCE, THEME, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
 
 @Composable
 fun SettingsScreen(
@@ -83,6 +84,7 @@ fun SettingsScreen(
     onLogout: () -> Unit,
     onEditProfile: () -> Unit,
     onOpen: (SettingsPage) -> Unit,
+    theme: AppTheme,
     navigationOwnsBack: Boolean = false,
     viewModel: SettingsViewModel = hiltViewModel(
         key = "settings-${LocalAppSessionKey.current}",
@@ -98,7 +100,7 @@ fun SettingsScreen(
     val profile = remember(viewModel) { viewModel.ownProfile() }
     val onlineCount = remember(viewModel) { viewModel.onlineRelayCount() }
 
-    Box(modifier = Modifier.fillMaxSize().background(Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Background)) {
         Column(modifier = Modifier.fillMaxSize()) {
 
             // ── Title bar ── (gesture-dismissed; no back arrow) ─────────────────
@@ -112,7 +114,7 @@ fun SettingsScreen(
             ) {
                 Text(
                     text = "Settings",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontSize = 19.appSp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -147,7 +149,7 @@ fun SettingsScreen(
                             text = profile?.displayName?.takeIf { it.isNotBlank() }
                                 ?: profile?.name?.takeIf { it.isNotBlank() }
                                 ?: "Your profile",
-                            color = Color.White,
+                            color = TextPrimary,
                             style = AppTextStyles.body,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
@@ -167,7 +169,9 @@ fun SettingsScreen(
                 SettingsRow(Icons.Filled.TextFields, "Size", "Text, icons and spacing", value = AppType.size.name) {
                     onOpen(SettingsPage.APPEARANCE)
                 }
-                SettingsRow(Icons.Filled.DarkMode, "Theme", "App colors", value = "Dark")
+                SettingsRow(Icons.Filled.DarkMode, "Theme", "App colors", value = theme.name) {
+                    onOpen(SettingsPage.THEME)
+                }
 
                 // ── NETWORK ────────────────────────────────────────────────────
                 GroupLabel("Network")
@@ -250,12 +254,12 @@ private fun SettingsRow(
     description: String,
     badge: String? = null,
     value: String? = null,
-    onClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
+            .clickable(onClick = onClick)
             .heightIn(min = 48.dp)
             .padding(horizontal = AppType.card.relative(18.dp), vertical = AppType.card.relative(11.dp)),
         verticalAlignment = Alignment.CenterVertically,
@@ -267,11 +271,11 @@ private fun SettingsRow(
                 .background(Surface2),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(AppType.card.relative(16.dp)))
+            Icon(icon, null, tint = TextPrimary, modifier = Modifier.size(AppType.card.relative(16.dp)))
         }
         Spacer(Modifier.width(AppType.card.relative(14.dp)))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.Medium)
+            Text(title, color = TextPrimary, style = AppTextStyles.body, fontWeight = FontWeight.Medium)
             Text(description, color = Text3, fontSize = 11.5.appSp, modifier = Modifier.padding(top = 2.dp))
         }
         if (badge != null) {
@@ -293,9 +297,7 @@ private fun SettingsRow(
             Text(value, color = TextSecondary, style = AppTextStyles.footnote)
             Spacer(Modifier.width(AppType.card.inlineGap))
         }
-        if (onClick != null) {
-            Icon(Icons.Filled.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(AppType.card.relative(15.dp)))
-        }
+        Icon(Icons.Filled.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(AppType.card.relative(15.dp)))
     }
 }
 
@@ -307,7 +309,7 @@ private fun LogoutConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit) {
         sheetState = rememberModalBottomSheetState(),
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.large, vertical = Spacing.small)) {
-            Text("Log out?", color = Color.White, style = AppTextStyles.heading, fontWeight = FontWeight.SemiBold)
+            Text("Log out?", color = TextPrimary, style = AppTextStyles.heading, fontWeight = FontWeight.SemiBold)
             Text(
                 "You'll need your key to sign back in. Your notes stay on the relays.",
                 color = TextSecondary,
@@ -324,7 +326,7 @@ private fun LogoutConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit) {
                     .padding(vertical = 13.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
-                Text("Log out", color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
+                Text("Log out", color = OnAccent, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
             }
             Row(
                 modifier = Modifier

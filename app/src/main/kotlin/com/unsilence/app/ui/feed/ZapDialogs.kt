@@ -1,5 +1,9 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,7 +52,6 @@ import androidx.compose.ui.unit.dp
 import com.unsilence.app.data.wallet.ZapRequest
 import com.unsilence.app.ui.common.LocalZapPreferences
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Surface2
@@ -71,7 +74,7 @@ fun ConnectWalletDialog(
         onDismissRequest = onDismiss,
         containerColor   = SurfaceVariant,
         title = {
-            Text("Connect Wallet", color = Color.White, fontWeight = FontWeight.Bold)
+            Text("Connect Wallet", color = TextPrimary, fontWeight = FontWeight.Bold)
         },
         text = {
             Column {
@@ -84,11 +87,11 @@ fun ConnectWalletDialog(
                 BasicTextField(
                     value         = uri,
                     onValueChange = { uri = it },
-                    textStyle     = TextStyle(color = Color.White, fontSize = AppType.bodySmall),
+                    textStyle     = TextStyle(color = TextPrimary, fontSize = AppType.bodySmall),
                     cursorBrush   = SolidColor(Brand),
                     modifier      = Modifier
                         .fillMaxWidth()
-                        .background(Black, RoundedCornerShape(8.dp))
+                        .background(Background, RoundedCornerShape(8.dp))
                         .border(1.dp, Surface1, RoundedCornerShape(8.dp))
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     decorationBox = { inner ->
@@ -138,14 +141,14 @@ fun ZapAmountDialog(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Black,
+        containerColor = Background,
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp, bottom = 14.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .background(
-                        Color.White.copy(alpha = 0.22f),
+                        TextPrimary.copy(alpha = 0.22f),
                         RoundedCornerShape(2.dp),
                     ),
             )
@@ -160,7 +163,7 @@ fun ZapAmountDialog(
             // ── Title row ──────────────────────────────────────────────────
             Text(
                 "Zap",
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.subheading,
                 fontWeight = FontWeight.Medium,
             )
@@ -175,7 +178,7 @@ fun ZapAmountDialog(
                     val isSelected = selected == amount
                     Text(
                         text = formatPreset(amount),
-                        color = if (isSelected) Zap else Color.White.copy(alpha = 0.55f),
+                        color = if (isSelected) Zap else TextPrimary.copy(alpha = 0.55f),
                         style = AppTextStyles.footnote,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
@@ -211,14 +214,14 @@ fun ZapAmountDialog(
                 Icon(
                     Icons.Filled.Message,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.4f),
+                    tint = AppColors.mutedLabel,
                     modifier = Modifier.size(14.dp),
                 )
                 Spacer(Modifier.width(10.dp))
                 BasicTextField(
                     value = message,
                     onValueChange = { message = it.take(140) },
-                    textStyle = TextStyle(color = Color.White, fontSize = AppType.bodySmall),
+                    textStyle = TextStyle(color = TextPrimary, fontSize = AppType.bodySmall),
                     cursorBrush = SolidColor(Brand),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                     modifier = Modifier.weight(1f),
@@ -226,7 +229,7 @@ fun ZapAmountDialog(
                         if (message.isEmpty()) {
                             Text(
                                 "optional message",
-                                color = Color.White.copy(alpha = 0.4f),
+                                color = AppColors.mutedLabel,
                                 style = AppTextStyles.bodySmall,
                             )
                         }
@@ -279,14 +282,14 @@ fun ZapAmountDialog(
                 Icon(
                     Icons.Filled.Bolt,
                     contentDescription = null,
-                    tint = Black,
+                    tint = OnAccent,
                     modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (isPrivate) "Zap ${formatPreset(selected)} sats privately"
                     else "Zap ${formatPreset(selected)} sats",
-                    color = Black,
+                    color = OnAccent,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.Medium,
                 )
@@ -303,7 +306,7 @@ private fun PrivacyPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val fg = if (selected) Brand else Color.White.copy(alpha = 0.5f)
+    val fg = if (selected) Brand else TextPrimary.copy(alpha = 0.5f)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -314,7 +317,7 @@ private fun PrivacyPill(
             )
             .border(
                 width = 1.dp,
-                color = if (selected) Brand else Color.White.copy(alpha = 0.08f),
+                color = if (selected) Brand else TextPrimary.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(10.dp),
             )
             .clickable(onClick = onClick)

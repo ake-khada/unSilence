@@ -83,7 +83,7 @@ class FeedLiveTailTest {
                     SessionContent(session) {
                         val vm: FeedViewModel = hiltViewModel(key = "feed-$session")
                         SideEffect { feed = vm }
-                        AppNavigation(owner, session, onLogout = {}, textSize = AppTextSize.Default, onTextSizeChange = {})
+                        AppNavigation(owner, session, onLogout = {}, theme = com.unsilence.app.domain.model.AppTheme.Dark, onThemeChange = {}, textSize = AppTextSize.Default, onTextSizeChange = {})
                     }
                 }
             }

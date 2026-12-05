@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.settings
 
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.animation.AnimatedVisibility
@@ -51,7 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -67,7 +69,6 @@ import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.feed.EmojiPickerSheet
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.BrandSoft
 import com.unsilence.app.ui.theme.Sizing
@@ -106,14 +107,14 @@ fun CustomEmojisScreen(onDismiss: () -> Unit, navigationOwnsBack: Boolean = fals
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top bar ─────────────────────────────────────────────────────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Black)
+                    .background(Background)
                     .statusBarsPadding()
                     .height(Sizing.topBarHeight)
                     .padding(horizontal = Spacing.medium),
@@ -121,7 +122,7 @@ fun CustomEmojisScreen(onDismiss: () -> Unit, navigationOwnsBack: Boolean = fals
             ) {
                 Text(
                     text = "Custom Emojis",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -270,8 +271,8 @@ private fun PasteBar(
                 },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
                     cursorColor = BrandDeep,
                     focusedBorderColor = BrandDeep,
                     unfocusedBorderColor = Text3.copy(alpha = 0.3f),
@@ -289,9 +290,9 @@ private fun PasteBar(
                 enabled = text.isNotBlank() && pasteState !is PasteState.Resolving,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = BrandDeep,
-                    contentColor = Color.White,
+                    contentColor = OnAccent,
                     disabledContainerColor = BrandDeep.copy(alpha = 0.38f),
-                    disabledContentColor = Color.White.copy(alpha = 0.38f),
+                    disabledContentColor = TextPrimary.copy(alpha = 0.38f),
                 ),
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = Spacing.medium, vertical = Spacing.small),
@@ -390,7 +391,7 @@ private fun SubscribedSetCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = row.title ?: row.dTag,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -455,7 +456,7 @@ private fun DiscoverSetCard(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = row.title,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -516,7 +517,7 @@ private fun SectionHeader(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = title,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.subheading,
                 fontWeight = FontWeight.SemiBold,
             )

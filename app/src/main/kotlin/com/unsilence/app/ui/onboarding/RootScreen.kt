@@ -13,7 +13,11 @@ import kotlinx.coroutines.flow.Flow
 import com.unsilence.app.ui.navigation.AppNavigation
 
 @Composable
-internal fun RootScreen(activityNotices: Flow<ActivityNotice>, viewModel: RootViewModel = hiltViewModel()) {
+internal fun RootScreen(
+    activityNotices: Flow<ActivityNotice>,
+    viewModel: RootViewModel = hiltViewModel(),
+    onMediaBackdropChange: (Boolean) -> Unit = {},
+) {
     if (viewModel.opening) {
         LoadingScreen()
         return
@@ -39,6 +43,11 @@ internal fun RootScreen(activityNotices: Flow<ActivityNotice>, viewModel: RootVi
                     sessionKey = requireNotNull(sessionKey),
                     onLogout = viewModel::logout,
                     textSize = viewModel.textSize,
+                    onMediaBackdropChange = onMediaBackdropChange,
+                    theme = viewModel.theme,
+                    onThemeChange = { theme ->
+                        viewModel.setTheme(theme) { notice("Couldn’t save theme. Try again.") }
+                    },
                     onTextSizeChange = { size ->
                         viewModel.setTextSize(size) { notice("Couldn’t save interface size. Try again.") }
                     },

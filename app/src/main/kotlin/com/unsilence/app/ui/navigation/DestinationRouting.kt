@@ -11,6 +11,7 @@ internal fun articleDestination(row: FeedRow, focusedCommentId: String? = null) 
     )
 
 internal fun settingsDestination(page: SettingsPage): AppDestination = when (page) {
+    SettingsPage.THEME -> AppDestination.Theme
     SettingsPage.APPEARANCE -> AppDestination.Appearance
     SettingsPage.RELAYS -> AppDestination.RelaySettings
     SettingsPage.MEDIA_DATA -> AppDestination.MediaData

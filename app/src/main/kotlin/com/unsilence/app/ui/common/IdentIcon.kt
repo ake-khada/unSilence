@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.common
 
+import com.unsilence.app.ui.theme.DarkPalette
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -9,7 +10,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import com.unsilence.app.ui.theme.SurfaceVariant
 
 /**
  * Pubkey-derived identicon — Compose Canvas implementation.
@@ -28,7 +28,7 @@ fun IdentIcon(
 
     Canvas(modifier = modifier.clip(CircleShape)) {
         // Background fill (AMOLED black)
-        drawRect(SurfaceVariant)
+        drawRect(DarkPalette.surfaceVariant)
 
         val cellW = size.width  / GRID_SIZE
         val cellH = size.height / GRID_SIZE

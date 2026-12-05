@@ -3,6 +3,7 @@ package com.unsilence.app.ui.theme
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,7 +11,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -112,38 +112,53 @@ object Sizing {
     val mediaCornerRadius = 8.dp
 }
 
-private val UnsilenceColorScheme = darkColorScheme(
-    primary          = Brand,
-    onPrimary        = Black,
-    primaryContainer = BrandDeep,
-    secondary        = BrandDeep,
-    onSecondary      = Black,
-    background       = Black,
-    onBackground     = White,
-    surface          = Surface1,
-    onSurface        = White,
-    surfaceVariant   = SurfaceVariant,
-    onSurfaceVariant = TextSecondary,
+private val DarkScheme = darkColorScheme(
+    primary          = DarkPalette.brand,
+    onPrimary        = DarkPalette.background,
+    primaryContainer = DarkPalette.brandDeep,
+    secondary        = DarkPalette.brandDeep,
+    onSecondary      = DarkPalette.background,
+    background       = DarkPalette.background,
+    onBackground     = DarkPalette.textPrimary,
+    surface          = DarkPalette.surface1,
+    onSurface        = DarkPalette.textPrimary,
+    surfaceVariant   = DarkPalette.surfaceVariant,
+    onSurfaceVariant = DarkPalette.textSecondary,
     // Map M3 container roles to our depth tokens so stock components (dialogs,
     // bottom sheets, menus, cards) render deliberate near-black depth instead of
     // M3's default gray baseline — and aren't accidental pure black either.
-    surfaceContainerLowest  = Surface0,
-    surfaceContainerLow     = Surface1,
-    surfaceContainer        = Surface1,
-    surfaceContainerHigh    = Surface2,
-    surfaceContainerHighest = BgElev3,
-    surfaceDim              = Black,
-    surfaceBright           = Surface2,
-    error            = Error,
+    surfaceContainerLowest  = DarkPalette.background,
+    surfaceContainerLow     = DarkPalette.surface1,
+    surfaceContainer        = DarkPalette.surface1,
+    surfaceContainerHigh    = DarkPalette.surface2,
+    surfaceContainerHighest = DarkPalette.bgElev3,
+    surfaceDim              = DarkPalette.background,
+    surfaceBright           = DarkPalette.surface2,
+    error            = DarkPalette.error,
+)
+
+private val LightScheme = lightColorScheme(
+    primary = LightPalette.brand, onPrimary = LightPalette.onAccent,
+    primaryContainer = LightPalette.brandDeep, onPrimaryContainer = LightPalette.onAccent,
+    secondary = LightPalette.brandDeep, onSecondary = LightPalette.onAccent,
+    background = LightPalette.background, onBackground = LightPalette.textPrimary,
+    surface = LightPalette.surface1, onSurface = LightPalette.textPrimary,
+    surfaceVariant = LightPalette.surfaceVariant, onSurfaceVariant = LightPalette.textSecondary,
+    surfaceContainerLowest = LightPalette.background, surfaceContainerLow = LightPalette.surface1,
+    surfaceContainer = LightPalette.surface1, surfaceContainerHigh = LightPalette.surface2,
+    surfaceContainerHighest = LightPalette.bgElev3, surfaceDim = LightPalette.background,
+    surfaceBright = LightPalette.surface2, error = LightPalette.error,
+    errorContainer = LightPalette.errorContainer, onErrorContainer = LightPalette.textPrimary,
+    surfaceTint = LightPalette.brand,
 )
 
 @Composable
-fun UnsilenceTheme(textSize: AppTextSize = AppTextSize.Default, content: @Composable () -> Unit) {
+fun UnsilenceTheme(textSize: AppTextSize = AppTextSize.Default, dark: Boolean = true, content: @Composable () -> Unit) {
     val type = remember(textSize) {
         if (textSize == AppTextSize.Default) DefaultType else TypeScale(textSize)
     }
-    CompositionLocalProvider(LocalTypeScale provides type) {
-        MaterialTheme(colorScheme = UnsilenceColorScheme, typography = type.material) {
+    CompositionLocalProvider(LocalTypeScale provides type, LocalPalette provides if (dark) DarkPalette else LightPalette) {
+        MaterialTheme(colorScheme = if (dark) DarkScheme else LightScheme, typography = type.material) {
             CompositionLocalProvider(LocalIndication provides PressTint, content = content)
         }
     }

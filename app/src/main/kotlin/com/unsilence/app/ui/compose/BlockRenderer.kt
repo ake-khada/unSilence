@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.compose
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.DarkPalette
+import com.unsilence.app.ui.theme.MediaScrim
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -112,7 +115,7 @@ fun TextBlock(
         }
     }
 
-    val inputStyle = AppTextStyles.bodyLarge.copy(color = Color.White.copy(alpha = 0.95f))
+    val inputStyle = AppTextStyles.bodyLarge.copy(color = TextPrimary.copy(alpha = 0.95f))
 
     BasicTextField(
         value = textValue,
@@ -168,7 +171,7 @@ fun AttachmentBlock(
                 modifier = Modifier
                     .size(60.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.Black.copy(alpha = 0.4f)),
+                    .background(MediaScrim.copy(alpha = 0.4f)),
                 contentAlignment = Alignment.Center,
             ) {
                 AsyncImage(
@@ -182,20 +185,20 @@ fun AttachmentBlock(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.35f)),
+                                .background(MediaScrim.copy(alpha = 0.35f)),
                         )
                     }
                     is AttachmentState.Failed -> {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.5f)),
+                                .background(MediaScrim.copy(alpha = 0.5f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.ErrorOutline,
                                 contentDescription = null,
-                                tint = Like,
+                                tint = DarkPalette.like,
                                 modifier = Modifier.size(22.dp),
                             )
                         }
@@ -215,7 +218,7 @@ fun AttachmentBlock(
                 ) {
                     Text(
                         text = state.displayName,
-                        color = Color.White.copy(alpha = 0.95f),
+                        color = TextPrimary.copy(alpha = 0.95f),
                         style = AppTextStyles.bodySmall,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
@@ -304,13 +307,13 @@ fun AttachmentBlock(
                                 progress = { state.progressPercent / 100f },
                                 modifier = progressModifier,
                                 color = BrandDeep,
-                                trackColor = Color.White.copy(alpha = 0.08f),
+                                trackColor = TextPrimary.copy(alpha = 0.08f),
                             )
                         } else {
                             LinearProgressIndicator(
                                 modifier = progressModifier,
                                 color = BrandDeep,
-                                trackColor = Color.White.copy(alpha = 0.08f),
+                                trackColor = TextPrimary.copy(alpha = 0.08f),
                             )
                         }
                     }
@@ -432,7 +435,7 @@ private fun QualityPills(
                     .border(
                         width = 1.dp,
                         color = if (isSelected) BrandDeep.copy(alpha = alpha)
-                                else Color.White.copy(alpha = 0.12f * alpha),
+                                else TextPrimary.copy(alpha = 0.12f * alpha),
                         shape = RoundedCornerShape(999.dp),
                     )
                     .then(if (enabled) Modifier.clickable { onSelect(quality) } else Modifier)

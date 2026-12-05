@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.OnMedia
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import android.Manifest
 import android.content.Context
@@ -20,7 +21,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -103,7 +103,7 @@ internal fun MediaDownloadButton(
     ) {
         if (isSaving) {
             CircularProgressIndicator(
-                color = Color.White,
+                color = OnMedia,
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(20.dp),
             )
@@ -111,7 +111,7 @@ internal fun MediaDownloadButton(
             Icon(
                 imageVector = Icons.Filled.Download,
                 contentDescription = "Save to gallery",
-                tint = Color.White,
+                tint = OnMedia,
             )
         }
     }

@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.OnAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -16,7 +17,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
 import kotlinx.coroutines.flow.StateFlow
@@ -42,7 +42,7 @@ internal fun PendingPostsPill(
     ) {
         Text(
             text = "$count new ↑",
-            color = Black,
+            color = OnAccent,
             modifier = Modifier
                 .background(Brand, RoundedCornerShape(20.dp))
                 .padding(horizontal = Spacing.large, vertical = Spacing.small),

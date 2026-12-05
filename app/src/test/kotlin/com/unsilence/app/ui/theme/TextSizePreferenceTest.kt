@@ -1,7 +1,7 @@
 package com.unsilence.app.ui.theme
 
 import com.unsilence.app.domain.model.AppTextSize
-import com.unsilence.app.ui.settings.TextSizePreference
+import com.unsilence.app.ui.settings.DevicePreference
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,7 +16,7 @@ class TextSizePreferenceTest {
         val first = CompletableDeferred<Unit>()
         val writes = mutableListOf<AppTextSize>()
         var notices = 0
-        val preference = TextSizePreference(AppTextSize.Default, this) { size ->
+        val preference = DevicePreference(AppTextSize.Default, this) { size ->
             writes += size
             if (size == AppTextSize.Smaller) {
                 first.await()

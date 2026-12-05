@@ -1,55 +1,156 @@
 package com.unsilence.app.ui.theme
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// ── Brand + accents ─────────────────────────────────────────────────────
-val Brand     = Color(0xFF00E5FF)
-val BrandDeep = Color(0xFF00B8D4)
-val BrandSoft = Brand.copy(alpha = 0.14f)   // chips, hover wash
-val BrandGlow = Brand.copy(alpha = 0.32f)   // shadows
+@Immutable
+internal class AppPalette(
+    val background: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val text3: Color,
+    val text4: Color,
+    val mutedLabel: Color,
+    val mutedHint: Color,
+    val surfaceVariant: Color,
+    val surface1: Color,
+    val surface2: Color,
+    val bgElev3: Color,
+    val brand: Color,
+    val brandDeep: Color,
+    val zap: Color,
+    val mint: Color,
+    val like: Color,
+    val warn: Color,
+    val error: Color,
+    val errorContainer: Color,
+    val onAccent: Color,
+) {
+    val brandSoft = brand.copy(alpha = 0.14f)
+    val brandGlow = brand.copy(alpha = 0.32f)
+    val borderFaint = textPrimary.copy(alpha = 0.05f)
+    val borderSubtle = textPrimary.copy(alpha = 0.08f)
+    val borderDefault = textPrimary.copy(alpha = 0.12f)
+    val divider = textPrimary.copy(alpha = 0.10f)
+    val press = textPrimary.copy(alpha = 0.08f)
+}
 
-// ── Neutrals ────────────────────────────────────────────────────────────
-val Black = Color(0xFF000000)
-val White = Color(0xFFFFFFFF)
-val TextSecondary = Color(0xFF888888)
-val SurfaceVariant = Color(0xFF080808)
-// Small text must remain readable on the app's black/surface backgrounds.
-// Text3 (#848484) is 5.62:1 on black and 4.93:1 on Surface2; Text4 (#808080)
-// is 5.32:1 and 4.67:1 respectively. Both clear WCAG AA's 4.5:1 threshold on
-// normal card/sheet surfaces. Hairlines use the dedicated Border* tokens below
-// instead of borrowing a text color.
-val Text3 = Color(0xFF848484)    // tertiary / metadata
-val Text4 = Color(0xFF808080)    // disabled / lowest-emphasis text
+internal val DarkPalette = AppPalette(
+    background = Color(0xFF000000),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFF888888),
+    text3 = Color(0xFF848484),
+    text4 = Color(0xFF808080),
+    mutedLabel = Color.White.copy(alpha = 0.4f),
+    mutedHint = Color(0xFF888888).copy(alpha = 0.5f),
+    surfaceVariant = Color(0xFF080808),
+    surface1 = Color(0xFF0A0A0A),
+    surface2 = Color(0xFF141414),
+    bgElev3 = Color(0xFF1E1E1E),
+    brand = Color(0xFF00E5FF),
+    brandDeep = Color(0xFF00B8D4),
+    zap = Color(0xFFFFAB00),
+    mint = Color(0xFF3DDC97),
+    like = Color(0xFFFF3870),
+    warn = Color(0xFFFF7849),
+    error = Color(0xFFCF6679),
+    errorContainer = Color(0xFF4A1F1F),
+    onAccent = Color(0xFF000000),
+)
 
-// ── Semantic ────────────────────────────────────────────────────────────
-val Zap  = Color(0xFFFFAB00)     // sats / warnings
-val Mint = Color(0xFF3DDC97)     // healthy / mutuals / success
-val Like = Color(0xFFFF3870)     // hearts / errors
-val Warn = Color(0xFFFF7849)
+internal val LightPalette = AppPalette(
+    background = Color(0xFFF6F7F6),
+    textPrimary = Color(0xFF17201E),
+    textSecondary = Color(0xFF4B5955),
+    text3 = Color(0xFF54615E),
+    text4 = Color(0xFF57635F),
+    mutedLabel = Color(0xFF57635F),
+    mutedHint = Color(0xFF57635F),
+    surfaceVariant = Color(0xFFEEF2F0),
+    surface1 = Color(0xFFFFFFFF),
+    surface2 = Color(0xFFE9EFEC),
+    bgElev3 = Color(0xFFDFE7E3),
+    brand = Color(0xFF006575),
+    brandDeep = Color(0xFF005564),
+    zap = Color(0xFF815100),
+    mint = Color(0xFF006742),
+    like = Color(0xFFAC1749),
+    warn = Color(0xFF974017),
+    error = Color(0xFF9F3147),
+    errorContainer = Color(0xFFFCE1E3),
+    onAccent = Color(0xFFFFFFFF),
+)
 
-// ── Surface depth system (AMOLED) ───────────────────────────────────────
-/** Screen backgrounds, nav bars — true black for AMOLED pixel-off. */
-val Surface0 = Color(0xFF000000)
-/** Cards, containers, input fields — barely visible lift. */
-val Surface1 = Color(0xFF0A0A0A)
-/** Elevated: modals, sheets, shimmer highlights — subtle depth. */
-val Surface2 = Color(0xFF141414)
-/** Deep-elevated: nested modals, stacked overlays. */
-val BgElev3 = Color(0xFF1E1E1E)
+internal val LocalPalette = staticCompositionLocalOf { DarkPalette }
+internal val AppColors: AppPalette
+    @Composable @ReadOnlyComposable get() = LocalPalette.current
 
-// ── Borders ─────────────────────────────────────────────────────────────
-val BorderFaint   = Color(0x0DFFFFFF)   // ~5% white — hairline separators
-val BorderSubtle  = Color(0x14FFFFFF)   // ~8% white — input outlines at rest
-val BorderDefault = Color(0x1FFFFFFF)   // ~12% white — focused inputs, outlined buttons
-val DividerColor = White.copy(alpha = 0.10f)
-val PressOverlay = White.copy(alpha = 0.08f)
-val Error = Color(0xFFCF6679)
-/** Dark error surface for transient media-save messages; white text stays legible. */
-val ErrorContainer = Color(0xFF4A1F1F)
+val Background: Color
+    @Composable @ReadOnlyComposable get() = AppColors.background
+val TextPrimary: Color
+    @Composable @ReadOnlyComposable get() = AppColors.textPrimary
+val TextSecondary: Color
+    @Composable @ReadOnlyComposable get() = AppColors.textSecondary
+val Text3: Color
+    @Composable @ReadOnlyComposable get() = AppColors.text3
+val Text4: Color
+    @Composable @ReadOnlyComposable get() = AppColors.text4
+val SurfaceVariant: Color
+    @Composable @ReadOnlyComposable get() = AppColors.surfaceVariant
+val Surface1: Color
+    @Composable @ReadOnlyComposable get() = AppColors.surface1
+val Surface2: Color
+    @Composable @ReadOnlyComposable get() = AppColors.surface2
+val BgElev3: Color
+    @Composable @ReadOnlyComposable get() = AppColors.bgElev3
+val Brand: Color
+    @Composable @ReadOnlyComposable get() = AppColors.brand
+val BrandDeep: Color
+    @Composable @ReadOnlyComposable get() = AppColors.brandDeep
+val Zap: Color
+    @Composable @ReadOnlyComposable get() = AppColors.zap
+val Mint: Color
+    @Composable @ReadOnlyComposable get() = AppColors.mint
+val Like: Color
+    @Composable @ReadOnlyComposable get() = AppColors.like
+val Warn: Color
+    @Composable @ReadOnlyComposable get() = AppColors.warn
+val Error: Color
+    @Composable @ReadOnlyComposable get() = AppColors.error
+val ErrorContainer: Color
+    @Composable @ReadOnlyComposable get() = AppColors.errorContainer
+val OnAccent: Color
+    @Composable @ReadOnlyComposable get() = AppColors.onAccent
+val BrandSoft: Color
+    @Composable @ReadOnlyComposable get() = AppColors.brandSoft
+val BrandGlow: Color
+    @Composable @ReadOnlyComposable get() = AppColors.brandGlow
+val BorderFaint: Color
+    @Composable @ReadOnlyComposable get() = AppColors.borderFaint
+val BorderSubtle: Color
+    @Composable @ReadOnlyComposable get() = AppColors.borderSubtle
+val BorderDefault: Color
+    @Composable @ReadOnlyComposable get() = AppColors.borderDefault
+val DividerColor: Color
+    @Composable @ReadOnlyComposable get() = AppColors.divider
+val Surface0: Color
+    @Composable @ReadOnlyComposable get() = AppColors.background
+val BgBase: Color
+    @Composable @ReadOnlyComposable get() = AppColors.background
+val BgElev1: Color
+    @Composable @ReadOnlyComposable get() = AppColors.surface1
+val BgElev2: Color
+    @Composable @ReadOnlyComposable get() = AppColors.surface2
+val Text1: Color
+    @Composable @ReadOnlyComposable get() = AppColors.textPrimary
+val Text2: Color
+    @Composable @ReadOnlyComposable get() = AppColors.textSecondary
 
-// ── Aliases (migration shims — old name → new token) ────────────────────
-val BgBase  = Black
-val BgElev1 = Surface1
-val BgElev2 = Surface2
-val Text1   = White
-val Text2   = TextSecondary
+// Intrinsic media and brand colors are independent of the reading surface.
+val OnMedia = Color.White
+val MediaScrim = Color.Black
+val MediaPlaceholderColor = Color(0xFF0A0A0A)
+val BitcoinOrange = Color(0xFFF7931A)

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.common.AvatarLazyColumn
 import com.unsilence.app.ui.common.ProvideAvatarViewport
 
@@ -61,7 +63,6 @@ import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.model.PollInfo
 import com.unsilence.app.ui.shared.PollActionCallbacks
 import com.unsilence.app.ui.shared.wotTierColor
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.SurfaceVariant
@@ -245,13 +246,13 @@ fun PollCard(
                         contentAlignment = Alignment.Center,
                     ) {
                         if (checked) {
-                            Icon(Icons.Filled.Check, null, tint = Color.Black, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Filled.Check, null, tint = OnAccent, modifier = Modifier.size(13.dp))
                         }
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = option.label,
-                        color = Color.White,
+                        color = TextPrimary,
                         style = AppTextStyles.body,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -335,7 +336,7 @@ fun PollCard(
                     shape = RoundedCornerShape(6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = BrandDeep,
-                        contentColor = Color.Black,
+                        contentColor = OnAccent,
                         disabledContainerColor = SurfaceVariant,
                         disabledContentColor = TextSecondary,
                     ),
@@ -387,7 +388,7 @@ private fun PollVotersSheet(
             Column(modifier = Modifier.padding(bottom = 24.dp)) {
                 Text(
                     text = "$totalVoters ${if (totalVoters == 1) "voter" else "voters"}",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
@@ -407,7 +408,7 @@ private fun PollVotersSheet(
                             ) {
                                 Text(
                                     text = group.optionLabel,
-                                    color = Color.White,
+                                    color = TextPrimary,
                                     style = AppTextStyles.body,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 2,
@@ -471,7 +472,7 @@ private fun PollVoterRow(
         Spacer(Modifier.width(10.dp))
         Text(
             text = label,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.body,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

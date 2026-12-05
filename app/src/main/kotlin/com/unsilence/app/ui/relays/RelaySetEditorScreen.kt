@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -47,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -62,7 +63,6 @@ import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.shared.EditorImageResult
 import com.unsilence.app.ui.shared.ResumedEffect
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
@@ -133,7 +133,7 @@ fun RelaySetEditorScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
@@ -145,11 +145,11 @@ fun RelaySetEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onDismiss, enabled = !saving) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = Color.White)
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel", tint = TextPrimary)
                 }
                 Text(
                     text = if (isEdit) "Edit Relay Set" else "New Relay Set",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -234,7 +234,7 @@ fun RelaySetEditorScreen(
                                 }
                                 if (uploadingImage) {
                                     Box(
-                                        modifier = Modifier.fillMaxSize().background(Black.copy(alpha = 0.55f)),
+                                        modifier = Modifier.fillMaxSize().background(Background.copy(alpha = 0.55f)),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         CircularProgressIndicator(
@@ -250,7 +250,7 @@ fun RelaySetEditorScreen(
                                 BasicTextField(
                                     value = image,
                                     onValueChange = { image = it },
-                                    textStyle = TextStyle(color = Color.White, fontSize = 13.appSp),
+                                    textStyle = TextStyle(color = TextPrimary, fontSize = 13.appSp),
                                     cursorBrush = SolidColor(Brand),
                                     singleLine = true,
                                     decorationBox = { inner ->
@@ -310,7 +310,7 @@ fun RelaySetEditorScreen(
                         BasicTextField(
                             value = newRelayUrl,
                             onValueChange = { newRelayUrl = it },
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.appSp),
+                            textStyle = TextStyle(color = TextPrimary, fontSize = 14.appSp),
                             cursorBrush = SolidColor(Brand),
                             singleLine = true,
                             decorationBox = { inner ->
@@ -355,7 +355,7 @@ fun RelaySetEditorScreen(
                     ) {
                         Text(
                             text = url,
-                            color = Color.White,
+                            color = TextPrimary,
                             style = AppTextStyles.bodySmall,
                             modifier = Modifier.weight(1f),
                         )
@@ -395,7 +395,7 @@ private fun RelaySetTextField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        textStyle = TextStyle(color = Color.White, fontSize = 15.appSp),
+        textStyle = TextStyle(color = TextPrimary, fontSize = 15.appSp),
         cursorBrush = SolidColor(Brand),
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,

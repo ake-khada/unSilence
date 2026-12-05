@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -42,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -58,7 +59,6 @@ import com.unsilence.app.ui.shared.EditorImageResult
 import com.unsilence.app.ui.shared.ResumedEffect
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.common.rememberFullWidthImageRequest
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Text3
@@ -198,7 +198,7 @@ fun EditProfileScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 
@@ -206,7 +206,7 @@ fun EditProfileScreen(
             Row(
                 modifier          = Modifier
                     .fillMaxWidth()
-                    .background(Black)
+                    .background(Background)
                     .statusBarsPadding()
                     .height(Sizing.topBarHeight)
                     .padding(horizontal = 4.dp),
@@ -308,7 +308,7 @@ fun EditProfileScreen(
                     }
                     if (uploadingAvatar) {
                         Box(
-                            modifier = Modifier.fillMaxSize().background(Black.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxSize().background(Background.copy(alpha = 0.5f)),
                             contentAlignment = Alignment.Center,
                         ) {
                             CircularProgressIndicator(
@@ -405,7 +405,7 @@ private fun ProfileField(
         BasicTextField(
             value         = value,
             onValueChange = onChange,
-            textStyle     = TextStyle(color = Color.White, fontSize = 15.appSp),
+            textStyle     = TextStyle(color = TextPrimary, fontSize = 15.appSp),
             cursorBrush   = SolidColor(Brand),
             singleLine    = !multiline,
             maxLines      = if (multiline) 6 else 1,

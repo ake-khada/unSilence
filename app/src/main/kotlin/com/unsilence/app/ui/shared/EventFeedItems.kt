@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,8 +44,6 @@ import com.unsilence.app.ui.feed.EventCardPresentation
 import com.unsilence.app.ui.feed.collectProfileAsState
 import com.unsilence.app.ui.feed.looksLikeHexPubkey
 import com.unsilence.app.ui.feed.buildReplyParentReference
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import kotlinx.coroutines.flow.Flow
@@ -279,7 +278,7 @@ internal fun EmbeddedEventCard(
             .padding(horizontal = 12.dp)
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = 0.08f),
+                color = TextPrimary.copy(alpha = 0.08f),
                 shape = RoundedCornerShape(12.dp),
             )
             .clip(RoundedCornerShape(12.dp))
@@ -303,7 +302,7 @@ internal fun EmbeddedEventCard(
                 text = effectiveAuthor?.displayName?.takeIf { it.isNotBlank() }
                     ?: effectiveAuthor?.name?.takeIf { it.isNotBlank() && !looksLikeHexPubkey(it) }
                     ?: "${displayPubkey.take(6)}…${displayPubkey.takeLast(4)}",
-                color = Color.White.copy(alpha = 0.7f),
+                color = TextPrimary.copy(alpha = 0.7f),
                 fontWeight = FontWeight.SemiBold,
                 style = AppTextStyles.bodySmall,
                 maxLines = 1,
@@ -316,7 +315,7 @@ internal fun EmbeddedEventCard(
                 lookup = lookup,
                 mode = surface.feedWotDisplayMode,
                 createdAt = displayCreatedAt.takeIf { surface.showTimestamps },
-                timestampColor = Color.White.copy(alpha = 0.4f),
+                timestampColor = AppColors.mutedLabel,
             )
         }
 

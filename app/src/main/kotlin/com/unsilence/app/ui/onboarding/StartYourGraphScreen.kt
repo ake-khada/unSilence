@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.onboarding
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -40,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,8 +53,6 @@ import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LineToWaveLoading
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.shared.WotInlineLabel
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
@@ -75,7 +75,7 @@ internal fun StartYourGraphScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black)
+            .background(Background)
     ) {
         Column(
             modifier = Modifier
@@ -91,7 +91,7 @@ internal fun StartYourGraphScreen(
             ) {
                 Text(
                     text = "Start your graph",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -151,9 +151,9 @@ internal fun StartYourGraphScreen(
                 shape = RoundedCornerShape(8.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Brand,
-                    contentColor = com.unsilence.app.ui.theme.Black,
+                    contentColor = OnAccent,
                     disabledContainerColor = Brand.copy(alpha = 0.45f),
-                    disabledContentColor = Color.Black.copy(alpha = 0.65f),
+                    disabledContentColor = OnAccent.copy(alpha = 0.65f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -180,7 +180,7 @@ private fun StartGraphPublishingOverlay() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black.copy(alpha = 0.96f))
+            .background(Background.copy(alpha = 0.96f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = androidx.compose.foundation.LocalIndication.current,
@@ -320,7 +320,7 @@ private fun FollowPackCard(
     ) {
         Text(
             text = pack.title,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.bodyLarge,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
@@ -383,7 +383,7 @@ private fun NotablePersonRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     text = displayName(person),
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -417,7 +417,7 @@ private fun GraphSwitch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         colors = SwitchDefaults.colors(
-            checkedThumbColor = Color.Black,
+            checkedThumbColor = OnAccent,
             checkedTrackColor = Brand,
             uncheckedThumbColor = TextSecondary,
             uncheckedTrackColor = Surface1,
@@ -437,8 +437,8 @@ private fun GraphAvatar(
         modifier = modifier
             .size(size.dp)
             .clip(CircleShape)
-            .background(Black)
-            .border(1.dp, Black, CircleShape),
+            .background(Background)
+            .border(1.dp, Background, CircleShape),
     ) {
         IdentIcon(pubkey = person.pubkey, modifier = Modifier.fillMaxSize())
         if (!person.user.picture.isNullOrBlank()) {

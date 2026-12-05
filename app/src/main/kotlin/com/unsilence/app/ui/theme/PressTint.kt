@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import kotlinx.coroutines.launch
@@ -21,7 +23,7 @@ internal object PressTint : IndicationNodeFactory {
     override fun hashCode() = 0x554e53
 }
 
-private class PressTintNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode {
+private class PressTintNode(private val source: InteractionSource) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
     private var active by mutableStateOf(false)
 
     override fun onAttach() {
@@ -48,6 +50,6 @@ private class PressTintNode(private val source: InteractionSource) : Modifier.No
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        if (active) drawRect(PressOverlay)
+        if (active) drawRect(currentValueOf(LocalPalette).press)
     }
 }

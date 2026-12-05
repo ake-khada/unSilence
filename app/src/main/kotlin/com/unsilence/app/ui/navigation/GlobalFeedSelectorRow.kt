@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.navigation
 
+import com.unsilence.app.ui.theme.TextPrimary
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -63,7 +64,7 @@ internal fun GlobalFeedSelectorRow(
             horizontalArrangement = Arrangement.spacedBy(Spacing.small),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Global", color = Color.White,
+            Text("Global", color = TextPrimary,
                 style = AppTextStyles.bodyLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 modifier = Modifier.weight(1f, fill = false))
@@ -104,7 +105,7 @@ internal fun GlobalFeedSelectorRow(
                 )
                 Text(
                     if (lens == GlobalFeedLens.TRUSTED) "Trusted" else "Raw",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.footnote,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f, fill = false),

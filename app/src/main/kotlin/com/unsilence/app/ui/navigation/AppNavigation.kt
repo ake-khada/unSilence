@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.navigation
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
@@ -75,9 +78,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
+import com.unsilence.app.domain.model.AppTheme
+import com.unsilence.app.ui.settings.ThemeSettingsScreen
 import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.ui.settings.AppearanceSettingsScreen
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -160,7 +166,6 @@ import com.unsilence.app.ui.common.LocalZapPreferences
 import com.unsilence.app.ui.settings.ZapSettingsViewModel
 import com.unsilence.app.domain.model.GlobalFeedLens
 import com.unsilence.app.domain.model.ShowType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Text3
@@ -170,7 +175,7 @@ import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.thread.ThreadScreen
 
-private val NavUnselected = Text3
+
 
 private data class NavTab(val icon: ImageVector, val contentDescription: String)
 
@@ -209,6 +214,9 @@ fun AppNavigation(
     ownPubkey: String,
     sessionKey: String,
     onLogout: () -> Unit,
+    onMediaBackdropChange: (Boolean) -> Unit = {},
+    theme: AppTheme,
+    onThemeChange: (AppTheme) -> Unit,
     textSize: AppTextSize,
     onTextSizeChange: (AppTextSize) -> Unit,
 ) {
@@ -330,6 +338,12 @@ fun AppNavigation(
     val navBarHeight    = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
 
     val immersiveVideoMode = selectedTab == 0 && currentFilter.isImmersiveVideoMode()
+    if (immersiveVideoMode && navigator.backStack.size == 1) {
+        DisposableEffect(Unit) {
+            onMediaBackdropChange(true)
+            onDispose { onMediaBackdropChange(false) }
+        }
+    }
     val topBarShown    = splashDone && barsVisible && selectedTab != 1 && selectedTab != 3 && !immersiveVideoMode
     val bottomBarShown = splashDone && barsVisible && !immersiveVideoMode
     val activeTopBarHeight = if (selectedTab == 0 || selectedTab == 2) Sizing.feedTopBarHeight else Sizing.topBarHeight
@@ -391,7 +405,7 @@ fun AppNavigation(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
 
         AppNavDisplay(navigator) { entry ->
@@ -486,7 +500,7 @@ fun AppNavigation(
                             .align(Alignment.TopStart)
                             .offset { IntOffset(0, topBarOffset.roundToPx()) }
                             .fillMaxWidth()
-                            .background(Black)
+                            .background(Background)
                             .statusBarsPadding()
                             .height(activeTopBarHeight),
                         contentAlignment = Alignment.Center,
@@ -544,7 +558,7 @@ fun AppNavigation(
                                 Icon(
                                     imageVector        = Icons.Outlined.EditNote,
                                     contentDescription = "New note",
-                                    tint               = Color.Black,
+                                    tint               = OnAccent,
                                     modifier           = Modifier.size(28.dp),
                                 )
                             }
@@ -559,7 +573,7 @@ fun AppNavigation(
                             .align(Alignment.BottomStart)
                             .offset { IntOffset(0, bottomBarOffset.roundToPx()) }
                             .fillMaxWidth(),
-                        color = Black,
+                        color = Background,
                     ) {
                         Row(
                             modifier = Modifier
@@ -601,7 +615,7 @@ fun AppNavigation(
                                                 modifier = Modifier
                                                     .size(iconSize)
                                                     .then(
-                                                        if (isSelected) Modifier.border(1.5.dp, Color.White, CircleShape)
+                                                        if (isSelected) Modifier.border(1.5.dp, TextPrimary, CircleShape)
                                                         else Modifier
                                                     )
                                                     .clip(CircleShape),
@@ -618,7 +632,7 @@ fun AppNavigation(
                                             Icon(
                                                 imageVector        = tab.icon,
                                                 contentDescription = tab.contentDescription,
-                                                tint               = if (isSelected) Color.White else NavUnselected,
+                                                tint               = if (isSelected) TextPrimary else Text3,
                                                 modifier           = Modifier.size(iconSize),
                                             )
                                         }
@@ -714,6 +728,7 @@ fun AppNavigation(
                     actions = noteActionsVm,
                 )
                 AppDestination.Settings -> com.unsilence.app.ui.profile.SettingsScreen(
+                    theme = theme,
                     onDismiss = navigator::pop,
                     onLogout = onLogout,
                     onEditProfile = { navigator.push(AppDestination.EditProfile) },
@@ -724,6 +739,7 @@ fun AppNavigation(
                     onDismiss = navigator::pop,
                     navigationOwnsBack = true,
                 )
+                AppDestination.Theme -> ThemeSettingsScreen(theme, onThemeChange)
                 AppDestination.Appearance -> AppearanceSettingsScreen(textSize, onTextSizeChange)
                 AppDestination.MediaData -> com.unsilence.app.ui.settings.MediaDataSettingsScreen(
                     onDismiss = navigator::pop,
@@ -1022,14 +1038,15 @@ internal fun FeedHeaderHairline(
                 ),
         )
         sweepStartState?.let { startState ->
+            val sweepColor = TextPrimary
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val segmentWidth = size.width * REFRESH_SWEEP_SEGMENT_FRACTION
                 val startX = size.width * startState.value
                 drawRect(
                     brush = Brush.horizontalGradient(
                         0f to Color.Transparent,
-                        0.45f to Color.White.copy(alpha = 0.18f),
-                        0.72f to Color.White.copy(alpha = 0.68f),
+                        0.45f to sweepColor.copy(alpha = 0.18f),
+                        0.72f to sweepColor.copy(alpha = 0.68f),
                         1f to Color.Transparent,
                         startX = startX,
                         endX = startX + segmentWidth,
@@ -1069,7 +1086,7 @@ private fun FeedFormatAction(
         modifier = Modifier
             .size(32.dp)
             .clip(CircleShape)
-            .background(if (filterActive) Brand.copy(alpha = 0.14f) else Black)
+            .background(if (filterActive) Brand.copy(alpha = 0.14f) else Background)
             .then(
                 if (filterActive) Modifier.border(1.dp, Brand.copy(alpha = 0.48f), CircleShape)
                 else Modifier,
@@ -1088,7 +1105,7 @@ private fun FeedFormatAction(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (filterActive) Brand else Color.White.copy(alpha = 0.68f),
+            tint = if (filterActive) Brand else TextPrimary.copy(alpha = 0.68f),
             modifier = Modifier.size(18.dp),
         )
     }
@@ -1136,7 +1153,7 @@ private fun FeedSelectorSheet(
         ) {
             Text(
                 text       = label,
-                color      = if (selected) Brand else com.unsilence.app.ui.theme.White,
+                color      = if (selected) Brand else TextPrimary,
                 style = AppTextStyles.bodyLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                 maxLines   = 1,
@@ -1267,7 +1284,7 @@ private fun FeedSelectorSheet(
         val setName = userSets.firstOrNull { it.dTag == dTag }?.title ?: dTag
         AlertDialog(
             onDismissRequest = { confirmDeleteDTag = null },
-            title = { Text("Delete Relay Set", color = Color.White) },
+            title = { Text("Delete Relay Set", color = TextPrimary) },
             text = { Text("Delete \"$setName\"? This cannot be undone.", color = TextSecondary) },
             confirmButton = {
                 TextButton(onClick = {
@@ -1288,7 +1305,7 @@ private fun FeedSelectorSheet(
 @Composable
 private fun PlaceholderScreen() {
     Box(
-        modifier         = Modifier.fillMaxSize().background(Black),
+        modifier         = Modifier.fillMaxSize().background(Background),
         contentAlignment = Alignment.Center,
     ) {
         Text(

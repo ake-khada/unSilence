@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.OnMedia
+import com.unsilence.app.ui.theme.MediaScrim
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -91,11 +93,8 @@ import com.unsilence.app.ui.shared.SensitiveContentVisibility
 import com.unsilence.app.ui.shared.sensitiveContentVisibility
 import com.unsilence.app.ui.shared.WotInlineLabel
 import com.unsilence.app.ui.common.rememberPowerSaveMode
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Spacing
-import com.unsilence.app.ui.theme.TextSecondary
-import com.unsilence.app.ui.theme.White
+import com.unsilence.app.ui.theme.DarkPalette
 import com.unsilence.app.ui.thread.ThreadViewModel
 import kotlinx.coroutines.delay
 
@@ -140,10 +139,10 @@ internal fun ImmersiveVideoFeed(
 
     if (sessionItems.isEmpty()) {
         BackHandler(onBack = onExit)
-        Box(modifier = Modifier.fillMaxSize().background(Black).consumeUnclaimedTaps()) {
+        Box(modifier = Modifier.fillMaxSize().background(MediaScrim).consumeUnclaimedTaps()) {
             Text(
                 text = "No playable videos match",
-                color = TextSecondary,
+                color = DarkPalette.textSecondary,
                 style = AppTextStyles.body,
                 modifier = Modifier.align(Alignment.Center),
             )
@@ -157,7 +156,7 @@ internal fun ImmersiveVideoFeed(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ImmersiveIconButton(onClick = onExit, contentDescription = "Exit videos") {
-                    Icon(Icons.Filled.Close, contentDescription = null, tint = White)
+                    Icon(Icons.Filled.Close, contentDescription = null, tint = OnMedia)
                 }
             }
         }
@@ -353,7 +352,7 @@ internal fun ImmersiveVideoFeed(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Black).consumeUnclaimedTaps()) {
+    Box(modifier = Modifier.fillMaxSize().background(MediaScrim).consumeUnclaimedTaps()) {
         VerticalPager(
             state = pagerState,
             flingBehavior = flingBehavior,
@@ -424,12 +423,12 @@ internal fun ImmersiveVideoFeed(
                     imageVector = if (muted) Icons.AutoMirrored.Filled.VolumeOff
                     else Icons.AutoMirrored.Filled.VolumeUp,
                     contentDescription = null,
-                    tint = White,
+                    tint = OnMedia,
                 )
             }
             Spacer(Modifier.width(Spacing.micro))
             ImmersiveIconButton(onClick = onExit, contentDescription = "Exit videos") {
-                Icon(Icons.Filled.Close, contentDescription = null, tint = White)
+                Icon(Icons.Filled.Close, contentDescription = null, tint = OnMedia)
             }
         }
 
@@ -505,7 +504,7 @@ private fun ImmersiveVideoPage(
 ) {
     if (sensitiveVisibility != SensitiveContentVisibility.VISIBLE) {
         // No poster request, player surface or caption behind the placeholder.
-        Box(modifier = Modifier.fillMaxSize().background(Black), contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize().background(MediaScrim), contentAlignment = Alignment.Center) {
             val placeholderModifier = Modifier.padding(Spacing.medium)
             when (sensitiveVisibility) {
                 SensitiveContentVisibility.HIDDEN -> SensitiveContentHiddenCard(
@@ -546,7 +545,7 @@ private fun ImmersiveVideoPage(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Black), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.fillMaxSize().background(MediaScrim), contentAlignment = Alignment.Center) {
         VideoThumbnailImage(
             model = item.video,
             thumbnailCache = thumbnailCache,
@@ -603,13 +602,13 @@ private fun ImmersiveVideoPage(
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .background(Color.Black.copy(alpha = 0.52f), CircleShape),
+                    .background(MediaScrim.copy(alpha = 0.52f), CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     Icons.Filled.PlayArrow,
                     contentDescription = "Paused",
-                    tint = White,
+                    tint = OnMedia,
                     modifier = Modifier.size(42.dp),
                 )
             }
@@ -666,7 +665,7 @@ private fun VideoCornerMasks(
                 close()
             },
         )
-        masks.forEach { drawPath(it, Black) }
+        masks.forEach { drawPath(it, MediaScrim) }
     }
 }
 
@@ -706,7 +705,7 @@ private fun ImmersiveAuthorBar(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f)),
+                    listOf(Color.Transparent, MediaScrim.copy(alpha = 0.86f)),
                 ),
             )
             .clickable(onClick = onOpenSheet)
@@ -747,7 +746,7 @@ private fun ImmersiveAuthorBar(
             ) {
                 Text(
                     text = displayName,
-                    color = White,
+                    color = OnMedia,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -775,7 +774,7 @@ private fun ImmersiveAuthorBar(
             if (caption.isNotBlank()) {
                 Text(
                     text = caption,
-                    color = White.copy(alpha = 0.86f),
+                    color = OnMedia.copy(alpha = 0.86f),
                     style = AppTextStyles.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -844,7 +843,7 @@ private fun SoundwaveBars(
         fun drawBar(index: Int, heightDp: Float, alpha: Float) {
             val heightPx = heightDp.dp.toPx()
             drawRoundRect(
-                color = White.copy(alpha = alpha),
+                color = OnMedia.copy(alpha = alpha),
                 topLeft = Offset(index * stride, size.height - heightPx),
                 size = Size(barWidth, heightPx),
                 cornerRadius = CornerRadius(barWidth / 2f),
@@ -867,7 +866,7 @@ private fun ImmersiveIconButton(
         onClick = onClick,
         modifier = Modifier
             .size(36.dp)
-            .background(Color.Black.copy(alpha = 0.58f), CircleShape),
+            .background(MediaScrim.copy(alpha = 0.58f), CircleShape),
     ) {
         Box(
             modifier = Modifier.semantics { this.contentDescription = contentDescription },
@@ -919,8 +918,8 @@ private fun PlaybackProgressComet(
                 brush = Brush.horizontalGradient(
                     colorStops = arrayOf(
                         0f to Color.Transparent,
-                        0.7f to White.copy(alpha = 0.12f),
-                        1f to White.copy(alpha = 0.3f),
+                        0.7f to OnMedia.copy(alpha = 0.12f),
+                        1f to OnMedia.copy(alpha = 0.3f),
                     ),
                     startX = tailStart,
                     endX = dotX,
@@ -931,7 +930,7 @@ private fun PlaybackProgressComet(
             )
         }
         drawCircle(
-            color = White.copy(alpha = 0.9f),
+            color = OnMedia.copy(alpha = 0.9f),
             radius = radius,
             center = Offset(dotX, size.height / 2f),
         )

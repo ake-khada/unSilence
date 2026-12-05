@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
 import com.unsilence.app.data.DEFAULT_WOT_RELAY
+import com.unsilence.app.domain.model.AppTheme
 import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.domain.model.GlobalFeedLens
 import java.nio.file.Files
@@ -24,6 +25,27 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayPreferencesStoreTest {
+
+    @Test fun `theme seeds each installation once and survives account and process changes`() = runTest {
+        for (initial in listOf(AppTheme.System, AppTheme.Dark)) {
+            val data = newDataStore()
+            val store = RelayPreferencesStore(data, backgroundScope) { initial }
+            assertEquals(initial, store.readTheme())
+            val reopened = RelayPreferencesStore(data, backgroundScope) { error("Initial choice ran twice") }
+            assertEquals(initial, reopened.readTheme())
+            for (choice in AppTheme.entries) {
+                reopened.setTheme(choice)
+                reopened.ensureWotPrefsOwner("a".repeat(64))
+                reopened.ensureWotPrefsOwner("b".repeat(64))
+                assertEquals(choice, store.readTheme())
+            }
+        }
+        for (night in listOf(false, true)) {
+            assertEquals(night, AppTheme.System.isDark(night))
+            assertTrue(AppTheme.Dark.isDark(night))
+            assertFalse(AppTheme.Light.isDark(night))
+        }
+    }
 
     @Test fun `text size survives store recreation and account changes and defaults for unknown values`() = runTest {
         val data = newDataStore()

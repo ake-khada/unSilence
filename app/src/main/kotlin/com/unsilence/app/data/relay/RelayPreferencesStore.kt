@@ -18,6 +18,7 @@ import com.unsilence.app.data.memory.DEFAULT_HASHTAG_CAP
 import com.unsilence.app.data.memory.WotProviderDescriptor
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.domain.model.AutomaticMediaPreferences
+import com.unsilence.app.domain.model.AppTheme
 import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.domain.model.AutomaticMediaMode
 import com.unsilence.app.domain.model.GlobalFeedLens
@@ -61,6 +62,7 @@ private val KEY_FEED_WOT_DISPLAY_MODE = stringPreferencesKey("feed_wot_display_m
 private val KEY_GLOBAL_FEED_LENS = stringPreferencesKey("global_feed_lens")
 private val KEY_WOT_FILTER_ENABLED = booleanPreferencesKey("wot_filter_enabled")
 private val KEY_WOT_FILTER_MINIMUM = intPreferencesKey("wot_filter_minimum")
+private val KEY_THEME = stringPreferencesKey("interface_theme")
 private val KEY_TEXT_SIZE = stringPreferencesKey("text_size")
 private val KEY_HASHTAG_CAP = intPreferencesKey("hashtag_cap")
 private const val HASHTAG_CAP_OFF = 0
@@ -85,14 +87,33 @@ internal fun shouldResetWotPrefs(storedOwner: String?, currentPubkey: String): B
 class RelayPreferencesStore internal constructor(
     private val dataStore: DataStore<Preferences>,
     private val scope: CoroutineScope,
+    private val initialTheme: () -> AppTheme = { AppTheme.System },
 ) {
     @Inject
     constructor(@ApplicationContext context: Context) : this(
         dataStore = context.relayPrefs,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+        initialTheme = {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (info.firstInstallTime == info.lastUpdateTime) AppTheme.System else AppTheme.Dark
+        },
     )
 
     private val editMutex = Mutex()
+
+    suspend fun readTheme(): AppTheme {
+        val stored = dataStore.data.first()[KEY_THEME]
+        if (stored != null) return AppTheme.entries.firstOrNull { it.name == stored } ?: AppTheme.System
+        // Persist the initial choice once so a later package update cannot change it.
+        val initialized = dataStore.edit { prefs ->
+            if (prefs[KEY_THEME] == null) prefs[KEY_THEME] = initialTheme().name
+        }
+        return AppTheme.entries.firstOrNull { it.name == initialized[KEY_THEME] } ?: AppTheme.System
+    }
+
+    suspend fun setTheme(theme: AppTheme) {
+        dataStore.edit { it[KEY_THEME] = theme.name }
+    }
 
     suspend fun readTextSize(): AppTextSize = AppTextSize.fromStored(dataStore.data.first()[KEY_TEXT_SIZE])
 

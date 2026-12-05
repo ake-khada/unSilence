@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -135,7 +138,7 @@ fun RelayDetailScreen(
     var showRemoveConfirm by remember { mutableStateOf(false) }
     val label = entry?.name?.takeIf { it.isNotBlank() } ?: relayHost(relayUrl)
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Background)) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top bar ──────────────────────────────────────────────────────
             Box(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -144,9 +147,9 @@ fun RelayDetailScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = dismiss) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(22.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary, modifier = Modifier.size(22.dp))
                     }
-                    Text("Relay", color = Color.White, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
+                    Text("Relay", color = TextPrimary, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -231,7 +234,7 @@ private fun RelayDetailHero(url: String, e: RelayDirectoryEntry?, loading: Boole
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = e?.name ?: relayHost(url),
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.heading,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -308,9 +311,9 @@ private fun StatsStrip(e: RelayDirectoryEntry) {
     ) {
         StatCell(Modifier.weight(1f), if (rtt != null) "$rtt" else "—", "ms", "Latency", if (rtt != null) latencyTier(rtt) else Text3)
         StatDivider()
-        StatCell(Modifier.weight(1f), "${e.supportedNips.size}", null, "NIPs", Color.White)
+        StatCell(Modifier.weight(1f), "${e.supportedNips.size}", null, "NIPs", TextPrimary)
         StatDivider()
-        StatCell(Modifier.weight(1f), "${e.followsUsing}", null, "You follow", Color.White)
+        StatCell(Modifier.weight(1f), "${e.followsUsing}", null, "You follow", TextPrimary)
     }
 }
 
@@ -432,7 +435,7 @@ internal fun MonitorLocationRow(entry: RelayDirectoryEntry) {
             },
             confirmButton = { TextButton(onClick = { showInfo = false }) { Text("Close") } },
             containerColor = Surface1,
-            titleContentColor = Color.White,
+            titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
         )
     }
@@ -474,7 +477,7 @@ private fun OperatorRow(pubkeyHex: String, viewModel: RelayManagementViewModel, 
         Spacer(Modifier.width(7.dp))
         Text(
             name,
-            color = Color.White,
+            color = TextPrimary,
             style = AppTextStyles.bodySmall,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
@@ -614,7 +617,7 @@ private fun RelayDetailFooter(
             ) {
                 Text(
                     if (isMember) markerStateLabel(memberConfig?.marker) else "Add to my relays",
-                    color = if (isMember) Color.White else Color.Black,
+                    color = if (isMember) TextPrimary else OnAccent,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -627,8 +630,8 @@ private fun RelayDetailFooter(
             Box {
                 FooterIconButton(Icons.Filled.MoreVert, TextSecondary, "More", { showMenu = true })
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(text = { Text("Copy URL", color = Color.White, style = AppTextStyles.body) }, onClick = { showMenu = false; onCopyUrl() })
-                    DropdownMenuItem(text = { Text("Share", color = Color.White, style = AppTextStyles.body) }, onClick = { showMenu = false; onShare() })
+                    DropdownMenuItem(text = { Text("Copy URL", color = TextPrimary, style = AppTextStyles.body) }, onClick = { showMenu = false; onCopyUrl() })
+                    DropdownMenuItem(text = { Text("Share", color = TextPrimary, style = AppTextStyles.body) }, onClick = { showMenu = false; onShare() })
                 }
             }
         }
@@ -651,7 +654,7 @@ private fun ConfirmDialog(title: String, body: String, confirmLabel: String, onC
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onConfirm) { Text(confirmLabel, color = Like) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) } },
-        title = { Text(title, color = Color.White) },
+        title = { Text(title, color = TextPrimary) },
         text = { Text(body, color = TextSecondary) },
         containerColor = Surface1,
     )

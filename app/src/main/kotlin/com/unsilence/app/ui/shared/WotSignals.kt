@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -33,8 +34,6 @@ import com.unsilence.app.data.relay.FeedWotDisplayMode
 import com.unsilence.app.data.relay.FeedWotSignal
 import com.unsilence.app.data.relay.ImpersonationRisk
 import com.unsilence.app.data.relay.wotFeedSignal
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderSubtle
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Mint
@@ -224,7 +223,7 @@ fun WotTierDot(
             .size(10.dp)
             .clip(CircleShape)
             .background(wotTierColor(rank))
-            .border(1.dp, Black.copy(alpha = 0.65f), CircleShape),
+            .border(1.dp, Background.copy(alpha = 0.65f), CircleShape),
     )
 }
 
@@ -258,6 +257,7 @@ fun WotBreakdownProvenance(
     }
 }
 
+@Composable
 fun wotTierColor(rank: Int): Color = when {
     rank >= 70 -> Mint
     rank >= 40 -> Zap

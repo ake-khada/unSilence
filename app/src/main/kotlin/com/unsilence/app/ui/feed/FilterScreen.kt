@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.OnAccent
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -47,12 +50,9 @@ import com.unsilence.app.domain.model.activityPreset
 import com.unsilence.app.domain.model.label
 import com.unsilence.app.domain.model.sinceLabel
 import com.unsilence.app.domain.model.withActivityPreset
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.Text3
-import com.unsilence.app.ui.theme.White
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
@@ -90,7 +90,7 @@ fun FilterBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Black,
+        containerColor = Background,
         shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         dragHandle = {
             Box(
@@ -178,7 +178,7 @@ fun FilterBottomSheet(
                 ) {
                     Text(
                         text = "Apply",
-                        color = Black,
+                        color = OnAccent,
                         style = AppTextStyles.body,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -223,13 +223,13 @@ private fun ShowFilterChip(type: ShowType, selected: Boolean, onClick: () -> Uni
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) Black else White.copy(alpha = 0.82f),
+            tint = if (selected) OnAccent else TextPrimary.copy(alpha = 0.82f),
             modifier = Modifier.size(20.dp),
         )
         if (selected) {
             Text(
                 text = type.label,
-                color = Black,
+                color = OnAccent,
                 style = AppTextStyles.bodySmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -282,7 +282,7 @@ private fun FilterChip(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Text(
             text = label,
-            color = if (selected) Brand else White.copy(alpha = 0.82f),
+            color = if (selected) Brand else TextPrimary.copy(alpha = 0.82f),
             style = AppTextStyles.bodySmall,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )

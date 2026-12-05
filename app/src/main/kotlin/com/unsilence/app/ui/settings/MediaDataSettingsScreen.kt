@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,7 +31,6 @@ import com.unsilence.app.ui.shared.SegmentedToggle
 import androidx.compose.ui.text.style.TextAlign
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import com.unsilence.app.ui.theme.AppTextStyles
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -58,10 +58,10 @@ internal fun MediaDataSettingsContent(
     onImageMode: (AutomaticMediaMode) -> Unit,
     onPreviewMode: (AutomaticMediaMode) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().background(Black)) {
+    Column(Modifier.fillMaxSize().background(Background)) {
         Row(Modifier.fillMaxWidth().statusBarsPadding().height(Sizing.topBarHeight).padding(horizontal = Spacing.medium),
             verticalAlignment = Alignment.CenterVertically) {
-            Text("Media & data", color = Color.White, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
+            Text("Media & data", color = TextPrimary, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {

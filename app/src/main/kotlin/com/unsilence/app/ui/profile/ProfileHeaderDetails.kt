@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.Background
+import com.unsilence.app.ui.theme.TextPrimary
 import android.os.Build
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.ui.feed.NostrRichText
@@ -7,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.unsilence.app.ui.feed.toCompactSats
@@ -101,7 +102,7 @@ internal fun ProfileDisplayName(
         // Balance the decorative marker so the name itself stays on the centerline.
         if (isFollowing) Spacer(Modifier.width(Spacing.micro + 16.dp))
         Text(
-            name, color = Color.White, style = AppTextStyles.heading, fontWeight = FontWeight.Bold,
+            name, color = TextPrimary, style = AppTextStyles.heading, fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false),
         )
@@ -141,7 +142,7 @@ internal fun ProfileActionsMenu(
 ) {
     var confirmingUnfollow by remember(subject, state.isFollowing, expanded) { mutableStateOf(false) }
     DropdownMenu(expanded = expanded, onDismissRequest = onDismissRequest,
-        modifier = Modifier.background(Color.Black)) {
+        modifier = Modifier.background(Background)) {
         DropdownMenuItem(
             text = {
                 Text(

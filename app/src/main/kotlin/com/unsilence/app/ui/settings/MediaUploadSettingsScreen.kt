@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.foundation.background
@@ -45,7 +47,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -53,7 +54,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.blossom.AttachmentQuality
 import com.unsilence.app.data.blossom.VideoTranscoder
 import com.unsilence.app.ui.common.LocalAppSessionKey
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
@@ -80,14 +80,14 @@ fun MediaUploadSettingsScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // ── Top bar ──────────────────────────────────────────────────────
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Black)
+                    .background(Background)
                     .statusBarsPadding()
                     .height(Sizing.topBarHeight)
                     .padding(horizontal = Spacing.medium),
@@ -95,7 +95,7 @@ fun MediaUploadSettingsScreen(
             ) {
                 Text(
                     text = "Media Upload",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.subheading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -115,7 +115,7 @@ fun MediaUploadSettingsScreen(
                 // ── Servers section ──────────────────────────────────────────
                 Text(
                     text = "Servers",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -165,7 +165,7 @@ fun MediaUploadSettingsScreen(
                 // ── Image upload section ─────────────────────────────────────
                 Text(
                     text = "Image upload",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -206,7 +206,7 @@ fun MediaUploadSettingsScreen(
                 // ── Video upload section ────────────────────────────────
                 Text(
                     text = "Video upload",
-                    color = Color.White,
+                    color = TextPrimary,
                     style = AppTextStyles.body,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -286,7 +286,7 @@ private fun ServerRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = server.displayName,
-                color = Color.White,
+                color = TextPrimary,
                 style = AppTextStyles.body,
             )
             Text(
@@ -344,7 +344,7 @@ private fun AddServerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Surface1,
-        title = { Text("Add Blossom server", color = Color.White) },
+        title = { Text("Add Blossom server", color = TextPrimary) },
         text = {
             OutlinedTextField(
                 value = url,
@@ -354,8 +354,8 @@ private fun AddServerDialog(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = BrandDeep,
                     unfocusedBorderColor = TextSecondary,
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
                     focusedLabelColor = BrandDeep,
                     unfocusedLabelColor = TextSecondary,
                     cursorColor = BrandDeep,

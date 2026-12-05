@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.DarkPalette
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -121,11 +122,11 @@ class NoteTextFormattingTest {
         var tagTapped = ""
         val input = buildAnnotatedString {
             append("# **Read ")
-            appendLinkSpan("https://example.com/path?x=1#fragment", "the link")
+            appendLinkSpan(DarkPalette, "https://example.com/path?x=1#fragment", "the link")
             append(" with ")
-            appendHashtagSpan("nostr") { tagTapped = it }
+            appendHashtagSpan(DarkPalette, "nostr") { tagTapped = it }
             append(" and ")
-            appendMentionSpan("author", "Alice") { authorTapped = it }
+            appendMentionSpan(DarkPalette, "author", "Alice") { authorTapped = it }
             append("**")
         }
         val result = formatNoteText(input, 1)
@@ -142,9 +143,9 @@ class NoteTextFormattingTest {
     @Test
     fun `resolved names and URL labels cannot introduce formatting syntax`() {
         val input = buildAnnotatedString {
-            appendMentionSpan("author", "**literal**\n# not a heading") {}
+            appendMentionSpan(DarkPalette, "author", "**literal**\n# not a heading") {}
             append("\n")
-            appendLinkSpan("https://example.com/**literal**")
+            appendLinkSpan(DarkPalette, "https://example.com/**literal**")
         }
         val result = formatNoteText(input, 1)
         assertEquals(input.text, result.text)
@@ -157,7 +158,7 @@ class NoteTextFormattingTest {
     fun `a multiline resolved name keeps a single clickable annotation beside formatted text`() {
         val input = buildAnnotatedString {
             append("**Hi** ")
-            appendMentionSpan("author", "Alice\n# **literal**") {}
+            appendMentionSpan(DarkPalette, "author", "Alice\n# **literal**") {}
             append("\n**Bye**")
         }
         val result = formatNoteText(input, 1)

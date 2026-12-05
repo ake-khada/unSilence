@@ -145,11 +145,11 @@ class AppearanceSettingsTest {
         var stored = AppTextSize.Smaller
         val writes = mutableListOf<AppTextSize>()
         val changes = mutableListOf<AppTextSize>()
-        lateinit var preference: TextSizePreference
+        lateinit var preference: DevicePreference<AppTextSize>
         ui.setContent {
             val scope = androidx.compose.runtime.rememberCoroutineScope()
             preference = androidx.compose.runtime.remember {
-                TextSizePreference(stored, scope) { requested ->
+                DevicePreference(stored, scope) { requested ->
                     writes += requested
                     firstSave.await()
                     stored = requested

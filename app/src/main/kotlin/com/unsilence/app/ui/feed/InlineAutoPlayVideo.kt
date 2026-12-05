@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.OnMedia
+import com.unsilence.app.ui.theme.MediaScrim
+import com.unsilence.app.ui.theme.MediaPlaceholderColor
 import com.unsilence.app.ui.shared.LocalMediaLoadPermissions
 
 import androidx.compose.foundation.Image
@@ -49,9 +52,7 @@ import com.unsilence.app.ui.common.rememberFullWidthImageRequest
 import com.unsilence.app.data.model.VideoRenderModel
 import com.unsilence.app.ui.shared.rememberMediaAdmission
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Surface1
 
-private val MediaPlaceholder = Surface1
 
 private fun Modifier.videoTapTarget(
     onOpenFullscreen: () -> Unit,
@@ -190,7 +191,7 @@ fun VideoPreviewCard(
             .fillMaxWidth()
             .aspectRatio(displayAspect)
             .clip(RoundedCornerShape(Sizing.mediaCornerRadius))
-            .background(MediaPlaceholder)
+            .background(MediaPlaceholderColor)
             .videoTapTarget(onOpenFullscreen, pagerGestureModifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -219,13 +220,13 @@ fun VideoPreviewCard(
         Box(
             modifier = Modifier
                 .size(52.dp)
-                .background(Color.Black.copy(alpha = 0.4f), CircleShape),
+                .background(MediaScrim.copy(alpha = 0.4f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 Icons.Filled.PlayArrow,
                 contentDescription = "Play",
-                tint = Color.White.copy(alpha = 0.85f),
+                tint = OnMedia.copy(alpha = 0.85f),
                 modifier = Modifier.size(36.dp),
             )
         }
@@ -321,7 +322,7 @@ fun InlineVideoPlayer(
             .fillMaxWidth()
             .aspectRatio(displayAspect)
             .clip(RoundedCornerShape(Sizing.mediaCornerRadius))
-            .background(MediaPlaceholder)
+            .background(MediaPlaceholderColor)
             .videoTapTarget(onOpenFullscreen, pagerGestureModifier),
         contentAlignment = Alignment.Center,
     ) {
@@ -382,13 +383,13 @@ fun InlineVideoPlayer(
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
                 .size(36.dp)
-                .background(Color.Black.copy(alpha = 0.5f), CircleShape),
+                .background(MediaScrim.copy(alpha = 0.5f), CircleShape),
         ) {
             Icon(
                 imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff
                     else Icons.AutoMirrored.Filled.VolumeUp,
                 contentDescription = if (isMuted) "Unmute" else "Mute",
-                tint = Color.White,
+                tint = OnMedia,
                 modifier = Modifier.size(20.dp),
             )
         }

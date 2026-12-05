@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.shared.rememberWotReplyFilter
 import com.unsilence.app.ui.shared.MutedContentHiddenCard
 import com.unsilence.app.ui.shared.WotHiddenReply
@@ -41,7 +43,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
@@ -53,15 +54,12 @@ import com.unsilence.app.ui.shared.CardRole
 import com.unsilence.app.ui.shared.EngagementSnapshot
 import com.unsilence.app.ui.shared.EventFeedItem
 import com.unsilence.app.ui.shared.forEvent
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.TextSecondary
-import com.unsilence.app.ui.theme.White
 import com.unsilence.app.ui.thread.ThreadViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,15 +129,15 @@ internal fun ImmersiveEngagementSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Surface1,
-        contentColor = White,
-        scrimColor = Black.copy(alpha = 0.28f),
+        contentColor = TextPrimary,
+        scrimColor = Background.copy(alpha = 0.28f),
         shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
         dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(vertical = 8.dp)
                     .size(width = 34.dp, height = 3.dp)
-                    .background(Color.White.copy(alpha = 0.28f), RoundedCornerShape(2.dp)),
+                    .background(TextPrimary.copy(alpha = 0.28f), RoundedCornerShape(2.dp)),
             )
         },
     ) {
@@ -314,7 +312,7 @@ internal fun ImmersiveEngagementSheet(
                         Spacer(Modifier.size(Spacing.small))
                         Text(
                             text = "Reply",
-                            color = White,
+                            color = TextPrimary,
                             style = AppTextStyles.body,
                             fontWeight = FontWeight.SemiBold,
                         )

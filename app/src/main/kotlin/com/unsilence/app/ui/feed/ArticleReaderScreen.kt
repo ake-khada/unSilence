@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.shared.rememberWotReplyFilter
 import com.unsilence.app.ui.shared.WotHiddenReply
 import com.unsilence.app.ui.shared.AutomaticMediaGate
@@ -99,8 +101,6 @@ import com.unsilence.app.data.model.markdown.MdInline
 import com.unsilence.app.data.model.markdown.NativeMarkdownParser
 import com.unsilence.app.data.wallet.ZapRequest
 import com.unsilence.app.ui.common.LocalAppSessionKey
-import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
@@ -443,7 +443,7 @@ fun ArticleReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Black),
+            .background(Background),
     ) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             // ── Pinned top bar (Close / Share stay reachable) ──────────────
@@ -457,7 +457,7 @@ fun ArticleReaderScreen(
                     Icon(
                         imageVector        = Icons.Filled.Close,
                         contentDescription = "Close",
-                        tint               = Color.White,
+                        tint               = TextPrimary,
                         modifier           = Modifier.size(22.dp),
                     )
                 }
@@ -473,7 +473,7 @@ fun ArticleReaderScreen(
                     Icon(
                         imageVector        = Icons.Filled.Share,
                         contentDescription = "Share",
-                        tint               = Color.White,
+                        tint               = TextPrimary,
                         modifier           = Modifier.size(22.dp),
                     )
                 }
@@ -541,7 +541,7 @@ fun ArticleReaderScreen(
                             ) {
                                 Text(
                                     text       = title,
-                                    color      = Color.White,
+                                    color      = TextPrimary,
                                     fontWeight = FontWeight.Bold,
                                     style = AppTextStyles.title,
                                     textAlign  = TextAlign.Center,
@@ -618,14 +618,14 @@ fun ArticleReaderScreen(
                                     Box(
                                         modifier = Modifier
                                             .matchParentSize()
-                                            .background(Brush.horizontalGradient(0f to Black, 0.14f to Color.Transparent)),
+                                            .background(Brush.horizontalGradient(0f to Background, 0.14f to Color.Transparent)),
                                     )
                                 }
                                 if (tagListState.canScrollForward) {
                                     Box(
                                         modifier = Modifier
                                             .matchParentSize()
-                                            .background(Brush.horizontalGradient(0.86f to Color.Transparent, 1f to Black)),
+                                            .background(Brush.horizontalGradient(0.86f to Color.Transparent, 1f to Background)),
                                     )
                                 }
                             }
@@ -705,7 +705,7 @@ fun ArticleReaderScreen(
                             is ReplyListItem.Reply -> commentItem.depthRow.depth
                             is ReplyListItem.SpamCluster -> commentItem.depth
                         }
-                        val guideColor = Color.White.copy(alpha = 0.10f)
+                        val guideColor = TextPrimary.copy(alpha = 0.10f)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

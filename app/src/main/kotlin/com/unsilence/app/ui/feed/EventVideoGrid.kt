@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.MediaPlaceholderColor
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,9 +34,7 @@ import com.unsilence.app.data.model.VideoRenderModel
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
-import com.unsilence.app.ui.theme.Surface1
 
-private val MediaPlaceholder = Surface1
 
 /**
  * Video display for a pre-parsed [Segment.Video] list from [EventModel.media.videos].
@@ -141,7 +140,7 @@ internal fun EventVideoGrid(
                 .fillMaxWidth()
                 .aspectRatio(frameAspect, matchHeightConstraintsFirst = false)
                 .clip(RoundedCornerShape(Sizing.mediaCornerRadius))
-                .background(MediaPlaceholder),
+                .background(MediaPlaceholderColor),
         ) { page ->
             VideoCell(
                 video = videos[page],
