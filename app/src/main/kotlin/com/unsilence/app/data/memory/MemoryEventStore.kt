@@ -3950,14 +3950,6 @@ class MemoryEventStore @Inject constructor(
         return result
     }
 
-    fun searchEvents(query: String): List<NostrEvent> {
-        val lowerQuery = query.lowercase()
-        return eventsById.values
-            .filter { (it.kind == 1 || it.kind == 30023) && it.content.lowercase().contains(lowerQuery) }
-            .sortedByDescending { it.createdAt }
-            .take(50)
-    }
-
     fun eventsByIds(ids: Set<String>): List<NostrEvent> {
         return ids.mapNotNull { eventsById[it] }
     }
@@ -5227,7 +5219,7 @@ class MemoryEventStore @Inject constructor(
 
     // ─── A.5.1 T3: Search flows ────────────────────────────────────────────
 
-    /** Reactive note search: kind 1 + 30023, case-insensitive substring, createdAt DESC, limit 50. */
+    /** Reactive note search: kind 1 + 30023, case-insensitive words or phrases, createdAt DESC, limit 50. */
     fun searchNotesFlow(query: String): Flow<List<FeedRow>> =
         _feedSignal
             .map { searchNotes(query) }

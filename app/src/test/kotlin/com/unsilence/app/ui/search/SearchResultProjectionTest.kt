@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -40,6 +41,24 @@ class SearchResultProjectionTest {
         id = id.toString(16).padStart(64, '0'), pubkey = author, kind = kind,
         content = content, createdAt = id.toLong(), tags = emptyList(), sig = "0".repeat(128),
     ).toNostrEvent("wss://relay.example")
+
+    @Test fun `relay candidates obey whole words when rows arrive and exact tags bypass body matching`() = runTest {
+        val store = store()
+        val called = event(1, "I called yesterday")
+        val calle = event(2, "Ask Calle.")
+        val ids = setOf(calle.id, called.id)
+        store.insert(called)
+        val before = store.feedRowsByIds(ids)
+        store.insert(calle)
+        val after = store.feedRowsByIds(ids)
+        flowOf(before, after).matchingRelayNoteText("Calle").test {
+            assertTrue(awaitItem().isEmpty())
+            assertEquals(listOf(calle.id), awaitItem().map { it.id })
+            awaitComplete()
+        }
+        assertEquals(after, flowOf(after).matchingRelayNoteText(null).first())
+        assertEquals(listOf(calle.id), store.searchNotesFlow("Calle").first().map { it.id })
+    }
 
     @Test fun `repeated local relay and topic results evaluate immutable moderation once`() = runTest {
         val reads = java.util.concurrent.atomic.AtomicInteger()

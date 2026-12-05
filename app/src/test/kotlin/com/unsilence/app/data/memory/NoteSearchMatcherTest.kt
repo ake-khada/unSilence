@@ -4,12 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NoteSearchMatcherTest {
-    @Test fun `literal substring matching handles case and does not interpret patterns`() {
+    @Test fun `literal matching handles case and does not interpret patterns`() {
         assertTrue(containsNoteSearchText("The LIGHTNING Network", "lightning"))
         assertTrue(containsNoteSearchText("a [NOTE].* b", "[note].*"))
         assertFalse(containsNoteSearchText("a note b", "[note].*"))
         assertFalse(containsNoteSearchText("short", "longer query"))
         assertTrue(containsNoteSearchText("anything", ""))
+    }
+
+    @Test fun `complete words exclude prefixes suffixes and inflections`() {
+        for (miss in listOf("called", "recalled", "a caller", "Calle2", "_Calle", "Callé", "𐐀Calle")) {
+            assertFalse(miss, containsNoteSearchText(miss, "Calle"))
+        }
+        for (hit in listOf("CALLE", "called by Calle.", "👋Calle!", "on #Calle", "Calle's note")) {
+            assertTrue(hit, containsNoteSearchText(hit, "calle"))
+        }
+        assertFalse(containsNoteSearchText("the New Yorker", "new york"))
+        assertTrue(containsNoteSearchText("in New York.", "new york"))
+        assertTrue(containsNoteSearchText("東京都美術館", "東京"))
     }
 
     @Test fun `Unicode matching handles accented text scripts and emoji`() {

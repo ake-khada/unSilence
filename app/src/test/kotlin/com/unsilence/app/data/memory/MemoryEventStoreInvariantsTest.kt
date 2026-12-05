@@ -4002,7 +4002,7 @@ class MemoryEventStoreInvariantsTest {
     // ── searchNotesFlow ─────────────────────────────────────────────────────
 
     @Test
-    fun `searchNotesFlow matches kind-1 notes by content substring`() = runTest {
+    fun `searchNotesFlow matches kind-1 notes by words in the content`() = runTest {
         store.insert(event(id = "note1", kind = 1, content = "Hello world from Nostr"))
         store.insert(event(id = "note2", kind = 1, content = "Goodbye moon"))
 
@@ -4015,7 +4015,7 @@ class MemoryEventStoreInvariantsTest {
     }
 
     @Test
-    fun `searchNotesFlow matches kind-30023 articles by content substring`() = runTest {
+    fun `searchNotesFlow matches kind-30023 articles by words in the content`() = runTest {
         store.insert(event(id = "article1", kind = 30023, content = "A longform article about Bitcoin"))
         store.insert(event(id = "note1", kind = 1, content = "Short note about Bitcoin"))
 

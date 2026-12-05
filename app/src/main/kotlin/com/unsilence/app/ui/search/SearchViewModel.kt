@@ -353,7 +353,8 @@ class SearchViewModel @Inject constructor(
                             else memoryEventStore.feedSignalFlow.map {
                                 memoryEventStore.feedRowsByIds(ids)
                             }.distinctUntilChanged()
-                        }.conflate().flowOn(Dispatchers.Default)
+                        }.conflate().matchingRelayNoteText(query.takeIf { explicitHashtagTag == null })
+                        .flowOn(Dispatchers.Default)
 
                     // Combine local MES results with relay-returned results + people search.
                     val localNotesFlow = if (explicitHashtagTag != null) {

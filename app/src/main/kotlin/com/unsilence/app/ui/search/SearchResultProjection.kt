@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.search
 
+import com.unsilence.app.data.memory.containsNoteSearchText
 import com.unsilence.app.data.memory.FeedRow
 import com.unsilence.app.data.memory.MuteList
 import com.unsilence.app.data.memory.NostrEvent
@@ -24,6 +25,17 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
 private const val SEARCH_PEOPLE_LIMIT = 50
+
+/** Relay search may stem words. Check each immutable note body once per text query. */
+internal fun Flow<List<FeedRow>>.matchingRelayNoteText(query: String?): Flow<List<FeedRow>> {
+    if (query == null) return this // The relay matched a hashtag tag, which may be absent from the body.
+    return flow {
+        val matches = HashMap<String, Boolean>()
+        collect { rows ->
+            emit(rows.filter { row -> matches.getOrPut(row.id) { containsNoteSearchText(row.content, query) } })
+        }
+    }
+}
 
 internal data class SearchResultsBundle(
     val localNotes: List<FeedRow>,
