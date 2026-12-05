@@ -24,6 +24,7 @@ import com.unsilence.app.data.relay.WotScoreFilter
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.theme.Brand
+import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.SurfaceVariant
 import com.unsilence.app.ui.theme.TextSecondary
@@ -56,7 +57,7 @@ internal fun rememberWotReplyFilter(
 internal fun WotHiddenReply(row: FeedRow, filter: WotReplyFilter) {
     val policy = filter.policy ?: return
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = Spacing.medium, vertical = Spacing.small)
+        Modifier.fillMaxWidth().padding(horizontal = AppType.card.side, vertical = AppType.card.gap)
             .clip(RoundedCornerShape(8.dp)).background(SurfaceVariant)
             .clickable(role = Role.Button, onClickLabel = "Reveal this post") { filter.reveal(row.id) }
             .padding(Spacing.medium),

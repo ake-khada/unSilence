@@ -118,7 +118,7 @@ class MainActivity : FragmentActivity() {
         }
 
         setContent {
-            UnsilenceTheme {
+            UnsilenceTheme(textSize = root.textSize) {
                 DisposableEffect(Unit) {
                     val launcher: (Intent) -> Unit = { intent ->
                         amberSignLauncher.launch(intent)

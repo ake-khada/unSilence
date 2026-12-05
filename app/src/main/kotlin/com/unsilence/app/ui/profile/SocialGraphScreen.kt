@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.foundation.Canvas
@@ -61,7 +63,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
@@ -474,7 +475,7 @@ private fun ProviderOptionRow(
             Text(
                 text = it,
                 color = if (dim) Zap else Brand,
-                fontSize = 10.sp,
+                fontSize = 10.appSp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.padding(horizontal = Spacing.small),
             )
@@ -570,7 +571,7 @@ private fun ProvenanceBanner(state: SocialGraphUiState) {
             text = text,
             color = Color.White,
             style = AppTextStyles.bodySmall,
-            lineHeight = 17.sp,
+            lineHeight = 17.appSp,
             modifier = Modifier.weight(1f),
         )
     }
@@ -675,8 +676,8 @@ private fun RankRing(rank: Int) {
             )
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(rank.toString(), color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text("WoT", color = color, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
+            Text(rank.toString(), color = Color.White, fontSize = 23.appSp, fontWeight = FontWeight.Bold)
+            Text("WoT", color = color, fontSize = 9.appSp, fontFamily = FontFamily.Monospace)
         }
     }
 }

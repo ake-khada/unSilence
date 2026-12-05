@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,7 +48,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.memory.UserEntity
@@ -404,7 +405,7 @@ private fun ProfileField(
         BasicTextField(
             value         = value,
             onValueChange = onChange,
-            textStyle     = TextStyle(color = Color.White, fontSize = 15.sp),
+            textStyle     = TextStyle(color = Color.White, fontSize = 15.appSp),
             cursorBrush   = SolidColor(Brand),
             singleLine    = !multiline,
             maxLines      = if (multiline) 6 else 1,

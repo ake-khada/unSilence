@@ -1,6 +1,5 @@
 package com.unsilence.app.ui.profile
 
-import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.ElectricBolt
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,24 +47,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.BuildConfig
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.drafts.DraftsViewModel
 import com.unsilence.app.ui.feed.AvatarImage
+import com.unsilence.app.ui.theme.AppTextStyles
+import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BorderFaint
-import com.unsilence.app.ui.theme.BorderSubtle
-import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Mint
 import com.unsilence.app.ui.theme.Sizing
@@ -72,8 +73,9 @@ import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.Text4
 import com.unsilence.app.ui.theme.TextSecondary
+import com.unsilence.app.ui.theme.appSp
 
-enum class SettingsPage { RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
+enum class SettingsPage { APPEARANCE, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
 
 @Composable
 fun SettingsScreen(
@@ -104,14 +106,14 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .height(Sizing.topBarHeight)
-                    .padding(horizontal = 18.dp),
+                    .heightIn(min = Sizing.topBarHeight)
+                    .padding(horizontal = AppType.card.relative(18.dp)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "Settings",
                     color = Color.White,
-                    fontSize = 19.sp,
+                    fontSize = 19.appSp,
                     fontWeight = FontWeight.SemiBold,
                 )
             }
@@ -123,23 +125,23 @@ fun SettingsScreen(
                 // a de-emphasized "Edit Profile" entry too. PHASE: also home for Keys when it ships.
                 Row(
                     modifier = Modifier
-                        .padding(horizontal = 14.dp)
+                        .padding(horizontal = AppType.card.relative(14.dp))
                         .padding(top = Spacing.small, bottom = Spacing.small)
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .background(Surface1)
                         .border(1.dp, BorderFaint, RoundedCornerShape(14.dp))
                         .clickable(onClick = onEditProfile)
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                        .padding(horizontal = AppType.card.relative(14.dp), vertical = AppType.card.relative(13.dp)),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AvatarImage(
                         pubkey = viewModel.ownPubkey ?: "",
                         picture = profile?.picture,
-                        modifier = Modifier.size(40.dp),   // layout size comes from modifier, not sizeDp
-                        sizeDp = 40.dp,
+                        modifier = Modifier.size(AppType.card.relative(40.dp)),   // layout size comes from modifier, not sizeDp
+                        sizeDp = AppType.card.relative(40.dp),
                     )
-                    Spacer(Modifier.width(Spacing.medium))
+                    Spacer(Modifier.width(AppType.card.side))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = profile?.displayName?.takeIf { it.isNotBlank() }
@@ -153,13 +155,19 @@ fun SettingsScreen(
                         Text(
                             text = viewModel.ownNpub?.let { "${it.take(12)}…${it.takeLast(6)}" } ?: "",
                             color = Text3,
-                            fontSize = 10.sp,
+                            fontSize = 10.appSp,
                             fontFamily = FontFamily.Monospace,
                             maxLines = 1,
                         )
                     }
-                    Icon(Icons.Filled.ChevronRight, null, tint = Text3, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.ChevronRight, null, tint = Text3, modifier = Modifier.size(AppType.card.relative(16.dp)))
                 }
+
+                GroupLabel("Interface")
+                SettingsRow(Icons.Filled.TextFields, "Size", "Text, icons and spacing", value = AppType.size.name) {
+                    onOpen(SettingsPage.APPEARANCE)
+                }
+                SettingsRow(Icons.Filled.DarkMode, "Theme", "App colors", value = "Dark")
 
                 // ── NETWORK ────────────────────────────────────────────────────
                 GroupLabel("Network")
@@ -190,7 +198,7 @@ fun SettingsScreen(
                 SettingsRow(Icons.Filled.Code, "Console", "Relay, store, and log diagnostics") { onOpen(SettingsPage.CONSOLE) }
 
                 // ── Danger zone ────────────────────────────────────────────────
-                Column(modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = Spacing.large)) {
+                Column(modifier = Modifier.padding(horizontal = AppType.card.relative(18.dp)).padding(top = Spacing.large)) {
                     HorizontalDivider(color = BorderFaint)
                     Row(
                         modifier = Modifier
@@ -198,15 +206,15 @@ fun SettingsScreen(
                             .clickable { showLogoutConfirm = true }
                             .padding(top = Spacing.medium, bottom = Spacing.micro),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(AppType.card.relative(10.dp)),
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.Logout, null, tint = Like, modifier = Modifier.size(17.dp))
+                        Icon(Icons.AutoMirrored.Filled.Logout, null, tint = Like, modifier = Modifier.size(AppType.card.relative(17.dp)))
                         Text("Log out", color = Like, style = AppTextStyles.body, fontWeight = FontWeight.Medium)
                     }
                     Text(
                         text = "unSilence v${BuildConfig.VERSION_NAME}",
                         color = Text4,
-                        fontSize = 9.5.sp,
+                        fontSize = 9.5.appSp,
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier.padding(top = 14.dp, bottom = Spacing.xl),
                     )
@@ -228,10 +236,10 @@ private fun GroupLabel(text: String) {
     Text(
         text = text.uppercase(),
         color = Text3,
-        fontSize = 9.5.sp,
+        fontSize = 9.5.appSp,
         fontFamily = FontFamily.Monospace,
-        letterSpacing = 1.5.sp,
-        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 7.dp),
+        letterSpacing = 1.5.appSp,
+        modifier = Modifier.padding(horizontal = AppType.card.relative(20.dp)).padding(top = 16.dp, bottom = 7.dp),
     )
 }
 
@@ -241,34 +249,36 @@ private fun SettingsRow(
     title: String,
     description: String,
     badge: String? = null,
-    onClick: () -> Unit,
+    value: String? = null,
+    onClick: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 11.dp),
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier.semantics(mergeDescendants = true) {})
+            .heightIn(min = 48.dp)
+            .padding(horizontal = AppType.card.relative(18.dp), vertical = AppType.card.relative(11.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(AppType.card.relative(30.dp))
                 .clip(RoundedCornerShape(9.dp))
                 .background(Surface2),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(AppType.card.relative(16.dp)))
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(AppType.card.relative(14.dp)))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.Medium)
-            Text(description, color = Text3, fontSize = 11.5.sp, modifier = Modifier.padding(top = 2.dp))
+            Text(description, color = Text3, fontSize = 11.5.appSp, modifier = Modifier.padding(top = 2.dp))
         }
         if (badge != null) {
             Text(
                 text = badge,
                 color = Mint,
-                fontSize = 9.sp,
+                fontSize = 9.appSp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier
                     .clip(RoundedCornerShape(999.dp))
@@ -278,36 +288,14 @@ private fun SettingsRow(
             )
             Spacer(Modifier.width(Spacing.small))
         }
-        Icon(Icons.Filled.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(15.dp))
-    }
-}
-
-/** Soon row — single line, dimmed, transparent icon tile, "Soon" chip. Not tappable. */
-@Composable
-private fun SoonRow(icon: ImageVector, title: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(0.45f)
-            .padding(horizontal = 18.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.size(30.dp), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+        if (value != null) {
+            Spacer(Modifier.width(AppType.card.gap))
+            Text(value, color = TextSecondary, style = AppTextStyles.footnote)
+            Spacer(Modifier.width(AppType.card.inlineGap))
         }
-        Spacer(Modifier.width(14.dp))
-        Text(title, color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-        Text(
-            text = "SOON",
-            color = Text3,
-            fontSize = 8.5.sp,
-            fontFamily = FontFamily.Monospace,
-            letterSpacing = 0.8.sp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .border(1.dp, BorderSubtle, RoundedCornerShape(999.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+        if (onClick != null) {
+            Icon(Icons.Filled.ChevronRight, null, tint = TextSecondary, modifier = Modifier.size(AppType.card.relative(15.dp)))
+        }
     }
 }
 

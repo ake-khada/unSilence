@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -51,7 +53,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -249,7 +250,7 @@ fun RelaySetEditorScreen(
                                 BasicTextField(
                                     value = image,
                                     onValueChange = { image = it },
-                                    textStyle = TextStyle(color = Color.White, fontSize = 13.sp),
+                                    textStyle = TextStyle(color = Color.White, fontSize = 13.appSp),
                                     cursorBrush = SolidColor(Brand),
                                     singleLine = true,
                                     decorationBox = { inner ->
@@ -309,7 +310,7 @@ fun RelaySetEditorScreen(
                         BasicTextField(
                             value = newRelayUrl,
                             onValueChange = { newRelayUrl = it },
-                            textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                            textStyle = TextStyle(color = Color.White, fontSize = 14.appSp),
                             cursorBrush = SolidColor(Brand),
                             singleLine = true,
                             decorationBox = { inner ->
@@ -394,7 +395,7 @@ private fun RelaySetTextField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
-        textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
+        textStyle = TextStyle(color = Color.White, fontSize = 15.appSp),
         cursorBrush = SolidColor(Brand),
         singleLine = singleLine,
         minLines = if (singleLine) 1 else 3,

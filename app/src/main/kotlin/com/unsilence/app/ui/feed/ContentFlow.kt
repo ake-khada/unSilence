@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppType
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,14 +26,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.domain.model.QuotedMediaPolicy
 import com.unsilence.app.data.model.EventModel
 import com.unsilence.app.data.model.PaymentTarget
 import com.unsilence.app.data.model.Segment
 import com.unsilence.app.data.model.shouldRenderAsCard
 import com.unsilence.app.ui.shared.CardRole
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface2
 import com.unsilence.app.ui.theme.TextSecondary
 
@@ -84,8 +85,8 @@ internal fun ContentFlow(
             color = TextSecondary,
             modifier = modifier
                 .clickable { actions.onNoteClick(navigateId) }
-                .padding(horizontal = if (isEmbedded) 0.dp else Spacing.medium)
-                .padding(bottom = Spacing.small),
+                .padding(horizontal = if (isEmbedded) 0.dp else AppType.card.side)
+                .padding(bottom = AppType.card.gap),
         )
         return
     }
@@ -96,7 +97,7 @@ internal fun ContentFlow(
     val density = LocalDensity.current
     val windowHeightPx = LocalWindowInfo.current.containerSize.height
     val screenHeightDp = windowHeightPx / density.density
-    val lineHeightDp = with(density) { 22.sp.toDp().value }
+    val lineHeightDp = with(density) { 22.appSp.toDp().value }
     val lineBudget = remember(screenHeightDp, lineHeightDp) {
         (((screenHeightDp * COLLAPSED_CARD_SCREEN_FRACTION) - COLLAPSED_CARD_CHROME_DP) /
             lineHeightDp).toInt().coerceIn(6, 32)
@@ -109,7 +110,7 @@ internal fun ContentFlow(
     }
     val overflow = if (maxLines < Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip
 
-    val hPad = if (isEmbedded) 0.dp else Spacing.medium
+    val hPad = if (isEmbedded) 0.dp else AppType.card.side
 
     // Resolve the actual card width before composing text. The overflow decision
     // and the entire source-order tail are final in the first layout frame.
@@ -154,7 +155,7 @@ internal fun ContentFlow(
                                     modifier      = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = hPad)
-                                        .padding(bottom = Spacing.small),
+                                        .padding(bottom = AppType.card.gap),
                                 )
                                 remainingLines = (remainingLines - layout.lineCount).coerceAtLeast(0)
                                 hasTextOverflow = layout.hasOverflow
@@ -174,7 +175,7 @@ internal fun ContentFlow(
                                     showMinimalFallback = true,
                                     modifier          = Modifier
                                         .padding(horizontal = hPad)
-                                        .padding(bottom = Spacing.small),
+                                        .padding(bottom = AppType.card.gap),
                                 )
                                 ogCardsRendered++
                             }
@@ -195,7 +196,7 @@ internal fun ContentFlow(
                             target = current.target,
                             modifier = Modifier
                                 .padding(horizontal = hPad)
-                                .padding(bottom = Spacing.small),
+                                .padding(bottom = AppType.card.gap),
                         )
                         i++
                     }
@@ -226,7 +227,7 @@ internal fun ContentFlow(
                             } else null,
                             modifier            = Modifier
                                 .padding(horizontal = hPad)
-                                .padding(bottom = Spacing.small),
+                                .padding(bottom = AppType.card.gap),
                         )
                         i = j
                     }
@@ -274,7 +275,7 @@ internal fun ContentFlow(
                             thumbnailCache   = services.thumbnailCache,
                             modifier         = Modifier
                                 .padding(horizontal = hPad)
-                                .padding(bottom = Spacing.small),
+                                .padding(bottom = AppType.card.gap),
                         )
                         i = j
                     }
@@ -287,7 +288,7 @@ internal fun ContentFlow(
                             nestDepth       = nestDepth,
                             modifier        = Modifier
                                 .padding(horizontal = hPad)
-                                .padding(bottom = Spacing.small),
+                                .padding(bottom = AppType.card.gap),
                         )
                         i++
                     }
@@ -295,7 +296,7 @@ internal fun ContentFlow(
                         val seg = model.segments[i] as Segment.QuoteAddress
                         val chipMod = Modifier
                             .padding(horizontal = hPad)
-                            .padding(bottom = Spacing.small)
+                            .padding(bottom = AppType.card.gap)
                         if (seg.kind == 30023) {
                             // Quoted long-form → the canonical article card (same as feed).
                             EmbeddedArticleCard(
@@ -319,7 +320,7 @@ internal fun ContentFlow(
                             segment  = seg,
                             modifier = Modifier.padding(
                                 horizontal = hPad,
-                                vertical = Spacing.small,
+                                vertical = AppType.card.gap,
                             ),
                         )
                         i++
@@ -341,14 +342,14 @@ internal fun ContentFlow(
                             maxLines      = remainingLines,
                             overflow      = overflow,
                             textColor     = TextSecondary,
-                            overflowWidthPx = (textWidthPx - with(density) { Spacing.small.roundToPx() })
+                            overflowWidthPx = (textWidthPx - with(density) { AppType.card.gap.roundToPx() })
                                 .takeIf { maxLines != Int.MAX_VALUE },
                             modifier      = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = hPad)
-                                .padding(bottom = Spacing.small)
+                                .padding(bottom = AppType.card.gap)
                                 .drawBehind { drawRect(color = railColor, size = Size(3.dp.toPx(), size.height)) }
-                                .padding(start = Spacing.small),
+                                .padding(start = AppType.card.gap),
                         )
                         remainingLines = (remainingLines - layout.lineCount).coerceAtLeast(0)
                         hasTextOverflow = layout.hasOverflow
@@ -371,8 +372,8 @@ internal fun ContentFlow(
                     color    = TextSecondary,
                     style = AppTextStyles.bodySmall,
                     modifier = Modifier
-                        .padding(horizontal = Spacing.medium)
-                        .padding(bottom = Spacing.micro)
+                        .padding(horizontal = AppType.card.side)
+                        .padding(bottom = AppType.card.inlineGap)
                         .clickable { expanded = !expanded },
                 )
             }
@@ -385,11 +386,11 @@ internal fun ContentFlow(
                     color    = TextSecondary,
                     style = AppTextStyles.caption,
                     modifier = Modifier
-                        .padding(horizontal = Spacing.medium)
-                        .padding(bottom = Spacing.small)
+                        .padding(horizontal = AppType.card.side)
+                        .padding(bottom = AppType.card.gap)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Surface2)
-                        .padding(horizontal = Spacing.small, vertical = Spacing.micro),
+                        .padding(horizontal = AppType.card.gap, vertical = AppType.card.inlineGap),
                 )
             }
         }

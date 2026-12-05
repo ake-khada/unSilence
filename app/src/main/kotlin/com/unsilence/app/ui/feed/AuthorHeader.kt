@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.runtime.Composable
 import com.unsilence.app.ui.shared.rememberCardWot
 import androidx.compose.runtime.remember
@@ -32,7 +35,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.WotLookup
@@ -43,10 +45,10 @@ import com.unsilence.app.ui.shared.SelfDeclaredNostrAddressText
 import com.unsilence.app.ui.shared.WotFeedMetaTimestamp
 import com.unsilence.app.ui.shared.selfDeclaredNostrAddressPresentation
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 
-private val RepostAttributionStyle = AppTextStyles.footnote.copy(lineHeight = 14.sp)
+private val RepostAttributionStyle: TextStyle
+    @Composable get() = AppTextStyles.footnote.copy(lineHeight = 14.appSp)
 
 /**
  * Avatar + display name + self-declared Nostr address + timestamp row.
@@ -106,7 +108,7 @@ internal fun AuthorHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Avatar + name are one clickable zone → opens author's profile
@@ -123,7 +125,7 @@ internal fun AuthorHeader(
                 modifier      = Modifier.size(Sizing.avatar),
                 lookupProfile = lookupProfile,
             )
-            Spacer(Modifier.width(Spacing.small))
+            Spacer(Modifier.width(AppType.card.gap))
             if (referenceRepost) {
                 Column(
                     modifier = Modifier.weight(1f),
@@ -157,7 +159,7 @@ internal fun AuthorHeader(
                 }
             }
         }
-        Spacer(Modifier.width(Spacing.micro))
+        Spacer(Modifier.width(AppType.card.inlineGap))
         WotFeedMetaTimestamp(
             lookup = rememberCardWot(pubkey, wotLookup),
             mode = feedWotDisplayMode,
@@ -187,7 +189,7 @@ private fun RepostAuthorHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
         verticalAlignment = Alignment.Top,
     ) {
         HeaderAvatar(
@@ -199,7 +201,7 @@ private fun RepostAuthorHeader(
                 .clickable(role = Role.Button) { onAuthorClick(pubkey) },
             lookupProfile = lookupProfile,
         )
-        Spacer(Modifier.width(Spacing.small))
+        Spacer(Modifier.width(AppType.card.gap))
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(1.dp),
@@ -221,7 +223,7 @@ private fun RepostAuthorHeader(
                 ) {
                     AuthorNameRow(pubkey, authorLabel, nostrAddress)
                 }
-                Spacer(Modifier.width(Spacing.micro))
+                Spacer(Modifier.width(AppType.card.inlineGap))
                 WotFeedMetaTimestamp(
                     lookup = rememberCardWot(pubkey, wotLookup),
                     mode = feedWotDisplayMode,

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
 import com.unsilence.app.data.DEFAULT_WOT_RELAY
+import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.domain.model.GlobalFeedLens
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
@@ -23,6 +24,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayPreferencesStoreTest {
+
+    @Test fun `text size survives store recreation and account changes and defaults for unknown values`() = runTest {
+        val data = newDataStore()
+        val store = RelayPreferencesStore(data, backgroundScope)
+        assertEquals(AppTextSize.Default, store.readTextSize())
+        for (size in AppTextSize.entries) {
+            store.setTextSize(size)
+            assertEquals(size, RelayPreferencesStore(data, backgroundScope).readTextSize())
+        }
+        store.ensureWotPrefsOwner("a".repeat(64))
+        store.ensureWotPrefsOwner("b".repeat(64))
+        assertEquals(AppTextSize.Larger, store.readTextSize())
+        data.edit { it[stringPreferencesKey("text_size")] = "unknown" }
+        assertEquals(AppTextSize.Default, store.readTextSize())
+    }
 
     @Test
     fun `owner reset decision ignores missing and matching owners`() {

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings.keys
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import android.app.Activity
@@ -67,7 +69,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.fragment.app.FragmentActivity
@@ -352,7 +353,7 @@ private fun KeysTopBar(onDismiss: () -> Unit) {
         Text(
             text = "Keys",
             color = Color.White,
-            fontSize = 19.sp,
+            fontSize = 19.appSp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
@@ -372,7 +373,7 @@ private fun PublicKeyCard(
             text = publicNpub ?: "No public key loaded.",
             color = Color.White,
             style = AppTextStyles.footnote,
-            lineHeight = 17.sp,
+            lineHeight = 17.appSp,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -426,14 +427,14 @@ private fun LocalSecretKeyCard(
                 text = value,
                 color = Color.White,
                 style = AppTextStyles.footnote,
-                lineHeight = 17.sp,
+                lineHeight = 17.appSp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
                 text = "Masks in ${remainingSeconds}s",
                 color = Text3,
-                fontSize = 10.sp,
+                fontSize = 10.appSp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.padding(top = 6.dp),
             )
@@ -482,8 +483,8 @@ private fun AmberModeCard(
                 "Install Amber to manage this account's secret key and approve signatures outside unSilence."
             },
             color = TextSecondary,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            fontSize = 12.5.appSp,
+            lineHeight = 18.appSp,
             modifier = Modifier.padding(top = 6.dp),
         )
         Spacer(Modifier.height(Spacing.small))
@@ -518,14 +519,14 @@ private fun LocalStorageCard() {
         Text(
             text = "Encrypted with AES-256 by a hardware-backed Android Keystore key. Never leaves this device; excluded from backups.",
             color = TextSecondary,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            fontSize = 12.5.appSp,
+            lineHeight = 18.appSp,
         )
         Text(
             text = "Losing this device without a backup of your nsec means losing the account.",
             color = Color.White,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            fontSize = 12.5.appSp,
+            lineHeight = 18.appSp,
             modifier = Modifier.padding(top = 8.dp),
         )
     }
@@ -537,8 +538,8 @@ private fun AmberStorageCard() {
         Text(
             text = "Nothing stored here — this app keeps only your public key. Back up your secret key from inside Amber.",
             color = TextSecondary,
-            fontSize = 12.5.sp,
-            lineHeight = 18.sp,
+            fontSize = 12.5.appSp,
+            lineHeight = 18.appSp,
         )
     }
 }

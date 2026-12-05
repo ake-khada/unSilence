@@ -23,8 +23,8 @@ class ThemeAccessibilityTest {
 
     @Test
     fun `material typography uses app scale`() {
-        assertEquals(AppType.body, UnsilenceTypography.bodyMedium.fontSize)
-        assertEquals(AppType.subheading, UnsilenceTypography.titleMedium.fontSize)
-        assertEquals(AppType.caption, UnsilenceTypography.labelSmall.fontSize)
+        assertEquals(DefaultType.body, DefaultType.material.bodyMedium.fontSize)
+        assertEquals(DefaultType.subheading, DefaultType.material.titleMedium.fontSize)
+        assertEquals(DefaultType.caption, DefaultType.material.labelSmall.fontSize)
     }
 }

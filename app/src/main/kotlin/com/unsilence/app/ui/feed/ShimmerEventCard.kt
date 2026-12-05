@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.AppType
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -26,7 +27,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Surface2
 
@@ -55,7 +55,7 @@ fun ShimmerEventCard(modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
     ) {
         // Header: avatar + name + timestamp
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -65,7 +65,7 @@ fun ShimmerEventCard(modifier: Modifier = Modifier) {
                     .clip(CircleShape)
                     .then(shimmer),
             )
-            Spacer(Modifier.width(Spacing.small))
+            Spacer(Modifier.width(AppType.card.gap))
             Box(
                 modifier = Modifier
                     .width(120.dp)
@@ -82,7 +82,7 @@ fun ShimmerEventCard(modifier: Modifier = Modifier) {
                     .then(shimmer),
             )
         }
-        Spacer(Modifier.height(Spacing.small))
+        Spacer(Modifier.height(AppType.card.gap))
 
         // Text lines
         Box(

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.appSp
+
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
@@ -86,7 +88,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.memory.RelayHealthInfo
@@ -184,14 +185,14 @@ private fun RelayCategoryRail(
             Text(
                 text = cat.description,
                 color = TextSecondary,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
+                fontSize = 11.5.appSp,
+                lineHeight = 16.appSp,
                 modifier = Modifier.weight(1f),
             )
             Text(
                 text = counts.getOrElse(selectedIndex) { 0 }.toString(),
                 color = Text3,
-                fontSize = 10.sp,
+                fontSize = 10.appSp,
                 fontFamily = FontFamily.Monospace,
             )
         }
@@ -471,7 +472,7 @@ private fun AddRelayInput(placeholder: String, onAdd: (String) -> Unit) {
         BasicTextField(
             value         = input,
             onValueChange = { input = it },
-            textStyle     = TextStyle(color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+            textStyle     = TextStyle(color = Color.White, fontSize = 12.appSp, fontFamily = FontFamily.Monospace),
             cursorBrush   = SolidColor(Brand),
             singleLine    = true,
             decorationBox = { inner ->
@@ -577,7 +578,7 @@ internal fun RwPill(label: String, on: Boolean, onClick: () -> Unit) {
                 .border(1.dp, if (on) Brand.copy(alpha = 0.4f) else BorderDefault, RoundedCornerShape(6.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, color = if (on) Brand else Text3, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Text(label, color = if (on) Brand else Text3, fontSize = 10.appSp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
         }
     }
 }
@@ -848,7 +849,7 @@ private fun RelayHealthSummary(
         Text(
             text = if (testing) "Testing…" else "Test",
             color = Brand,
-            fontSize = 10.sp,
+            fontSize = 10.appSp,
             fontFamily = FontFamily.Monospace,
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
@@ -936,8 +937,8 @@ private fun PingLabel(latencyMs: Int?) {
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.padding(end = 8.dp),
     ) {
-        Text(qualifier, color = color, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = Modifier.width(28.dp))
-        Text(if (pingStr.isEmpty()) "   " else " · ", color = color, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
-        Text(pingStr, color = color, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = Modifier.width(42.dp))
+        Text(qualifier, color = color, fontSize = 10.appSp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = Modifier.width(28.dp))
+        Text(if (pingStr.isEmpty()) "   " else " · ", color = color, fontSize = 10.appSp, fontFamily = FontFamily.Monospace, maxLines = 1)
+        Text(pingStr, color = color, fontSize = 10.appSp, fontFamily = FontFamily.Monospace, maxLines = 1, modifier = Modifier.width(42.dp))
     }
 }

@@ -86,7 +86,6 @@ fun NotificationEventRow(
 // avatar. The φ spacing splits (12/20) bracket it — 12 would clip 13sp text, 20
 // is too airy — so the type-scale step is the correct compact anchor, snapped to
 // a named token rather than a raw literal.
-private val NotifLineHeight = AppType.bodyLarge
 
 // Trim the leading above the first line and below the last, and center glyphs
 // within each line box. Without this, lineHeight (15sp) on 13sp text distributes
@@ -113,7 +112,7 @@ private fun NotificationPrimaryText(
         modifier = modifier,
         color = color,
         fontSize = AppType.bodySmall,
-        lineHeight = NotifLineHeight,
+        lineHeight = AppType.bodyLarge,
         fontWeight = fontWeight,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,

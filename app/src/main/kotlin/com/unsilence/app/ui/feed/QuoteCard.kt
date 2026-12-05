@@ -44,7 +44,6 @@ import com.unsilence.app.data.model.resolveDisplayModel
 import com.unsilence.app.ui.shared.CardRole
 import com.unsilence.app.ui.shared.WotFeedMetaTimestamp
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.SurfaceVariant
 import com.unsilence.app.ui.theme.TextSecondary
@@ -166,20 +165,21 @@ internal fun QuoteCard(
     }
 
     val quotePadding = when (nestDepth) {
-        0 -> Spacing.medium
-        1 -> Spacing.small
-        else -> Spacing.micro
+        0 -> AppType.card.side
+        1 -> AppType.card.gap
+        else -> AppType.card.inlineGap
     }
     val quoteCornerRadius = when (nestDepth) {
         0 -> 12.dp
         1 -> 8.dp
         else -> 5.dp
     }
-    val avatarSize = when (nestDepth) {
+    val baseAvatarSize = when (nestDepth) {
         0 -> 24.dp
         1 -> 20.dp
         else -> 18.dp
     }
+    val avatarSize = AppType.card.relative(baseAvatarSize)
 
     Box(
         modifier = modifier
@@ -296,7 +296,7 @@ internal fun QuoteCard(
                         )
                     }
                     if (hasDeeperQuote) {
-                        Spacer(Modifier.height(Spacing.micro))
+                        Spacer(Modifier.height(AppType.card.inlineGap))
                         QuoteChainContinuationChip(
                             onClick = { actions.onNoteClick(segment.eventId) },
                         )
@@ -333,7 +333,7 @@ internal fun QuoteCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(SurfaceVariant, RoundedCornerShape(8.dp))
-                    .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                    .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
             ) {
                 Text(
                     text = "Quoted note unavailable",
@@ -378,7 +378,7 @@ private fun QuoteChainContinuationChip(
             .clip(RoundedCornerShape(5.dp))
             .background(SurfaceVariant)
             .clickable(onClick = onClick)
-            .padding(horizontal = Spacing.small, vertical = Spacing.micro),
+            .padding(horizontal = AppType.card.gap, vertical = AppType.card.inlineGap),
     ) {
         Text(
             text = "Quote chain continues",
@@ -387,7 +387,7 @@ private fun QuoteChainContinuationChip(
             fontWeight = FontWeight.Medium,
             modifier = Modifier.weight(1f),
         )
-        Spacer(Modifier.width(Spacing.micro))
+        Spacer(Modifier.width(AppType.card.inlineGap))
         Icon(
             imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
             contentDescription = null,

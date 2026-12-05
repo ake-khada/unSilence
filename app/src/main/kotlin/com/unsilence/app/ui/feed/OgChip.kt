@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.shared.AutomaticMediaGate
 
 import com.unsilence.app.ui.theme.AppTextStyles
@@ -30,7 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.model.Segment
 import com.unsilence.app.data.relay.OgMetadata
@@ -162,7 +163,7 @@ private fun OgPreviewCardContent(
                         color      = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
                         style = AppTextStyles.bodySmall,
-                        lineHeight = 17.sp,
+                        lineHeight = 17.appSp,
                         maxLines   = 2,
                         overflow   = TextOverflow.Ellipsis,
                     )

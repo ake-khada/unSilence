@@ -1,20 +1,22 @@
 package com.unsilence.app.ui.theme
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 
 /** Shared geometry; surface-specific color/emphasis stays at the call site. */
-object AppTextStyles {
-    val caption = TextStyle(fontSize = AppType.caption, lineHeight = 16.sp)
-    val footnote = TextStyle(fontSize = AppType.footnote, lineHeight = 16.sp)
-    val bodySmall = TextStyle(fontSize = AppType.bodySmall, lineHeight = 18.sp)
-    val body = TextStyle(fontSize = AppType.body, lineHeight = 20.sp)
-    val bodyLarge = TextStyle(fontSize = AppType.bodyLarge, lineHeight = 22.sp)
-    val subheading = TextStyle(fontSize = AppType.subheading, lineHeight = 24.sp)
-    val heading = TextStyle(fontSize = AppType.heading, lineHeight = 26.sp)
-    val title = TextStyle(fontSize = AppType.title, lineHeight = 30.sp)
+@Immutable
+internal class TextStyles(type: TypeScale) {
+    val caption = TextStyle(fontSize = type.caption, lineHeight = type.scaledSp(16f))
+    val footnote = TextStyle(fontSize = type.footnote, lineHeight = type.scaledSp(16f))
+    val bodySmall = TextStyle(fontSize = type.bodySmall, lineHeight = type.scaledSp(18f))
+    val body = TextStyle(fontSize = type.body, lineHeight = type.scaledSp(20f))
+    val bodyLarge = TextStyle(fontSize = type.bodyLarge, lineHeight = type.scaledSp(22f))
+    val subheading = TextStyle(fontSize = type.subheading, lineHeight = type.scaledSp(24f))
+    val heading = TextStyle(fontSize = type.heading, lineHeight = type.scaledSp(26f))
+    val title = TextStyle(fontSize = type.title, lineHeight = type.scaledSp(30f))
 
     internal val author = body.copy(fontWeight = FontWeight.SemiBold)
-    internal val metadata = caption.copy(fontSize = 10.5.sp, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace)
+    internal val metadata = caption.copy(fontSize = type.scaledSp(10.5f), fontFamily = FontFamily.Monospace)
 }

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.foundation.background
@@ -59,7 +61,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -148,7 +149,7 @@ fun RelayDiscoveryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     // No back arrow — gesture-based dismiss (BackHandler), consistent with Settings.
-                    Text("Discover relays", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Discover relays", color = Color.White, fontSize = 17.appSp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -205,7 +206,7 @@ private fun LazyListScope.relaySection(
             color = Text3,
             style = AppTextStyles.caption,
             fontWeight = FontWeight.Medium,
-            letterSpacing = 0.8.sp,
+            letterSpacing = 0.8.appSp,
             modifier = Modifier.fillMaxWidth().padding(start = Spacing.medium, end = Spacing.medium, top = Spacing.medium, bottom = Spacing.small),
         )
     }
@@ -235,12 +236,12 @@ private fun DiscoveryCard(e: RelayDirectoryEntry, isAdded: Boolean, onAdd: () ->
                 Spacer(Modifier.width(Spacing.small))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(e.name ?: discoveryHost(e.url), color = Color.White, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(discoveryHost(e.url), color = Text3, fontSize = 11.5f.sp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(discoveryHost(e.url), color = Text3, fontSize = 11.5f.appSp, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (!e.description.isNullOrBlank()) {
                 Spacer(Modifier.height(7.dp))
-                Text(e.description!!, color = TextSecondary, fontSize = 12.5f.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(e.description!!, color = TextSecondary, fontSize = 12.5f.appSp, lineHeight = 17.appSp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -253,8 +254,8 @@ private fun DiscoveryCard(e: RelayDirectoryEntry, isAdded: Boolean, onAdd: () ->
                 if (e.followsUsing > 0) FootStat(dot = null, text = "${e.followsUsing} you follow", color = TextSecondary)
                 // Inline capability markers — same treatment as Search, color-coded.
                 // Paid renders after Search, or in its place when there's no Search.
-                if (e.supportedNips.contains(50) && !unreachable) Text("Search", color = Brand.copy(alpha = 0.7f), fontSize = 11.5f.sp, fontWeight = FontWeight.Medium)
-                if (e.payment && !unreachable) Text("Paid", color = Zap.copy(alpha = 0.7f), fontSize = 11.5f.sp, fontWeight = FontWeight.Medium)
+                if (e.supportedNips.contains(50) && !unreachable) Text("Search", color = Brand.copy(alpha = 0.7f), fontSize = 11.5f.appSp, fontWeight = FontWeight.Medium)
+                if (e.payment && !unreachable) Text("Paid", color = Zap.copy(alpha = 0.7f), fontSize = 11.5f.appSp, fontWeight = FontWeight.Medium)
             }
         }
         Spacer(Modifier.width(Spacing.medium))
@@ -269,7 +270,7 @@ private fun FootStat(dot: Color?, text: String, color: Color) {
             Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dot))
             Spacer(Modifier.width(5.dp))
         }
-        Text(text, color = color, fontSize = 11.5f.sp, maxLines = 1)
+        Text(text, color = color, fontSize = 11.5f.appSp, maxLines = 1)
     }
 }
 
@@ -322,7 +323,7 @@ private fun SheetRow(title: String, subtitle: String, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = Spacing.large, vertical = 12.dp),
     ) {
         Text(title, color = Color.White, style = AppTextStyles.bodyLarge, fontWeight = FontWeight.Medium)
-        Text(subtitle, color = TextSecondary, fontSize = 12.5f.sp)
+        Text(subtitle, color = TextSecondary, fontSize = 12.5f.appSp)
     }
 }
 
@@ -347,7 +348,7 @@ private fun DiscoverySearchField(query: String, onQuery: (String) -> Unit) {
                 value = query,
                 onValueChange = onQuery,
                 singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                textStyle = TextStyle(color = Color.White, fontSize = 14.appSp),
                 cursorBrush = SolidColor(Brand),
                 modifier = Modifier.fillMaxWidth(),
             )

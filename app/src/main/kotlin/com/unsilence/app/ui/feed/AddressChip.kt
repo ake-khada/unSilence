@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +32,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.model.Segment
 import com.unsilence.app.ui.theme.AppType
@@ -174,7 +175,7 @@ internal fun AddressChip(
                     text       = segment.dTag.replace("-", " "),
                     color      = Color.White.copy(alpha = 0.7f),
                     style = AppTextStyles.body,
-                    lineHeight = 18.sp,
+                    lineHeight = 18.appSp,
                     maxLines   = 2,
                     overflow   = TextOverflow.Ellipsis,
                 )

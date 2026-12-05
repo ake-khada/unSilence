@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.compose
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -82,7 +84,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -358,7 +359,7 @@ fun ComposeScreen(
                     },
                     color = if (isFailed) Like else TextSecondary,
                     style = AppTextStyles.body,
-                    letterSpacing = 0.5.sp,
+                    letterSpacing = 0.5.appSp,
                 )
 
                 Spacer(Modifier.weight(1f))
@@ -455,8 +456,8 @@ fun ComposeScreen(
                     Column(
                         modifier = Modifier.fillMaxWidth().weight(1f).draftBounds(draftOrigin)
                             .background(Black).verticalScroll(rememberScrollState())
-                            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-                        verticalArrangement = Arrangement.spacedBy(Spacing.small),
+                            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
+                        verticalArrangement = Arrangement.spacedBy(AppType.card.gap),
                     ) {
                         DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = initialDraft != null)
                         val readyForFocus = rememberDraftReadyForFocus(draftOrigin)

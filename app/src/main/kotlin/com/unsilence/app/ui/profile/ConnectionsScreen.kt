@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -44,7 +46,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -324,7 +325,7 @@ private fun ConnectionPersonRow(row: ConnectionRow, onClick: () -> Unit) {
                     Text(
                         text = "follows you",
                         color = TextSecondary,
-                        fontSize = 10.sp,
+                        fontSize = 10.appSp,
                         modifier = Modifier
                             .border(1.dp, BorderSubtle, RoundedCornerShape(4.dp))
                             .padding(horizontal = 5.dp, vertical = 2.dp),

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.compose
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -52,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.blossom.AttachmentQuality
 import com.unsilence.app.ui.theme.BrandDeep
@@ -328,7 +329,7 @@ fun AttachmentBlock(
                             Text(
                                 text = host,
                                 color = TextSecondary.copy(alpha = 0.6f),
-                                fontSize = 10.sp,
+                                fontSize = 10.appSp,
                             )
                         }
                     }

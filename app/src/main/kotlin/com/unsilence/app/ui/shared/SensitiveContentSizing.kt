@@ -5,7 +5,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Spacing
+import com.unsilence.app.ui.theme.CardDimensions
 
 /**
  * One third of the usable feed window, with a readable minimum in small windows.
@@ -31,6 +31,6 @@ internal val CardRole.usesCompactSensitivePlaceholder: Boolean
     get() = this == CardRole.Embedded || this == CardRole.EmbeddedArticle
 
 /** Ordinary posts and resolved reposts share gutters; embedded containers own theirs. */
-internal fun Modifier.sensitiveContentPlaceholderPadding(role: CardRole): Modifier =
+internal fun Modifier.sensitiveContentPlaceholderPadding(role: CardRole, card: CardDimensions): Modifier =
     if (role.usesCompactSensitivePlaceholder) this
-    else padding(horizontal = Spacing.medium, vertical = Spacing.small)
+    else padding(horizontal = card.side, vertical = card.gap)

@@ -75,6 +75,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
+import com.unsilence.app.domain.model.AppTextSize
+import com.unsilence.app.ui.settings.AppearanceSettingsScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -112,7 +114,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
@@ -208,6 +209,8 @@ fun AppNavigation(
     ownPubkey: String,
     sessionKey: String,
     onLogout: () -> Unit,
+    textSize: AppTextSize,
+    onTextSizeChange: (AppTextSize) -> Unit,
 ) {
     val showSnackbar = LocalShowSnackbar.current
     var selectedTab          by rememberSaveable { mutableIntStateOf(0) }
@@ -721,6 +724,7 @@ fun AppNavigation(
                     onDismiss = navigator::pop,
                     navigationOwnsBack = true,
                 )
+                AppDestination.Appearance -> AppearanceSettingsScreen(textSize, onTextSizeChange)
                 AppDestination.MediaData -> com.unsilence.app.ui.settings.MediaDataSettingsScreen(
                     onDismiss = navigator::pop,
                     navigationOwnsBack = true,

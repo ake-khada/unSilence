@@ -60,7 +60,6 @@ import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Zap
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -128,7 +127,7 @@ internal fun EventActionBar(
         modifier = modifier
             .fillMaxWidth()
             .clickable { onNoteClick() }
-            .padding(bottom = Spacing.small),
+            .padding(bottom = AppType.card.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 5 action slots: reply · repost/quote · react · zap · dropdown chevron
@@ -300,7 +299,7 @@ internal fun EventActionButton(
             modifier           = if (pending) Modifier.size(Sizing.actionIcon).pendingPulse() else Modifier.size(Sizing.actionIcon),
         )
         if (count > 0) {
-            Spacer(Modifier.width(Spacing.micro))
+            Spacer(Modifier.width(AppType.card.inlineGap))
             Text(
                 text     = formatCount(count),
                 color    = tint,
@@ -353,7 +352,7 @@ internal fun EventReactButton(
                 )
             }
             if (count > 0) {
-                Spacer(Modifier.width(Spacing.micro))
+                Spacer(Modifier.width(AppType.card.inlineGap))
                 Text(
                     text     = formatCount(count),
                     color    = tint,
@@ -485,7 +484,7 @@ internal fun EventZapButton(
                 )
             }
             if (sats > 0) {
-                Spacer(Modifier.width(Spacing.micro))
+                Spacer(Modifier.width(AppType.card.inlineGap))
                 Text(
                     text     = sats.toCompactSats(),
                     color    = tint,

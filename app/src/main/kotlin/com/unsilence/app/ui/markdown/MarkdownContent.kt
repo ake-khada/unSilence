@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.markdown
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.shared.AutomaticMediaGate
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
@@ -31,7 +33,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.unsilence.app.data.model.markdown.MarkdownDocument
 import com.unsilence.app.data.model.markdown.MdBlock
@@ -95,10 +96,10 @@ private fun MdBlockView(
     when (block) {
         is MdBlock.Heading -> {
             val (size, line) = when (block.level) {
-                1    -> AppType.display to 30.sp
-                2    -> AppType.heading to 24.sp
-                3    -> AppType.subheading to 22.sp
-                else -> AppType.body to 20.sp
+                1    -> AppType.display to 30.appSp
+                2    -> AppType.heading to 24.appSp
+                3    -> AppType.subheading to 22.appSp
+                else -> AppType.body to 20.appSp
             }
             InlineMd(
                 inlines       = block.inlines,
@@ -115,7 +116,7 @@ private fun MdBlockView(
                 inlines       = block.inlines,
                 textColor     = textColor,
                 fontSize      = AppType.bodyLarge,
-                lineHeight    = 24.sp,
+                lineHeight    = 24.appSp,
                 onHashtagClick = onHashtagClick,
             )
         }
@@ -143,7 +144,7 @@ private fun MdBlockView(
                             text     = if (block.ordered) "${index + 1}. " else "•  ",
                             color    = textColor,
                             style = AppTextStyles.bodyLarge,
-                            lineHeight = 24.sp,
+                            lineHeight = 24.appSp,
                         )
                         Column(
                             modifier = Modifier.weight(1f),
@@ -172,7 +173,7 @@ private fun MdBlockView(
                     color      = textColor,
                     fontFamily = FontFamily.Monospace,
                     style = AppTextStyles.bodySmall,
-                    lineHeight = 20.sp,
+                    lineHeight = 20.appSp,
                 )
             }
         }

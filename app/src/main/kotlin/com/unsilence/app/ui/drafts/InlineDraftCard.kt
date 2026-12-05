@@ -1,5 +1,6 @@
 package com.unsilence.app.ui.drafts
 
+import com.unsilence.app.ui.theme.AppType
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.animateInt
@@ -59,7 +60,6 @@ import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.theme.Black
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.thread.threadReplyIndent
 
@@ -112,7 +112,7 @@ internal fun DraftAuthorHeader(
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (pubkey != null) AvatarImage(pubkey, profile?.picture, Modifier.size(Sizing.avatar))
-        Spacer(Modifier.width(Spacing.small))
+        Spacer(Modifier.width(AppType.card.gap))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             AuthorNameRow(
                 pubkey = pubkey.orEmpty(),
@@ -144,7 +144,7 @@ internal fun InlineDraftCard(
     val origin = "${LocalDraftEntry.current}/$place/${draft.key}"
     Column(modifier.fillMaxWidth().draftBounds(origin).clipToBounds().background(Black)
         .clickable(onClickLabel = "Resume draft") { onResume(draft.key, origin) }
-        .padding(horizontal = Spacing.medium, vertical = Spacing.small)) {
+        .padding(horizontal = AppType.card.side, vertical = AppType.card.gap)) {
         DraftAuthorHeader(pubkey, profile, showDraftMark = true) {
             if (onHide != null) IconButton(onClick = onHide) {
                 Icon(Icons.Filled.Close, "Hide from feed", tint = TextSecondary, modifier = Modifier.size(18.dp))
@@ -155,7 +155,7 @@ internal fun InlineDraftCard(
         } else {
             if (draft.previewText.isNotEmpty()) Text(draft.previewText, style = AppTextStyles.bodyLarge,
                 color = Color.White, maxLines = 4, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = Spacing.small))
+                modifier = Modifier.padding(top = AppType.card.gap))
             val poster = remember(draft.blocks) {
                 draft.blocks.filterIsInstance<DraftBlock.Attachment>().firstNotNullOfOrNull { attachment ->
                     val url = attachment.thumbnailUrl ?: attachment.url.takeIf { attachment.mimeType.startsWith("image/") }
@@ -167,7 +167,7 @@ internal fun InlineDraftCard(
                     model = rememberWidthImageRequest(poster, 96.dp, aspectRatio = 1f),
                     contentDescription = "Draft attachment",
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.padding(top = Spacing.small).size(96.dp),
+                    modifier = Modifier.padding(top = AppType.card.gap).size(96.dp),
                 )
             }
             val details = listOfNotNull(

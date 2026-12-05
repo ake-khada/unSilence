@@ -375,8 +375,8 @@ fun ThreadScreen(
                                                     }
                                             },
                                             modifier = Modifier.padding(
-                                                horizontal = Spacing.medium,
-                                                vertical = Spacing.small,
+                                                horizontal = AppType.card.side,
+                                                vertical = AppType.card.gap,
                                             ),
                                         )
 
@@ -386,8 +386,8 @@ fun ThreadScreen(
                                             if (depthRow.muted) {
                                                 MutedContentHiddenCard(
                                                     modifier = Modifier.padding(
-                                                        horizontal = Spacing.medium,
-                                                        vertical = Spacing.small,
+                                                        horizontal = AppType.card.side,
+                                                        vertical = AppType.card.gap,
                                                     ),
                                                 )
                                             } else if (hiddenByWot(reply)) {

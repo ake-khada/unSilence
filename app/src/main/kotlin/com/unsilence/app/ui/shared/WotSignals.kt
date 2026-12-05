@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.shared
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +26,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.TextUnit
 import com.unsilence.app.data.memory.WotAssertionEntity
 import com.unsilence.app.data.memory.WotLookup
@@ -111,8 +112,8 @@ fun WotInlineLabel(
     prefix: String = "WoT",
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 10.5.sp,
-    lineHeight: TextUnit = 12.sp,
+    fontSize: TextUnit = 10.5.appSp,
+    lineHeight: TextUnit = 12.appSp,
     prefixFontWeight: FontWeight = FontWeight.Medium,
     numeralFontWeight: FontWeight = FontWeight.SemiBold,
 ) {
@@ -158,15 +159,15 @@ fun WotSearchSignal(
         is WotLookup.Scored -> WotInlineLabel(
             assertion = lookup.assertion,
             modifier = modifier,
-            fontSize = 11.sp,
-            lineHeight = 12.sp,
+            fontSize = 11.appSp,
+            lineHeight = 12.appSp,
             numeralFontWeight = FontWeight.SemiBold,
         )
         WotLookup.Absent -> Text(
             text = "–",
             color = Text3,
             style = AppTextStyles.caption,
-            lineHeight = 12.sp,
+            lineHeight = 12.appSp,
             fontWeight = FontWeight.SemiBold,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
@@ -193,8 +194,8 @@ fun WotImpersonationBadge(
         Text(
             text = "⚠",
             color = Zap,
-            fontSize = 10.sp,
-            lineHeight = 11.sp,
+            fontSize = 10.appSp,
+            lineHeight = 11.appSp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
         )
@@ -204,7 +205,7 @@ fun WotImpersonationBadge(
                 text = "name match: ${risk.protectedProfile.displayLabel}",
                 color = Zap.copy(alpha = 0.92f),
                 style = AppTextStyles.caption,
-                lineHeight = 12.sp,
+                lineHeight = 12.appSp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

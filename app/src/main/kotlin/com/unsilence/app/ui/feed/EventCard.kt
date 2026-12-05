@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.shared.AutomaticMediaGate
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.collectCardDataAsState
@@ -38,7 +40,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
@@ -58,7 +59,6 @@ import com.unsilence.app.ui.shared.sensitiveContentPlaceholderPadding
 import com.unsilence.app.ui.shared.usesCompactSensitivePlaceholder
 import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.Sizing
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.SurfaceVariant
 import com.unsilence.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
@@ -219,7 +219,7 @@ fun EventCard(
             mode = surface.sensitiveMode,
             sensitive = row.hasContentWarning,
             reason = row.contentWarningReason,
-            modifier = modifier.sensitiveContentPlaceholderPadding(role),
+            modifier = modifier.sensitiveContentPlaceholderPadding(role, AppType.card),
             compact = role.usesCompactSensitivePlaceholder,
         ) {
             ArticleLayout(
@@ -318,7 +318,7 @@ fun EventCard(
                 author = parent.author,
                 host = host,
                 videoOwnerId = row.id,
-                modifier = Modifier.padding(bottom = Spacing.small),
+                modifier = Modifier.padding(bottom = AppType.card.gap),
             )
         }
 
@@ -329,7 +329,7 @@ fun EventCard(
             mode = surface.sensitiveMode,
             sensitive = row.hasContentWarning,
             reason = row.contentWarningReason,
-            modifier = Modifier.sensitiveContentPlaceholderPadding(role),
+            modifier = Modifier.sensitiveContentPlaceholderPadding(role, AppType.card),
             compact = role.usesCompactSensitivePlaceholder,
         ) {
             Column {
@@ -355,7 +355,7 @@ fun EventCard(
                         wotLookup = surface.wotLookup,
                         onVoterClick = actions.onAuthorClick,
                         onWotSubjectsVisible = surface.onWotSubjectsVisible,
-                        modifier = Modifier.padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                        modifier = Modifier.padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
                     )
                 }
 
@@ -481,7 +481,7 @@ private fun ArticleLayout(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small)
+            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap)
             .clickable { actions.onArticleClick(row) },
     ) {
         // Author row
@@ -542,13 +542,13 @@ private fun ArticleLayout(
                     color      = Color.White,
                     fontWeight = FontWeight.Bold,
                     style = AppTextStyles.subheading,
-                    lineHeight = 22.sp,
+                    lineHeight = 22.appSp,
                     maxLines   = 2,
                     overflow   = TextOverflow.Ellipsis,
                     modifier   = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Spacing.medium)
-                        .padding(top = Spacing.small, bottom = Spacing.micro),
+                        .padding(horizontal = AppType.card.side)
+                        .padding(top = AppType.card.gap, bottom = AppType.card.inlineGap),
                 )
             }
 
@@ -564,8 +564,8 @@ private fun ArticleLayout(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = Spacing.medium)
-                        .padding(bottom = Spacing.small),
+                        .padding(horizontal = AppType.card.side)
+                        .padding(bottom = AppType.card.gap),
                 )
             }
 

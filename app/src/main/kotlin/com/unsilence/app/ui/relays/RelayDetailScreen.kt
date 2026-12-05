@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.shared.rememberWriteAwareDismiss
 import androidx.compose.animation.AnimatedVisibility
@@ -59,7 +61,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -165,7 +166,7 @@ fun RelayDetailScreen(
                     StatsStrip(e)
                     if (!e.description.isNullOrBlank()) {
                         DetailSection("About") {
-                            Text(e.description!!, color = TextSecondary, fontSize = 13.5f.sp, lineHeight = 20.sp)
+                            Text(e.description!!, color = TextSecondary, fontSize = 13.5f.appSp, lineHeight = 20.appSp)
                         }
                     }
                     if (e.supportedNips.isNotEmpty()) {
@@ -288,7 +289,7 @@ private fun ReachabilityRow(e: RelayDirectoryEntry) {
         Spacer(Modifier.width(10.dp))
         Text(headline, color = color, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.width(6.dp))
-        Text("· $detail", color = TextSecondary, fontSize = 12.5f.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text("· $detail", color = TextSecondary, fontSize = 12.5f.appSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -317,8 +318,8 @@ private fun StatsStrip(e: RelayDirectoryEntry) {
 private fun StatCell(modifier: Modifier, value: String, unit: String?, label: String, valueColor: Color) {
     Column(modifier = modifier.padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(value, color = valueColor, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            if (unit != null) Text(unit, color = valueColor, fontSize = 10.sp, modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
+            Text(value, color = valueColor, fontSize = 20.appSp, fontWeight = FontWeight.SemiBold)
+            if (unit != null) Text(unit, color = valueColor, fontSize = 10.appSp, modifier = Modifier.padding(start = 1.dp, bottom = 2.dp))
         }
         Spacer(Modifier.height(3.dp))
         Text(label, color = Text3, style = AppTextStyles.caption)
@@ -485,7 +486,7 @@ private fun OperatorRow(pubkeyHex: String, viewModel: RelayManagementViewModel, 
             SelfDeclaredNostrAddressText(
                 pubkey = pubkeyHex,
                 presentation = nostrAddress,
-                fontSize = 13.sp,
+                fontSize = 13.appSp,
                 modifier = Modifier.widthIn(max = 130.dp),
             )
         }
@@ -509,7 +510,7 @@ private fun PolicyRow(key: String, value: String, valueColor: Color, onClick: ((
 @Composable
 private fun DetailSection(label: String, content: @Composable () -> Unit) {
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.medium, vertical = Spacing.small)) {
-        Text(label.uppercase(), color = Text3, style = AppTextStyles.caption, fontWeight = FontWeight.Medium, letterSpacing = 0.8.sp)
+        Text(label.uppercase(), color = Text3, style = AppTextStyles.caption, fontWeight = FontWeight.Medium, letterSpacing = 0.8.appSp)
         Spacer(Modifier.height(Spacing.small))
         content()
     }

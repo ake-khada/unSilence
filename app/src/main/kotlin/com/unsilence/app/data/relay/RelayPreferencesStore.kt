@@ -18,6 +18,7 @@ import com.unsilence.app.data.memory.DEFAULT_HASHTAG_CAP
 import com.unsilence.app.data.memory.WotProviderDescriptor
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.domain.model.AutomaticMediaPreferences
+import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.domain.model.AutomaticMediaMode
 import com.unsilence.app.domain.model.GlobalFeedLens
 import com.unsilence.app.domain.model.parseGlobalFeedLens
@@ -60,6 +61,7 @@ private val KEY_FEED_WOT_DISPLAY_MODE = stringPreferencesKey("feed_wot_display_m
 private val KEY_GLOBAL_FEED_LENS = stringPreferencesKey("global_feed_lens")
 private val KEY_WOT_FILTER_ENABLED = booleanPreferencesKey("wot_filter_enabled")
 private val KEY_WOT_FILTER_MINIMUM = intPreferencesKey("wot_filter_minimum")
+private val KEY_TEXT_SIZE = stringPreferencesKey("text_size")
 private val KEY_HASHTAG_CAP = intPreferencesKey("hashtag_cap")
 private const val HASHTAG_CAP_OFF = 0
 private const val ACCOUNT_WOT_PREFS_PREFIX = "account_wot_prefs_"
@@ -91,6 +93,13 @@ class RelayPreferencesStore internal constructor(
     )
 
     private val editMutex = Mutex()
+
+    suspend fun readTextSize(): AppTextSize = AppTextSize.fromStored(dataStore.data.first()[KEY_TEXT_SIZE])
+
+    suspend fun setTextSize(size: AppTextSize) = editMutex.withLock {
+        dataStore.edit { it[KEY_TEXT_SIZE] = size.name }
+        Unit
+    }
 
     // ─── Indexer URLs ───────────────────────────────────────────────────────
 

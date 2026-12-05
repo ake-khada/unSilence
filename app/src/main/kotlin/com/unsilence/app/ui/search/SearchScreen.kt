@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.search
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -82,7 +84,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -1096,7 +1097,7 @@ private fun TrendingDiscovery(
                         style = AppTextStyles.caption,
                         fontWeight     = FontWeight.Medium,
                         fontFamily     = FontFamily.Monospace,
-                        letterSpacing  = 1.5.sp,
+                        letterSpacing  = 1.5.appSp,
                     )
                 }
             }
@@ -1141,7 +1142,7 @@ private fun TrendingDiscovery(
                         style = AppTextStyles.caption,
                         fontWeight     = FontWeight.Medium,
                         fontFamily     = FontFamily.Monospace,
-                        letterSpacing  = 1.5.sp,
+                        letterSpacing  = 1.5.appSp,
                     )
                 }
             }

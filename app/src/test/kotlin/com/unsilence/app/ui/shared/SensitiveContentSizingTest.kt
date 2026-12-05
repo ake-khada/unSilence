@@ -3,7 +3,8 @@ package com.unsilence.app.ui.shared
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.unsilence.app.ui.theme.Spacing
+import com.unsilence.app.domain.model.AppTextSize
+import com.unsilence.app.ui.theme.TypeScale
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,11 +72,14 @@ class SensitiveContentRoleSizingTest(
 
     @Test
     fun `ordinary and repost placeholders share feed gutters without doubling embedded insets`() {
-        val expected = if (expectedCompact) Modifier else Modifier.padding(
-            horizontal = Spacing.medium,
-            vertical = Spacing.small,
-        )
-        assertEquals(expected, Modifier.sensitiveContentPlaceholderPadding(role))
+        for (size in AppTextSize.entries) {
+            val card = TypeScale(size).card
+            val expected = if (expectedCompact) Modifier else Modifier.padding(
+                horizontal = card.side,
+                vertical = card.gap,
+            )
+            assertEquals(expected, Modifier.sensitiveContentPlaceholderPadding(role, card))
+        }
     }
 
     companion object {

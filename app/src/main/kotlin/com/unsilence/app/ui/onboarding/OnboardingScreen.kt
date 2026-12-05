@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.onboarding
 
+import com.unsilence.app.ui.theme.appSp
+
 import android.content.ActivityNotFoundException
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.common.LocalShowSnackbar
@@ -54,7 +56,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.data.auth.AmberSigner
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.ui.common.LogoMark
@@ -140,10 +141,10 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
                     append("freely.")
                 }
             },
-            fontSize      = 44.sp,
+            fontSize      = 44.appSp,
             fontWeight    = FontWeight.Bold,
-            lineHeight    = 48.sp,
-            letterSpacing = (-0.9).sp,
+            lineHeight    = 48.appSp,
+            letterSpacing = (-0.9).appSp,
         )
 
         // 6. Headline → subtitle
@@ -154,7 +155,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
             text       = "unSilence is a Nostr client. Your identity lives on a key, not a server \u2014 and goes with you everywhere.",
             color      = TextSecondary,
             style = AppTextStyles.bodyLarge,
-            lineHeight = 21.sp,
+            lineHeight = 21.appSp,
             modifier   = Modifier.widthIn(max = 320.dp),
         )
 
@@ -314,7 +315,7 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
                 text          = "YOUR KEYS  \u00B7  YOUR VOICE  \u00B7  NO RECOVERY",
                 color         = Text3,
                 style = AppTextStyles.footnote,
-                letterSpacing = 1.5.sp,
+                letterSpacing = 1.5.appSp,
             )
             TextButton(
                 onClick = { uriHandler.openUri("https://nostr.com") },

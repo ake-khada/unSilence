@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,7 +40,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.domain.model.ActivityPreset
 import com.unsilence.app.domain.model.FeedFilter
 import com.unsilence.app.domain.model.ShowType
@@ -256,7 +257,7 @@ private fun SectionLabel(text: String) {
         color = Text3,
         style = AppTextStyles.caption,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.sp,
+        letterSpacing = 1.appSp,
         modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
     )
 }

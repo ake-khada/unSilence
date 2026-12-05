@@ -32,7 +32,7 @@ import coil3.request.ImageRequest
 import coil3.size.Scale
 import java.util.concurrent.atomic.AtomicReference
 import coil3.request.crossfade
-import com.unsilence.app.ui.theme.AppTextStyles
+import com.unsilence.app.ui.theme.DefaultType
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import org.junit.Assert.*
 import org.junit.Rule
@@ -51,7 +51,7 @@ class ProfileBioBannerTest {
         renderBio()
         val layout = bioLayout()
         assertEquals(8, layout.lineCount)
-        assertEquals(AppTextStyles.bodyLarge.fontSize, layout.layoutInput.style.fontSize)
+        assertEquals(DefaultType.styles.bodyLarge.fontSize, layout.layoutInput.style.fontSize)
         assertEquals(TextAlign.Center, layout.layoutInput.style.textAlign)
         assertEquals(bio.value.length, layout.getLineEnd(7, visibleEnd = true))
         assertFalse(layout.hasVisualOverflow)
@@ -69,7 +69,7 @@ class ProfileBioBannerTest {
         compose.runOnIdle { bio.value = (1..7).joinToString("\n") { "Biography line $it" } }
         val layout = bioLayout()
         assertEquals(7, layout.lineCount)
-        assertEquals(AppTextStyles.bodyLarge.fontSize, layout.layoutInput.style.fontSize)
+        assertEquals(DefaultType.styles.bodyLarge.fontSize, layout.layoutInput.style.fontSize)
         val longBounds = compose.onNodeWithTag("bio").getUnclippedBoundsInRoot()
         assertTrue(longBounds.bottom - longBounds.top > shortHeight)
     }
@@ -82,7 +82,7 @@ class ProfileBioBannerTest {
         assertFalse(layout.didOverflowHeight)
         assertEquals(bio.value.trimEnd().length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
         for (line in 0 until layout.lineCount) assertFalse(layout.isLineEllipsized(line))
-        assertEquals(AppTextStyles.bodyLarge.fontSize, layout.layoutInput.style.fontSize)
+        assertEquals(DefaultType.styles.bodyLarge.fontSize, layout.layoutInput.style.fontSize)
     }
 
     @Test fun hashtagAfterThirdLineKeepsExistingNavigation() {

@@ -33,7 +33,6 @@ import com.unsilence.app.ui.shared.CardRole
 import com.unsilence.app.ui.shared.sensitiveContentPlaceholderPadding
 import com.unsilence.app.ui.shared.usesCompactSensitivePlaceholder
 import com.unsilence.app.ui.theme.AppType
-import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.SurfaceVariant
 import com.unsilence.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
@@ -148,7 +147,7 @@ fun EmptyRepostBody(
                     mode = surface.sensitiveMode,
                     sensitive = resolvedModel.warnings.hasContentWarning,
                     reason = resolvedModel.warnings.reason,
-                    modifier = Modifier.sensitiveContentPlaceholderPadding(role),
+                    modifier = Modifier.sensitiveContentPlaceholderPadding(role, AppType.card),
                     compact = role.usesCompactSensitivePlaceholder,
                 ) {
                     ContentFlow(
@@ -176,7 +175,7 @@ fun EmptyRepostBody(
                             targetId?.let(actions.onNoteClick)
                         }
                     }
-                    .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                    .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
             ) {
                 Text(
                     text = if (proxyUrl != null) "Open original post" else "Reposted note unavailable",

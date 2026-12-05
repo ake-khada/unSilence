@@ -183,7 +183,7 @@ fun LikelySpamClusterCard(
             .clip(RoundedCornerShape(8.dp))
             .background(SurfaceVariant)
             .clickable(onClick = onToggle)
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
     ) {
         Icon(
             imageVector = Icons.Outlined.VisibilityOff,
@@ -224,7 +224,7 @@ private fun ContentHiddenCard(text: String, modifier: Modifier) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
             .background(SurfaceVariant)
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
     ) {
         Icon(
             imageVector = Icons.Outlined.VisibilityOff,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.unsilence.app.ui.theme.AppType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +69,7 @@ internal fun InlineText(
     overflowWidthPx: Int? = null,
     textColor: Color? = null, // null = default onSurface; blockquotes pass TextSecondary
 ): InlineTextLayout {
+    val type = AppType
     // Extract text-renderable segments only
     val textSegments = remember(segments) {
         segments.filter { it is Segment.Text || it is Segment.MentionPubkey || it is Segment.Link || it is Segment.Hashtag }
@@ -91,8 +93,8 @@ internal fun InlineText(
 
     // No mentions AND no links AND no hashtags AND no custom emoji — plain Text (fast path)
     if (mentionPubkeys.isEmpty() && !hasLinks && !hasHashtags && customEmojis.isEmpty()) {
-        val plainText = remember(textSegments, kind) {
-            formatNoteText(AnnotatedString(textSegments.joinToString("") { (it as Segment.Text).text }), kind)
+        val plainText = remember(textSegments, type, kind) {
+            formatNoteText(AnnotatedString(textSegments.joinToString("") { (it as Segment.Text).text }), kind, type)
         }
         return MeasuredInlineText(
             text      = plainText,
@@ -119,7 +121,7 @@ internal fun InlineText(
         }
     }
 
-    val annotatedText = remember(textSegments, kind, profileMap, onAuthorClick, onHashtagClick, customEmojis) {
+    val annotatedText = remember(textSegments, type, kind, profileMap, onAuthorClick, onHashtagClick, customEmojis) {
         buildAnnotatedString {
             for (segment in textSegments) {
                 when (segment) {
@@ -150,7 +152,7 @@ internal fun InlineText(
                     else -> { /* skip non-text segments */ }
                 }
             }
-        }.let { formatNoteText(it, kind) }
+        }.let { formatNoteText(it, kind, type) }
     }
 
     val emojiInlineContent = remember(customEmojis) {

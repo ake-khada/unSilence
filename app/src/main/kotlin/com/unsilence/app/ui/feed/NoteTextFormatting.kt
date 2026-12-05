@@ -7,9 +7,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.em
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.data.model.ParseLimits
-import com.unsilence.app.ui.theme.AppType
+import com.unsilence.app.ui.theme.TypeScale
+import com.unsilence.app.ui.theme.DefaultType
 
 internal const val MAX_NOTE_FORMAT_MARKS = 150
 
@@ -28,7 +28,7 @@ private val NOTE_BOLD_STYLE = SpanStyle(fontWeight = FontWeight.Bold)
  * opaque to syntax detection, as are code literals. No recursive parsing or new
  * composables; bounded input/marks and the caller's normal maxLines still apply.
  */
-internal fun formatNoteText(source: AnnotatedString, kind: Int): AnnotatedString {
+internal fun formatNoteText(source: AnnotatedString, kind: Int, type: TypeScale = DefaultType): AnnotatedString {
     if (kind != 1 && kind != 1111) return source
     val text = source.text
     if (text.length > ParseLimits.MAX_NOTE_PARSE_CHARS ||
@@ -141,12 +141,12 @@ internal fun formatNoteText(source: AnnotatedString, kind: Int): AnnotatedString
             append(source, lineEnd, afterLine)
             if (heading != null) {
                 val size = when (heading) {
-                    1 -> AppType.heading
-                    2 -> AppType.subheading
-                    else -> AppType.bodyLarge
+                    1 -> type.heading
+                    2 -> type.subheading
+                    else -> type.bodyLarge
                 }
                 addStyle(SpanStyle(fontWeight = FontWeight.Bold, fontSize = size), paragraphStart, length)
-                addStyle(ParagraphStyle(lineHeight = (size.value + 6).sp), paragraphStart, length)
+                addStyle(ParagraphStyle(lineHeight = type.addSp(size, 6f)), paragraphStart, length)
             } else if (prefix != null) {
                 val indent = if (bullet != null) bullet.range.first - lineStart + 2 else bodyStart - lineStart
                 addStyle(ParagraphStyle(textIndent = TextIndent(restLine = (indent * 0.6f).em)), paragraphStart, length)

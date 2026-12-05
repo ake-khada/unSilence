@@ -27,6 +27,8 @@ import com.unsilence.app.data.network.Nip05VerificationController
 import com.unsilence.app.data.network.Nip05VerificationStatus
 import com.unsilence.app.ui.common.LocalMinuteClock
 import com.unsilence.app.ui.common.LocalNip05VerificationController
+import com.unsilence.app.domain.model.AppTextSize
+import com.unsilence.app.ui.thread.threadReplyIndent
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.*
@@ -196,10 +198,11 @@ class AuthorHeaderTest {
 
     @Test fun fiveActionSlotsAndChevronKeepTheirExistingBehavior() {
         val expanded = mutableStateOf(false)
+        val size = mutableStateOf(AppTextSize.Default)
         var comments = 0
         compose.setContent {
-            UnsilenceTheme {
-                Box(Modifier.width(360.dp)) {
+            UnsilenceTheme(size.value) {
+                Box(Modifier.width(320.dp).threadReplyIndent(6)) {
                     EventActionBar(
                         noteId = "fixture", replyCount = 2, repostCount = 3, reactionCount = 4, zapTotalSats = 5,
                         hasReacted = false, hasReposted = false, hasZapped = false,
@@ -212,9 +215,12 @@ class AuthorHeaderTest {
                 }
             }
         }
-        listOf("Replies", "Reposts", "Reactions", "Zap", "Show engagement").forEach {
-            compose.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction()
-                .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+        for (stop in AppTextSize.entries) {
+            compose.runOnIdle { size.value = stop }
+            listOf("Replies", "Reposts", "Reactions", "Zap", "Show engagement").forEach {
+                compose.onNodeWithContentDescription(it).assertIsDisplayed().assertHasClickAction()
+                    .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            }
         }
         compose.onNodeWithContentDescription("Show engagement").performClick()
         compose.onNodeWithContentDescription("Hide engagement").assertIsDisplayed().performClick()

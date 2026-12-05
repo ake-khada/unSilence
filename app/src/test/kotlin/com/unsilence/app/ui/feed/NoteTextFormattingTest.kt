@@ -8,7 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import com.unsilence.app.data.model.ContentParser
 import com.unsilence.app.data.model.ParseLimits
 import com.unsilence.app.data.model.Segment
-import com.unsilence.app.ui.theme.AppType
+import com.unsilence.app.ui.theme.DefaultType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -31,7 +31,7 @@ class NoteTextFormattingTest {
     fun `headings use compact note typography and preserve line breaks`() {
         val result = format("# Title\n\n## Section\n### Detail\nBody")
         assertEquals("Title\n\nSection\nDetail\nBody", result.text)
-        assertEquals(listOf(AppType.heading, AppType.subheading, AppType.bodyLarge), result.spanStyles.map { it.item.fontSize })
+        assertEquals(listOf(DefaultType.heading, DefaultType.subheading, DefaultType.bodyLarge), result.spanStyles.map { it.item.fontSize })
         assertEquals(3, result.paragraphStyles.size)
         assertTrue(result.spanStyles.all { it.item.fontWeight == FontWeight.Bold })
     }
@@ -40,7 +40,7 @@ class NoteTextFormattingTest {
     fun `all six heading prefixes are supported without article-sized titles`() {
         val result = format((1..6).joinToString("\n") { "${"#".repeat(it)} H$it" })
         assertEquals((1..6).joinToString("\n") { "H$it" }, result.text)
-        assertTrue(result.spanStyles.all { it.item.fontSize.value <= AppType.heading.value })
+        assertTrue(result.spanStyles.all { it.item.fontSize.value <= DefaultType.heading.value })
     }
 
     @Test

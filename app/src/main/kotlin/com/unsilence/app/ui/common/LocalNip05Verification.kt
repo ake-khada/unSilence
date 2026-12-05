@@ -6,7 +6,7 @@ import com.unsilence.app.data.network.Nip05VerificationStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 
-private object NoOpNip05VerificationController : Nip05VerificationController {
+internal object NoOpNip05VerificationController : Nip05VerificationController {
     override fun verificationFlow(
         pubkey: String,
         nip05: String,

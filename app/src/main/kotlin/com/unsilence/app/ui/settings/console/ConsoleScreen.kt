@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings.console
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -55,7 +57,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.relay.ConnectionPurpose
@@ -147,7 +148,7 @@ private fun ConsoleTopBar(
         Text(
             text = "Console",
             color = Color.White,
-            fontSize = 19.sp,
+            fontSize = 19.appSp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
@@ -180,7 +181,7 @@ private fun RelaysCard(state: ConsoleUiState) {
         Text(
             text = state.relayCatalogSummary,
             color = Text3,
-            fontSize = 11.5.sp,
+            fontSize = 11.5.appSp,
             modifier = Modifier.padding(top = 3.dp),
         )
         Spacer(Modifier.height(Spacing.small))
@@ -219,7 +220,7 @@ private fun RelayRow(row: ConsoleRelayRow) {
             Text(
                 text = row.state?.name?.lowercase() ?: "not active",
                 color = Text3,
-                fontSize = 10.sp,
+                fontSize = 10.appSp,
                 fontFamily = FontFamily.Monospace,
             )
         }
@@ -228,8 +229,8 @@ private fun RelayRow(row: ConsoleRelayRow) {
             Text(
                 text = meta.joinToString(" · "),
                 color = Text3,
-                fontSize = 10.5.sp,
-                lineHeight = 15.sp,
+                fontSize = 10.5.appSp,
+                lineHeight = 15.appSp,
                 modifier = Modifier.padding(start = 16.dp, top = 3.dp),
             )
         }
@@ -253,7 +254,7 @@ private fun StoreCard(state: ConsoleUiState) {
         Text(
             text = "${store.profileCount} profiles · ${store.followsEntries} follow lists · snapshot ${formatSnapshotAgeSeconds(state.snapshotAgeSeconds)}",
             color = Text3,
-            fontSize = 11.5.sp,
+            fontSize = 11.5.appSp,
             modifier = Modifier.padding(top = 4.dp),
         )
         Spacer(Modifier.height(Spacing.small))
@@ -276,7 +277,7 @@ private fun StoreCard(state: ConsoleUiState) {
             Text(
                 text = "WoT targets ${hash.take(10)}",
                 color = Text3,
-                fontSize = 10.sp,
+                fontSize = 10.appSp,
                 fontFamily = FontFamily.Monospace,
                 modifier = Modifier.padding(top = 4.dp),
             )
@@ -338,7 +339,7 @@ private fun LogLineRow(line: ConsoleLogLine) {
         Text(
             text = "${line.time} ${line.level}/${line.tag}".trim(),
             color = logLevelColor(line.level),
-            fontSize = 10.sp,
+            fontSize = 10.appSp,
             fontFamily = FontFamily.Monospace,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -346,8 +347,8 @@ private fun LogLineRow(line: ConsoleLogLine) {
         Text(
             text = line.message,
             color = TextSecondary,
-            fontSize = 10.5.sp,
-            lineHeight = 14.sp,
+            fontSize = 10.5.appSp,
+            lineHeight = 14.appSp,
             fontFamily = FontFamily.Monospace,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
@@ -417,7 +418,7 @@ private fun ConsoleChip(text: String) {
     Text(
         text = text,
         color = TextSecondary,
-        fontSize = 10.sp,
+        fontSize = 10.appSp,
         fontFamily = FontFamily.Monospace,
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))

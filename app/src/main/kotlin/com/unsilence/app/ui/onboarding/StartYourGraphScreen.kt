@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.onboarding
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -43,7 +45,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.relay.formatFollowerCount
 import com.unsilence.app.ui.common.IdentIcon
@@ -233,7 +234,7 @@ private fun GraphChoices(
                 text = "Follow a few people to bring your Following feed to life.",
                 color = TextSecondary,
                 style = AppTextStyles.bodyLarge,
-                lineHeight = 21.sp,
+                lineHeight = 21.appSp,
                 modifier = Modifier.padding(
                     start = Spacing.large,
                     end = Spacing.large,
@@ -289,7 +290,7 @@ private fun GraphSectionLabel(text: String) {
         color = Text3,
         style = AppTextStyles.footnote,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.sp,
+        letterSpacing = 1.appSp,
         modifier = Modifier.padding(
             start = Spacing.large,
             end = Spacing.large,

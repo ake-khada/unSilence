@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.ui.theme.appSp
+
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.unsilence.app.ui.shared.ResumedEffect
@@ -59,7 +61,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.repository.MuteResult
@@ -490,14 +491,14 @@ fun UserProfileScreen(
                             Text(
                                 text     = npubShort,
                                 color    = TextSecondary,
-                                fontSize = 10.5.sp,
+                                fontSize = 10.5.appSp,
                                 fontFamily = FontFamily.Monospace,
                             )
                             if (scoredWotInline != null) {
                                 Text(
                                     text = " · ",
                                     color = Text3,
-                                    fontSize = 10.5.sp,
+                                    fontSize = 10.5.appSp,
                                     fontFamily = FontFamily.Monospace,
                                     maxLines = 1,
                                 )

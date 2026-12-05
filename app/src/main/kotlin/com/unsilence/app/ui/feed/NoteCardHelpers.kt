@@ -65,7 +65,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.unsilence.app.data.media.SaveMediaKind
 import com.unsilence.app.data.media.isSavableVideoSource
 import com.unsilence.app.data.memory.FeedRow
@@ -329,11 +328,12 @@ internal fun NostrRichText(
     overflow: TextOverflow = TextOverflow.Clip,
     textAlign: TextAlign? = null,
 ) {
+    val type = AppType
     val references = remember(content) { nostrRichTextReferences(content) }
 
     // Plain text remains the fast path when there are no interactive spans.
     if (references.isEmpty()) {
-        val text = remember(content, kind) { formatNoteText(AnnotatedString(content), kind) }
+        val text = remember(content, kind, type) { formatNoteText(AnnotatedString(content), kind, type) }
         Text(
             text       = text,
             color      = MaterialTheme.colorScheme.onSurface,
@@ -369,6 +369,7 @@ internal fun NostrRichText(
         content,
         kind,
         references,
+        type,
         profileMap,
         onAuthorClick,
         onHashtagClick,
@@ -403,7 +404,7 @@ internal fun NostrRichText(
             if (lastIndex < content.length) {
                 append(content.substring(lastIndex))
             }
-        }.let { formatNoteText(it, kind) }
+        }.let { formatNoteText(it, kind, type) }
     }
 
     Text(

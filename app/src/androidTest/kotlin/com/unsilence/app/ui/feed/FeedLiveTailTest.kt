@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.MainActivity
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
@@ -82,7 +83,7 @@ class FeedLiveTailTest {
                     SessionContent(session) {
                         val vm: FeedViewModel = hiltViewModel(key = "feed-$session")
                         SideEffect { feed = vm }
-                        AppNavigation(owner, session, onLogout = {})
+                        AppNavigation(owner, session, onLogout = {}, textSize = AppTextSize.Default, onTextSizeChange = {})
                     }
                 }
             }

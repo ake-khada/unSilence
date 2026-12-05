@@ -11,13 +11,18 @@ import com.unsilence.app.data.AppBootstrapper
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.blossom.BlossomServersStore
 import com.unsilence.app.data.init.InitGate
+import com.unsilence.app.data.relay.RelayPreferencesStore
+import com.unsilence.app.domain.model.AppTextSize
+import com.unsilence.app.ui.settings.TextSizePreference
 import com.unsilence.app.data.settings.SettingsStore
 import com.unsilence.app.data.wallet.NwcManager
 import com.unsilence.app.data.wallet.ZapPreferencesStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
@@ -30,6 +35,7 @@ class RootViewModel @Inject constructor(
     private val zapPreferencesStore: ZapPreferencesStore,
     private val blossomServersStore: BlossomServersStore,
     private val settingsStore: SettingsStore,
+    private val preferences: RelayPreferencesStore,
 ) : ViewModel() {
 
     var isLoggedIn by mutableStateOf(false)
@@ -50,7 +56,23 @@ class RootViewModel @Inject constructor(
     var logoutError by mutableStateOf<String?>(null)
         private set
 
+    private var appearance by mutableStateOf<TextSizePreference?>(null)
+    val textSize: AppTextSize get() = appearance?.selected ?: AppTextSize.Default
+
+    private val initialTextSize = viewModelScope.async {
+        val stored = try {
+            preferences.readTextSize()
+        } catch (_: IOException) {
+            AppTextSize.Default
+        }
+        appearance = TextSizePreference(stored, viewModelScope, preferences::setTextSize)
+    }
+
     init { openIdentity(newLogin = false) }
+
+    fun setTextSize(size: AppTextSize, onFailure: () -> Unit) {
+        appearance?.select(size, onFailure)
+    }
 
     fun retryOpen() { if (!opening) openIdentity(newLogin = false) }
     fun onOnboardingComplete() { if (!isLoggedIn && !isLoggingOut && !opening) openIdentity(newLogin = true) }
@@ -74,6 +96,7 @@ class RootViewModel @Inject constructor(
                 isLoggedIn = true
                 viewModelScope.launch(Dispatchers.IO) { bootstrapper.bootstrap(pubkey, initSession) }
             }
+            initialTextSize.await()
             opening = false
         }
     }

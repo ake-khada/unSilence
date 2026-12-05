@@ -38,6 +38,10 @@ internal fun RootScreen(activityNotices: Flow<ActivityNotice>, viewModel: RootVi
                     ownPubkey = pubkey,
                     sessionKey = requireNotNull(sessionKey),
                     onLogout = viewModel::logout,
+                    textSize = viewModel.textSize,
+                    onTextSizeChange = { size ->
+                        viewModel.setTextSize(size) { notice("Couldn’t save interface size. Try again.") }
+                    },
                 )
             } else {
                 // A configuration change can cancel the old screen after its disk write has completed.

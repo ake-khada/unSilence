@@ -3,6 +3,11 @@ package com.unsilence.app.ui.drafts
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import com.unsilence.app.domain.model.AppTextSize
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.background
@@ -53,6 +58,14 @@ class InlineDraftJourneyTest {
     private var focusedAtDismiss: Boolean? = null
 
     @Test fun feedAndThreadCardsResumeTheExactDraftAndReturnToTheirOrigin() {
+        exerciseDraftJourney(AppTextSize.Default)
+    }
+
+    @Test fun largerTextKeepsTheDraftToEditorHandoffOnANarrowScreen() {
+        exerciseDraftJourney(AppTextSize.Larger)
+    }
+
+    private fun exerciseDraftJourney(textSize: AppTextSize) {
         val activity = ui.activity
         check(Build.HARDWARE in listOf("ranchu", "goldfish") && activity.packageName.endsWith(".dev"))
         val keys = activity.keyManager
@@ -91,7 +104,7 @@ class InlineDraftJourneyTest {
                 memory.insert(EventDto(id = parent, pubkey = owner, createdAt = System.currentTimeMillis() / 1000, kind = 1,
                     tags = emptyList(), content = "Original parent", sig = "0".repeat(128)).toNostrEvent(""))
                 activity.setContent {
-                    UnsilenceTheme {
+                    DraftJourneyTheme(textSize) {
                         SessionContent(owner) {
                             val navigator = rememberAppNavigator(owner)
                             SideEffect { nav = navigator }
@@ -199,7 +212,10 @@ class InlineDraftJourneyTest {
             }
             editor.performTextReplacement("Saved in this editor")
             ui.waitUntil(5_000) { keyboardVisible() }
-            ui.onNodeWithContentDescription("Save draft").performClick()
+            val save = ui.onNodeWithContentDescription("Save draft")
+            // On a narrow screen the composer toolbar scrolls horizontally.
+            if (textSize == AppTextSize.Larger) save.performScrollTo()
+            save.assertIsDisplayed().performClick()
             ui.waitUntil(5_000) { store.draftsFor(owner).any { it.previewText == "Saved in this editor" } }
             editor.assertIsNotFocused()
             ui.waitUntil(5_000) { !keyboardVisible() }
@@ -239,6 +255,18 @@ class InlineDraftJourneyTest {
             } }
             events?.ownPubkey = previousOwner
             if (keys.getPublicKeyHex() == owner) keys.clear()
+        }
+    }
+
+    @Composable
+    private fun DraftJourneyTheme(textSize: AppTextSize, content: @Composable () -> Unit) {
+        if (textSize == AppTextSize.Default) {
+            UnsilenceTheme(content = content)
+        } else {
+            val system = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(system.density, 2f)) {
+                UnsilenceTheme(textSize) { Box(Modifier.width(320.dp)) { content() } }
+            }
         }
     }
 
@@ -299,17 +327,17 @@ class InlineDraftJourneyTest {
     @Test fun nestedDraftDrawsEveryReplyGuide() {
         ui.runOnUiThread {
             ui.activity.setContent {
-                UnsilenceTheme {
+                DraftJourneyTheme(AppTextSize.Larger) {
                     Column(Modifier.background(Color.Black).testTag("draft-row")) {
                         val draft = Draft("reply:parent", listOf(DraftBlock.Text("Test reply")), false, 1,
                             DraftContext.Reply("parent"))
-                        InlineReplyDrafts(listOf(draft), null, { error("No author") }, "parent", 2) { _, _ -> }
+                        InlineReplyDrafts(listOf(draft), null, { error("No author") }, "parent", 6) { _, _ -> }
                     }
                 }
             }
         }
         val pixels = ui.onNodeWithTag("draft-row").captureToImage().toPixelMap()
-        for (level in 1..2) {
+        for (level in 1..6) {
             val x = with(ui.density) { (8 * level).dp.toPx().toInt() }
             for (y in listOf(2, pixels.height / 2, pixels.height - 5)) {
                 assertTrue("Missing guide at depth $level, y=$y", maxOf(pixels[x, y].red, pixels[x - 1, y].red) > 0.025f)
