@@ -1,5 +1,10 @@
 package com.unsilence.app.data.wallet
 
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.data.network.transport.RoutePhase
+import com.unsilence.app.data.network.transport.TorRuntime
+import com.unsilence.app.data.network.transport.TransportModule
 import com.unsilence.app.data.network.transport.withTransportPolicies
 import com.unsilence.app.data.storage.FakeSecretRecordStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -99,6 +104,77 @@ class NwcSessionSafetyTest {
         nextRequest()
         lastCall.get().cancel()
         assertTrue(withTimeout(5000) { payment.await() }.exceptionOrNull() is WalletPaymentPendingException)
+    }
+
+    @Test fun `saving a wallet can immediately fetch its balance while the prior lane drains`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val dns = okhttp3.Dns { host ->
+            if (host == "held.test") {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                listOf(java.net.InetAddress.getLoopbackAddress())
+            } else okhttp3.Dns.SYSTEM.lookup(host)
+        }
+        val directOnly = object : TorRuntime {
+            override fun create(id: Long): Int = error("Direct only")
+            override fun bootstrap(id: Long): Int = error("Direct only")
+            override fun scopes(id: Long, content: Long, wallet: Long): Int = error("Direct only")
+            override fun stop(id: Long): Int = error("Direct only")
+        }
+        val routes = NetworkRouteOwner(scope, { NetworkRoute.Direct }, {}, directOnly, dns) { error("unused") }
+        val routed = NwcManager(FakeSecretRecordStore(), TransportModule.payment(routes.transport),
+            TransportModule.balance(routes.transport), routes::walletChanged)
+        try {
+            withTimeout(5000) { routes.state.first { it.phase == RoutePhase.Ready } }
+            routed.resetIfOwnerChanged("aa".repeat(32))
+            val req = okhttp3.Request.Builder().url("https://held.test/").build()
+            val old = TransportModule.lnurl(routes.transport).newCall(req)
+            val draining = async(Dispatchers.IO) { runCatching { old.execute().close() }.exceptionOrNull() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            acceptSocket()
+            assertTrue(routed.persistConnection(connection))
+            val lookup = async(Dispatchers.IO) { routed.getBalance() }
+            assertNull(requests.poll(150, TimeUnit.MILLISECONDS))
+            assertFalse(lookup.isCompleted)
+            release.countDown()
+            nextRequest().replyBalance(3000)
+            assertEquals(3000L, withTimeout(5000) { lookup.await() })
+            assertTrue(draining.await() is java.io.IOException)
+        } finally {
+            release.countDown()
+            routed.clear()
+            scope.cancel()
+        }
+    }
+
+    @Test fun `a connection route switch never resends a queued payment`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val unavailable = object : TorRuntime {
+            override fun create(id: Long) = 1
+            override fun bootstrap(id: Long) = error("No runtime was created")
+            override fun scopes(id: Long, content: Long, wallet: Long) = error("No Tor streams")
+            override fun stop(id: Long) = 0
+        }
+        val routes = NetworkRouteOwner(scope, { NetworkRoute.Direct }, {}, unavailable) { error("No previews") }
+        val routed = NwcManager(FakeSecretRecordStore(), TransportModule.payment(routes.transport),
+            TransportModule.balance(routes.transport))
+        try {
+            withTimeout(5000) { routes.state.first { it.phase == RoutePhase.Ready } }
+            routed.resetIfOwnerChanged("aa".repeat(32))
+            routed.persistConnection(connection)
+            acceptSocket()
+            val payment = async(Dispatchers.IO) { routed.payInvoice("test-only") }
+            nextRequest()
+            routes.select(NetworkRoute.Tor)
+            assertTrue(withTimeout(5000) { payment.await() }.exceptionOrNull() is WalletPaymentPendingException)
+            withTimeout(5000) { routes.state.first { it.phase == RoutePhase.Blocked } }
+            routes.select(NetworkRoute.Direct)
+            withTimeout(5000) { routes.state.first { it.phase == RoutePhase.Ready } }
+            assertEquals(1, relay.requestCount)
+            assertNull(requests.poll(200, TimeUnit.MILLISECONDS))
+        } finally { routed.clear(); scope.cancel() }
     }
 
     @Test fun `clearing a wallet with a queued payment leaves payment unconfirmed`() = runBlocking {

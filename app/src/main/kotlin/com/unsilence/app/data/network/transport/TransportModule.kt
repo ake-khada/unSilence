@@ -1,6 +1,16 @@
 package com.unsilence.app.data.network.transport
 
 import android.content.Context
+import com.unsilence.app.data.relay.NetworkMonitor
+import com.unsilence.app.data.relay.NetworkState
+import com.unsilence.app.data.relay.RelayPreferencesStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -24,11 +34,21 @@ internal annotation class ForNetwork(val value: Purpose)
 @InstallIn(SingletonComponent::class)
 internal object TransportModule {
     @Provides @Singleton
-    fun transport(@ApplicationContext context: Context): AppTransport {
+    fun owner(@ApplicationContext context: Context, prefs: RelayPreferencesStore, monitor: NetworkMonitor): NetworkRouteOwner {
         val cache by lazy { Cache(File(context.cacheDir, "og_http"), 8L * 1024 * 1024) }
-        val clients = TransportClients(directClient()) { cache }
-        return AppTransport { clients }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val routes = NetworkRouteOwner(
+            scope, prefs::readNetworkRoute, prefs::saveNetworkRoute,
+            EmbeddedTor(context.filesDir, context.cacheDir),
+        ) { cache }
+        scope.launch {
+            merge(monitor.networkChanged, monitor.state.filter { it != NetworkState.OFFLINE }.map { Unit })
+                .collect { routes.networkAvailable() }
+        }
+        return routes
     }
+
+    @Provides @Singleton fun transport(owner: NetworkRouteOwner) = owner.transport
 
     @Provides @ForNetwork(Purpose.Relay) fun relay(t: AppTransport) = t.sockets { relay }
     @Provides @ForNetwork(Purpose.Media) fun media(t: AppTransport) = t.calls { media }
@@ -41,7 +61,7 @@ internal object TransportModule {
     @Provides @ForNetwork(Purpose.Primal) fun primal(t: AppTransport) = t.sockets { primal }
     @Provides @ForNetwork(Purpose.Trending) fun trending(t: AppTransport) = t.sockets { trending }
     @Provides @ForNetwork(Purpose.Blossom) fun blossom(t: AppTransport) = t.calls { blossom }
-    @Provides @ForNetwork(Purpose.Lnurl) fun lnurl(t: AppTransport) = t.calls { lnurl }
-    @Provides @ForNetwork(Purpose.Payment) fun payment(t: AppTransport) = t.sockets { base }
-    @Provides @ForNetwork(Purpose.Balance) fun balance(t: AppTransport) = t.sockets { balance }
+    @Provides @ForNetwork(Purpose.Lnurl) fun lnurl(t: AppTransport) = t.calls(funds = true) { lnurl }
+    @Provides @ForNetwork(Purpose.Payment) fun payment(t: AppTransport) = t.sockets(funds = true) { base }
+    @Provides @ForNetwork(Purpose.Balance) fun balance(t: AppTransport) = t.sockets(funds = true) { balance }
 }

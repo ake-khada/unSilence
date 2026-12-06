@@ -49,9 +49,7 @@ class ZapSettingsViewModel @Inject constructor(
     }
 
     suspend fun saveNwcUri(uri: String, replaceUnreadable: Boolean): Boolean {
-        val saved = withContext(Dispatchers.IO) { nwcManager.save(uri, owner, replaceUnreadable) }
-        if (saved) refreshBalance()
-        return saved
+        return withContext(Dispatchers.IO) { nwcManager.save(uri, owner, replaceUnreadable) }
     }
 
     suspend fun disconnectWallet(): Boolean = withContext(Dispatchers.IO) {

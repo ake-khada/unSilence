@@ -1,6 +1,7 @@
 package com.unsilence.app.data.wallet
 
 import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
 import com.unsilence.app.data.network.transport.Purpose
 import android.content.Context
 import android.util.Log
@@ -90,12 +91,14 @@ class NwcManager internal constructor(
     private val store: SecretRecordStore,
     private val paymentSockets: WebSocket.Factory,
     private val balanceSockets: WebSocket.Factory,
+    private val walletChanged: () -> Unit = {},
 ) {
-    @Inject constructor(
+    @Inject internal constructor(
         @ApplicationContext context: Context,
         @ForNetwork(Purpose.Payment) paymentSockets: WebSocket.Factory,
         @ForNetwork(Purpose.Balance) balanceSockets: WebSocket.Factory,
-    ) : this(DeviceSecretRecordStore.open(context, PREFS_FILE), paymentSockets, balanceSockets)
+        routes: NetworkRouteOwner,
+    ) : this(DeviceSecretRecordStore.open(context, PREFS_FILE), paymentSockets, balanceSockets, routes::walletChanged)
 
     private val lastBalance = MutableStateFlow<Long?>(null)
     internal val cachedBalanceMsats = lastBalance.asStateFlow()
@@ -121,6 +124,7 @@ class NwcManager internal constructor(
     private fun publishConnection(conn: NwcConnection?, unreadable: Boolean = false) {
         synchronized(configurationLock) {
             closePaymentSession("wallet changed")
+            if (savedConnection != conn) walletChanged()
             savedConnection = conn
             lastBalance.value = null
             activeBalanceRequest = null

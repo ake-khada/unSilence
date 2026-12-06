@@ -1,5 +1,7 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.RouteUnavailableException
+import com.unsilence.app.data.network.transport.routeInterruption
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
 import android.util.Log
@@ -81,6 +83,7 @@ class OgFetcher @Inject constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
+                    e.routeInterruption()?.let { throw it }
                     Log.d(TAG, "og fetch: exception for $key: ${e.javaClass.simpleName}: ${e.message}")
                     null
                 }
@@ -98,6 +101,9 @@ class OgFetcher @Inject constructor(
             // cancellation instead of leaving them suspended indefinitely.
             deferred.cancel(e)
             throw e
+        } catch (_: RouteUnavailableException) {
+            deferred.complete(null)
+            return null
         } finally {
             inFlight.remove(key, deferred)
         }

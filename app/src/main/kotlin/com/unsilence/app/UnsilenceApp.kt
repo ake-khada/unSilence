@@ -1,6 +1,7 @@
 package com.unsilence.app
 
 import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
 import com.unsilence.app.data.network.transport.Purpose
 import okhttp3.Call
 import android.app.Application
@@ -10,6 +11,12 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.StrictMode
 import androidx.hilt.work.HiltWorkerFactory
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import com.unsilence.app.data.network.transport.RoutePhase
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
@@ -54,6 +61,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
         fun avatarRecovery(): AvatarRecovery
     }
 
+    @Inject internal lateinit var routes: NetworkRouteOwner
     @Inject lateinit var workerFactory: HiltWorkerFactory
     @Inject lateinit var snapshotScheduler: SnapshotScheduler
     @Inject lateinit var mesMetricsLogger: MesMetricsLogger
@@ -92,7 +100,10 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
         // Codec stays alive for the entire foreground session; torn down only on
         // app background or memory pressure.
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
+            private var foregroundNetwork: Job? = null
+
             override fun onStop(owner: LifecycleOwner) {
+                foregroundNetwork?.cancel()
                 subscription.pauseAll()
                 feedRelayWarmer.onBackground()
                 relayPool.suspendSocketsForBackground()
@@ -100,10 +111,25 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
                 sharedPlayerHolder.releaseForLifecycle("app backgrounded")
             }
             override fun onStart(owner: LifecycleOwner) {
-                relayPool.resumeSocketsForForeground()
-                subscription.resumeAll()
-                feedRelayWarmer.onForeground()
-                privateZapRepository.retryPendingOnForeground()
+                routes.foreground()
+                foregroundNetwork = owner.lifecycleScope.launch {
+                    var running: Long? = null
+                    routes.state.map { state -> state.generation.takeIf { state.phase == RoutePhase.Ready } }
+                        .distinctUntilChanged().collect { ready ->
+                            if (running != null || ready == null) {
+                                subscription.pauseAll()
+                                feedRelayWarmer.onBackground()
+                                relayPool.suspendSocketsForBackground()
+                            }
+                            running = ready
+                            if (ready != null) {
+                                relayPool.resumeSocketsForForeground()
+                                subscription.resumeAll()
+                                feedRelayWarmer.onForeground()
+                                privateZapRepository.retryPendingOnForeground()
+                            }
+                        }
+                }
             }
         })
         registerComponentCallbacks(object : ComponentCallbacks2 {

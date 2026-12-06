@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
 import com.unsilence.app.data.AppBootstrapper
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.blossom.BlossomServersStore
@@ -27,10 +28,11 @@ import java.io.IOException
 import javax.inject.Inject
 
 @HiltViewModel
-class RootViewModel @Inject constructor(
+class RootViewModel @Inject internal constructor(
     private val savedStateHandle: SavedStateHandle,
     val keyManager: KeyManager,
     private val wallet: NwcManager,
+    private val routes: NetworkRouteOwner,
     private val bootstrapper: AppBootstrapper,
     private val initGate: InitGate,
     private val zapPreferencesStore: ZapPreferencesStore,
@@ -100,6 +102,8 @@ class RootViewModel @Inject constructor(
             readError = !readable
             val pubkey = if (readable) keyManager.getPublicKeyHex() else null
             if (pubkey != null) {
+                routes.awaitPolicy()
+                routes.selectAccount(pubkey)
                 withContext(Dispatchers.IO) { wallet.resetIfOwnerChanged(pubkey) }
                 selectPreferenceOwner(pubkey)
                 val initSession = initGate.beginSession(pubkey)
@@ -135,6 +139,7 @@ class RootViewModel @Inject constructor(
                 }
                 if (logoutError != null) return@launch
                 isLoggedIn = false
+                routes.selectAccount(null)
                 withContext(Dispatchers.IO) {
                     bootstrapper.teardown()
                 }

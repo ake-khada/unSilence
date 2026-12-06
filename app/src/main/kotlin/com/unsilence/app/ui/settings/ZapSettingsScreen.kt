@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings
 
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.RoutePhase
 import com.unsilence.app.ui.theme.AppColors
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.Background
@@ -87,7 +89,11 @@ fun ZapSettingsScreen(
     var showConnectWallet by remember { mutableStateOf(false) }
     var showConfirmDisconnect by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { vm.refreshBalance() }
+    val connection = hiltViewModel<ConnectionViewModel>()
+    val route by connection.state.collectAsStateWithLifecycle()
+    LaunchedEffect(route, wallet) {
+        if (route.phase == RoutePhase.Ready && wallet.isConfigured) vm.refreshBalance()
+    }
 
     Column(
         modifier = Modifier
@@ -115,6 +121,9 @@ fun ZapSettingsScreen(
 
         SectionLabel("Wallet")
         if (wallet.storageUnavailable) HelperText("The saved connection could not be read. Connecting a wallet will replace it.")
+        if (wallet.isConfigured && route.route == NetworkRoute.Tor && route.phase != RoutePhase.Ready) {
+            HelperText(if (route.phase == RoutePhase.Blocked) "Tor is unavailable" else "Connecting to Tor…")
+        }
         WalletCard(
             connected = wallet.isConfigured,
             label = wallet.relayLabel,

@@ -17,6 +17,25 @@ import java.util.concurrent.atomic.AtomicInteger
 class Nip11FetcherTest {
 
     @Test
+    fun `a route interruption does not cache a missing relay document`() = runTest {
+        val attempts = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            if (attempts.incrementAndGet() == 1) throw com.unsilence.app.data.network.transport.RouteUnavailableException("switching")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK")
+                .body("""{"name":"Ready"}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val store = MemoryEventStore(
+            object : MuteKeyProvider {},
+            stubTimelineServiceProvider(),
+        )
+        val fetcher = Nip11Fetcher(client, Lazy { store })
+        assertNull(fetcher.fetch("wss://relay.example"))
+        assertEquals("Ready", fetcher.fetch("wss://relay.example")?.name)
+        assertEquals(2, attempts.get())
+    }
+
+    @Test
     fun `device nip11 parser accepts web icon and core identity`() {
         val doc = parseDeviceNip11(
             """{"name":"Primus","icon":"https://i.nostr.build/primus.png","supported_nips":[1,11]}""",

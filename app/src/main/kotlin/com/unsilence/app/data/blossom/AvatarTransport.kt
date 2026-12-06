@@ -1,5 +1,6 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.routeInterruption
 import com.unsilence.app.data.network.parseAllowedUntrustedHttpUrl
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -10,6 +11,7 @@ import okio.Buffer
 import java.io.IOException
 import java.security.MessageDigest
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal data class VerifiedAvatar(val bytes: ByteArray, val contentType: String?)
 
@@ -36,7 +38,14 @@ internal class AvatarTransport(private val client: Call.Factory) {
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (!continuation.isCancelled) { onTransportFailure(); continuation.resume(Attempt()) }
+                if (!continuation.isActive) return
+                val interruption = e.routeInterruption()
+                if (interruption != null) {
+                    continuation.resumeWithException(interruption)
+                } else {
+                    onTransportFailure()
+                    continuation.resume(Attempt())
+                }
             }
             override fun onResponse(call: Call, response: Response) {
                 val result = try {
@@ -62,9 +71,9 @@ internal class AvatarTransport(private val client: Call.Factory) {
                             }
                         }
                     }
-                } catch (_: IOException) {
-                    if (!continuation.isCancelled) { onTransportFailure() }
-                    Attempt()
+                } catch (e: IOException) {
+                    onFailure(call, e)
+                    return
                 }
                 if (!continuation.isCancelled) continuation.resume(result)
             }

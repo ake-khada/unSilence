@@ -1,9 +1,11 @@
 package com.unsilence.app.data.network
 
+import com.unsilence.app.data.network.transport.routeInterruption
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
 import com.unsilence.app.data.BROWSER_USER_AGENT
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -45,13 +47,21 @@ class Nip05HttpClient @Inject constructor(
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
-                if (continuation.isActive) continuation.resume(null)
+                if (!continuation.isActive) return
+                val interruption = e.routeInterruption()
+                if (interruption != null) continuation.resumeWithException(interruption) else continuation.resume(null)
             }
 
             override fun onResponse(call: Call, response: Response) {
                 response.use { closedResponse ->
                     val result = runCatching { parse(closedResponse) }
-                        .getOrDefault(Nip05Resolution(Nip05VerificationStatus.UNVERIFIED))
+                        .getOrElse { error ->
+                            error.routeInterruption()?.let {
+                                if (continuation.isActive) continuation.resumeWithException(it)
+                                return
+                            }
+                            Nip05Resolution(Nip05VerificationStatus.UNVERIFIED)
+                        }
                     if (continuation.isActive) continuation.resume(result)
                 }
             }

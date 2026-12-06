@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import com.unsilence.app.data.network.transport.NetworkRoute
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
@@ -62,6 +63,7 @@ private val KEY_FEED_WOT_DISPLAY_MODE = stringPreferencesKey("feed_wot_display_m
 private val KEY_GLOBAL_FEED_LENS = stringPreferencesKey("global_feed_lens")
 private val KEY_WOT_FILTER_ENABLED = booleanPreferencesKey("wot_filter_enabled")
 private val KEY_WOT_FILTER_MINIMUM = intPreferencesKey("wot_filter_minimum")
+private val KEY_NETWORK_ROUTE = stringPreferencesKey("network_route")
 private val KEY_THEME = stringPreferencesKey("interface_theme")
 private val KEY_TEXT_SIZE = stringPreferencesKey("text_size")
 private val KEY_HASHTAG_CAP = intPreferencesKey("hashtag_cap")
@@ -100,6 +102,16 @@ class RelayPreferencesStore internal constructor(
     )
 
     private val editMutex = Mutex()
+
+    internal suspend fun readNetworkRoute(): NetworkRoute = when (dataStore.data.first().asMap()[KEY_NETWORK_ROUTE]) {
+        null, NetworkRoute.Direct.name -> NetworkRoute.Direct
+        NetworkRoute.Tor.name -> NetworkRoute.Tor
+        else -> throw java.io.IOException("Unrecognized connection route")
+    }
+
+    internal suspend fun saveNetworkRoute(route: NetworkRoute) {
+        dataStore.edit { it[KEY_NETWORK_ROUTE] = route.name }
+    }
 
     suspend fun readTheme(): AppTheme {
         val stored = dataStore.data.first()[KEY_THEME]

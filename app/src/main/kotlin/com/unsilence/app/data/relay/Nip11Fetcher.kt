@@ -1,5 +1,7 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.RouteUnavailableException
+import com.unsilence.app.data.network.transport.routeInterruption
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
 import okhttp3.Call
@@ -135,7 +137,11 @@ class Nip11Fetcher @Inject constructor(
                 cached.doc?.let { persistIdentity(norm, it, cached.at) }
                 return@withLock cached.doc
             }
-            fetchFromNetwork(norm)
+            try {
+                fetchFromNetwork(norm)
+            } catch (_: RouteUnavailableException) {
+                null
+            }
         }
     }
 
@@ -166,7 +172,8 @@ class Nip11Fetcher @Inject constructor(
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    error.routeInterruption()?.let { throw it }
                     null
                 }
             }

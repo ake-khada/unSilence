@@ -1,5 +1,6 @@
 package com.unsilence.app.data.network
 
+import com.unsilence.app.data.network.transport.RouteUnavailableException
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.SnapshotScheduler
 import kotlinx.coroutines.CoroutineScope
@@ -165,7 +166,11 @@ internal class Nip05ResolutionCoordinator(
             return Nip05VerificationStatus.UNKNOWN
         }
 
-        val fetched = networkPermits.withPermit { fetch(key) }
+        val fetched = try {
+            networkPermits.withPermit { fetch(key) }
+        } catch (_: RouteUnavailableException) {
+            return Nip05VerificationStatus.UNKNOWN
+        }
         if (synchronizeOwner() != ownerAtStart) return Nip05VerificationStatus.UNKNOWN
         if (fetched == null || fetched.status == Nip05VerificationStatus.UNKNOWN) {
             transientFailureAt[key] = nowMs()

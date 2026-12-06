@@ -41,6 +41,17 @@ The debug app uses `com.unsilence.app.dev`, allowing it to coexist with release.
 The local build gate does not require a phone. Benchmark compilation is not a
 device performance measurement.
 
+## Native Tor library
+
+The Arti bridge uses the Android API 26 NDK toolchain. On Linux x86_64 the following commands provision the pinned Rust compiler, Android target libraries and NDK, then build all four Android ABIs.
+
+```sh
+./dev -- python3 native/tor/provision.py
+./dev -- python3 native/tor/build.py
+```
+
+The build reads `native/tor/Cargo.lock` with Cargo's `--locked` flag. It prints the JNI library directory under `.toolchains/tor-native/`. On subsequent builds it checks each library against the fingerprints in `native/tor/libraries.sha256.json` before reusing it. Pass `--offline` once Cargo has cached the dependencies. All generated native libraries stay outside Git.
+
 ## Device access and signing
 
 Enable USB debugging, connect a data-capable cable, and authorize the computer.

@@ -1,5 +1,6 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.RouteUnavailableException
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
 import okhttp3.Call
@@ -95,6 +96,9 @@ class AvatarRecovery @Inject constructor(
                 deferred.cancel(cancelled)
             }
             throw cancelled
+        } catch (_: RouteUnavailableException) {
+            deferred.complete(null)
+            null
         } catch (error: Exception) {
             deferred.completeExceptionally(error)
             throw error

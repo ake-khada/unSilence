@@ -1,5 +1,6 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.routeInterruption
 import coil3.Extras
 import coil3.network.NetworkClient
 import coil3.network.NetworkHeaders
@@ -50,7 +51,7 @@ internal class AvatarNetworkClient(
                 block(response)
             }
         } catch (error: IOException) {
-            if (delivered || !canRecover) throw error
+            if (delivered || !canRecover || error.routeInterruption() != null) throw error
         }
         val recovered = recover(avatar.author, avatar.original, blob)
         if (recovered == null) {

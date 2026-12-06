@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.data.network.transport.readyRouteGeneration
+import com.unsilence.app.data.network.transport.routeInterruption
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
 import okhttp3.Call
@@ -106,6 +108,7 @@ internal fun interface VideoThumbnailFrameExtractor {
 class VideoThumbnailCache internal constructor(
     private val frameExtractor: VideoThumbnailFrameExtractor,
     private val warmTarget: () -> ThumbnailTarget,
+    private val readyRoute: () -> Long? = { 0L },
 ) {
     @Inject
     constructor(
@@ -114,7 +117,7 @@ class VideoThumbnailCache internal constructor(
     ) : this(PlatformVideoThumbnailFrameExtractor(context, mediaClient), {
         val metrics = context.resources.displayMetrics
         ThumbnailTarget(IntSize(metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1)))
-    })
+    }, mediaClient::readyRouteGeneration)
 
     internal constructor(extractFrame: (VideoThumbnailInput) -> VideoThumbnail?) :
         this(
@@ -123,7 +126,11 @@ class VideoThumbnailCache internal constructor(
         )
 
     private val cache = ConcurrentHashMap<String, VideoThumbnail?>()
-    private val failedUrls = ConcurrentHashMap.newKeySet<String>() // negative cache — skip re-stall
+    private val failedUrls = ConcurrentHashMap<String, Long>()
+    private fun failedOnCurrentRoute(url: String): Boolean {
+        val generation = failedUrls[url] ?: return false
+        return generation == Long.MIN_VALUE || generation == readyRoute()
+    }
     private val extractionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlight = ConcurrentHashMap<String, Deferred<VideoThumbnail?>>()
     private val lastAccessedAt = ConcurrentHashMap<String, Long>()
@@ -164,7 +171,7 @@ class VideoThumbnailCache internal constructor(
      * Called by TimelineConsumer's warm-zone hydration before the card is visible.
      */
     suspend fun warmThumbnail(url: String) {
-        if (cache.containsKey(url) || url in failedUrls) return
+        if (cache.containsKey(url) || failedOnCurrentRoute(url)) return
         thumbnailJob(url, target = null).await()
     }
 
@@ -182,7 +189,7 @@ class VideoThumbnailCache internal constructor(
      */
     suspend fun getThumbnail(videoUrl: String): VideoThumbnail? {
         getCached(videoUrl)?.let { return it }
-        if (videoUrl in failedUrls) return null
+        if (failedOnCurrentRoute(videoUrl)) return null
         return thumbnailJob(videoUrl, target = null).await()
     }
 
@@ -190,7 +197,7 @@ class VideoThumbnailCache internal constructor(
         while (true) {
             val cached = getCached(videoUrl)
             if (cached != null && target.fits(cached)) return cached
-            if (videoUrl in failedUrls) return cached
+            if (failedOnCurrentRoute(videoUrl)) return cached
 
             val pending = thumbnailJob(videoUrl, target)
             val frame = pending.await() ?: return getCached(videoUrl)
@@ -218,13 +225,14 @@ class VideoThumbnailCache internal constructor(
     private suspend fun extractThumbnail(videoUrl: String, target: ThumbnailTarget?): VideoThumbnail? {
         // A warm request has no measured surface. It can use any existing frame.
         cache[videoUrl]?.let { if (target == null || target.fits(it)) return it }
-        if (videoUrl in failedUrls) return null
+        if (failedOnCurrentRoute(videoUrl)) return null
         val input = classifyVideoThumbnailInput(videoUrl)
         if (input is VideoThumbnailInput.Rejected) {
-            failedUrls.add(videoUrl)
+            failedUrls[videoUrl] = Long.MIN_VALUE
             return null
         }
         val isRemote = input is VideoThumbnailInput.Remote
+        val generation = if (isRemote) readyRoute() ?: return null else 0L
         val decodeTarget = target ?: warmTarget()
 
         return withContext(Dispatchers.IO) {
@@ -240,7 +248,7 @@ class VideoThumbnailCache internal constructor(
                     } finally {
                         remoteMmrSemaphore.release()
                     }
-                    if (result == null) { failedUrls.add(videoUrl) }
+                    if (result == null && readyRoute() == generation) failedUrls[videoUrl] = generation
                     result?.also { rememberThumbnail(videoUrl, it) }
                 } else {
                     // Local file: no concurrency limit, no timeout
@@ -248,8 +256,10 @@ class VideoThumbnailCache internal constructor(
                 }
             } catch (e: kotlin.coroutines.cancellation.CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                if (isRemote) failedUrls.add(videoUrl)
+            } catch (error: Exception) {
+                if (isRemote && error.routeInterruption() == null && readyRoute() == generation) {
+                    failedUrls[videoUrl] = generation
+                }
                 null
             }
         }
@@ -302,24 +312,24 @@ private class PlatformVideoThumbnailFrameExtractor(
         if (input is VideoThumbnailInput.Rejected) return null
         MediaMetadataRetriever().use { retriever ->
             when (input) {
-                is VideoThumbnailInput.Remote -> setGuardedRemoteSource(retriever, input.url)
+                is VideoThumbnailInput.Remote -> {
+                    val dataSource = GuardedRemoteMediaDataSource(input.url, mediaClient)
+                    dataSource.use {
+                        try {
+                            retriever.setDataSource(dataSource)
+                            return decodeScaledFrame(retriever, target)
+                        } finally {
+                            // The platform may return a missing frame after catching readAt's exception.
+                            dataSource.interruption?.let { throw it }
+                        }
+                    }
+                }
                 is VideoThumbnailInput.LocalUri -> retriever.setDataSource(context, input.raw.toUri())
                 is VideoThumbnailInput.LocalPath -> retriever.setDataSource(input.raw)
                 VideoThumbnailInput.Rejected -> return null
             }
             return decodeScaledFrame(retriever, target)
         }
-    }
-
-    private fun setGuardedRemoteSource(retriever: MediaMetadataRetriever, url: HttpUrl) {
-        val dataSource = GuardedRemoteMediaDataSource(url, mediaClient)
-        try {
-            retriever.setDataSource(dataSource)
-        } catch (failure: Throwable) {
-            dataSource.close()
-            throw failure
-        }
-        // MediaMetadataRetriever owns and closes a successfully attached MediaDataSource.
     }
 
     private fun decodeScaledFrame(retriever: MediaMetadataRetriever, target: ThumbnailTarget): VideoThumbnail? {

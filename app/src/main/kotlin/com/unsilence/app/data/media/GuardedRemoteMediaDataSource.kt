@@ -1,5 +1,7 @@
 package com.unsilence.app.data.media
 
+import com.unsilence.app.data.network.transport.RouteUnavailableException
+import com.unsilence.app.data.network.transport.routeInterruption
 import android.media.MediaDataSource
 import com.unsilence.app.data.BROWSER_USER_AGENT
 import com.unsilence.app.data.network.isAllowedUntrustedHttpUrl
@@ -38,10 +40,20 @@ internal class GuardedRemoteMediaDataSource(
         maxNetworkBytes = maxNetworkBytes,
     )
 
-    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
-        reader.readAt(position, buffer, offset, size)
+    @Volatile var interruption: RouteUnavailableException? = null
+        private set
 
-    override fun getSize(): Long = reader.size()
+    private inline fun <T> read(block: () -> T): T = try {
+        block()
+    } catch (failure: IOException) {
+        failure.routeInterruption()?.let { interruption = it }
+        throw failure
+    }
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
+        read { reader.readAt(position, buffer, offset, size) }
+
+    override fun getSize(): Long = read { reader.size() }
 
     override fun close() = reader.close()
 }

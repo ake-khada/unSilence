@@ -7,7 +7,21 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val nativeTor = rootProject.file("native/tor")
+val torLibraries = layout.buildDirectory.dir("generated/tor/jniLibs")
+val buildTorLibraries = tasks.register<Exec>("buildTorLibraries") {
+    inputs.files(fileTree(nativeTor) { include("Cargo.toml", "Cargo.lock", "build.py", "libraries.sha256.json", "src/**/*.rs") })
+    outputs.dir(torLibraries)
+    commandLine("python3", nativeTor.resolve("build.py"), "--stage", torLibraries.get().asFile)
+    if (gradle.startParameter.isOffline) args("--offline")
+}
+tasks.named("preBuild") { dependsOn(buildTorLibraries) }
+
 android {
+    sourceSets.named("main") {
+        jniLibs.srcDir(torLibraries)
+        java.srcDir(nativeTor.resolve("java"))
+    }
     namespace  = "com.unsilence.app"
     compileSdk = 36
 

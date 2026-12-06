@@ -8,6 +8,32 @@ import org.junit.Test
 
 class VideoThumbnailCacheSecurityTest {
     @Test
+    fun `a pending or retired route cannot leave a permanent missing thumbnail`() = runBlocking {
+        var route: Long? = null
+        var attempts = 0
+        val cache = VideoThumbnailCache(
+            VideoThumbnailFrameExtractor { _, _ ->
+                attempts++
+                if (attempts == 1) route = 2L
+                null
+            },
+            { ThumbnailTarget(androidx.compose.ui.unit.IntSize(180, 120)) },
+            { route },
+        )
+        val url = "https://example.org/clip.mp4"
+        assertNull(cache.getThumbnail(url))
+        assertEquals(0, attempts)
+        route = 1L
+        assertNull(cache.getThumbnail(url))
+        assertNull(cache.getThumbnail(url))
+        assertNull(cache.getThumbnail(url))
+        assertEquals(2, attempts)
+        route = 3L
+        assertNull(cache.getThumbnail(url))
+        assertEquals(3, attempts)
+    }
+
+    @Test
     fun `content and file inputs stay on local context path`() {
         assertTrue(
             classifyVideoThumbnailInput("content://media/external/video/1") is
