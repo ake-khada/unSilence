@@ -1,9 +1,11 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import com.unsilence.app.data.init.InitSession
 import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.memory.MemoryEventStore
-import com.unsilence.app.di.ImageClient
 import dagger.Lazy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -14,8 +16,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,10 +24,9 @@ import javax.inject.Singleton
 class AvatarRecovery @Inject constructor(
     private val mes: Lazy<MemoryEventStore>,
     private val gate: InitGate,
-    @ImageClient imageClient: OkHttpClient,
+    @ForNetwork(Purpose.Avatar) avatarCalls: Call.Factory,
 ) {
-    internal val transport = AvatarTransport(imageClient.newBuilder()
-        .followRedirects(false).followSslRedirects(false).callTimeout(5, TimeUnit.SECONDS).build())
+    internal val transport = AvatarTransport(avatarCalls)
     private val lock = Any()
     private val failed = AvatarFailureBackoff()
     private val active = mutableSetOf<Job>()

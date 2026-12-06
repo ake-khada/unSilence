@@ -1,12 +1,11 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
 import android.util.Log
-import android.content.Context
 import com.unsilence.app.data.BROWSER_USER_AGENT
-import com.unsilence.app.data.network.UntrustedHttpNetworkGuard
 import com.unsilence.app.data.network.isAllowedUntrustedHttpUrl
 import com.unsilence.app.data.network.parseAllowedUntrustedHttpUrl
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -17,16 +16,12 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
-import okhttp3.Cache
 import okhttp3.Callback
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
-import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -43,17 +38,8 @@ data class OgMetadata(
 
 @Singleton
 class OgFetcher @Inject constructor(
-    @ApplicationContext context: Context,
-    baseClient: OkHttpClient,
+    @param:ForNetwork(Purpose.Preview) private val client: Call.Factory,
 ) {
-    private val client = baseClient.newBuilder()
-        .cache(Cache(File(context.cacheDir, "og_http"), 8L * 1024 * 1024))
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .addNetworkInterceptor(UntrustedHttpNetworkGuard)
-        .build()
-
     private val cache = ConcurrentHashMap<String, OgMetadata>()
     private val cacheOrder = ConcurrentLinkedQueue<String>()
     private val failedAt = ConcurrentHashMap<String, Long>()

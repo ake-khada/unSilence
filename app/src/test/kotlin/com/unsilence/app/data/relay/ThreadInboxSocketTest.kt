@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import android.content.ContentResolver
 import android.content.ContextWrapper
 import com.unsilence.app.data.auth.KeyManager
@@ -74,15 +75,16 @@ class ThreadInboxSocketTest {
         val processor = EventProcessor(store, SignatureVerifier())
         val processingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         processor.setTestScope(processingScope)
+        val transport = client.withTransportPolicies()
         val pool = RelayPool(
-            RelayConnectionFactory(client, capabilities, RelayTrafficMetrics()), processor,
+            RelayConnectionFactory(transport.relay, capabilities, RelayTrafficMetrics()), processor,
             Lazy { error("Thread reply must not load preferences or AUTH") },
             SigningManager(keys, object : ContentResolver(context) {}), keys,
             Lazy { store }, capabilities,
             Lazy { object : ActiveSubsSource {
                 override fun activeRelayUrls() = emptySet<String>()
                 override fun activeSubIds() = emptySet<String>()
-            } }, monitor, Nip11Fetcher(client, Lazy { store }),
+            } }, monitor, Nip11Fetcher(transport.nip11, Lazy { store }),
         )
         try {
             pool.setOutboxAllowlist(setOf("wss://following.test"))

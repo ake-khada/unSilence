@@ -1,5 +1,6 @@
 package com.unsilence.app.data.network
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -60,7 +61,7 @@ class Nip05HttpClientTest {
                 .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", server.port)))
                 .dns { error("Fixture must use only its local proxy, never external DNS") }
                 .build()
-            try { block(server, Nip05HttpClient(base)) }
+            try { block(server, Nip05HttpClient(base.withTransportPolicies().nip05)) }
             finally { base.connectionPool.evictAll(); base.dispatcher.executorService.shutdownNow() }
         }
     }

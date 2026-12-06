@@ -27,6 +27,11 @@ class SecretRecordMigrationTest {
     private fun fixture() = "migration_test_" + UUID.randomUUID()
     private fun record(name: String) = File(context.noBackupFilesDir, "$name.v1")
     private fun legacyFile(name: String) = File(context.applicationInfo.dataDir, "shared_prefs/$name.xml")
+    private fun wallet(name: String): NwcManager {
+        val client = OkHttpClient()
+        return NwcManager(store(name), client, client)
+    }
+
     private fun store(name: String) = DeviceSecretRecordStore(context, name)
 
     @Suppress("DEPRECATION")
@@ -92,11 +97,11 @@ class SecretRecordMigrationTest {
         val name = fixture()
         legacy(name, mapOf("owner_pubkey" to owner, "wallet_pubkey" to other,
             "wallet_secret" to "11".repeat(32), "wallet_relay" to "wss://wallet.example"))
-        val wallet = NwcManager(store(name), OkHttpClient())
+        val wallet = wallet(name)
         wallet.resetIfOwnerChanged(owner)
         assertTrue(wallet.connection()?.secret == "11".repeat(32))
         assertFalse(legacyFile(name).exists())
-        val next = NwcManager(store(name), OkHttpClient())
+        val next = wallet(name)
         next.resetIfOwnerChanged(other)
         assertNull(next.connection())
         assertFalse(next.walletState.value.storageUnavailable)
@@ -196,7 +201,7 @@ class SecretRecordMigrationTest {
             assertTrue(PendingMuteJournalStore(store(name + "_mutes")).persist(pending))
         }
         assertTrue(KeyManager(store(name)).getPrivateKeyHex() == "34".repeat(32))
-        val wallet = NwcManager(store(name + "_wallet"), OkHttpClient())
+        val wallet = wallet(name + "_wallet")
         wallet.resetIfOwnerChanged(owner)
         assertTrue(wallet.connection()?.secret == "11".repeat(32))
         assertFalse(legacyFile(name + "_wallet").exists())

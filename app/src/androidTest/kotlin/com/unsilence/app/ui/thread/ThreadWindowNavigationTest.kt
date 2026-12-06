@@ -19,6 +19,9 @@ import androidx.navigationevent.NavigationEventInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unsilence.app.MainActivity
 import com.unsilence.app.UnsilenceApp
+import com.unsilence.app.data.network.transport.RouteUnavailableException
+import com.unsilence.app.data.network.transport.TransportClients
+import com.unsilence.app.data.network.transport.directClient
 import com.unsilence.app.data.memory.DisplayWindowRetention
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.relay.EventDto
@@ -30,12 +33,11 @@ import com.unsilence.app.ui.onboarding.SessionContent
 import com.unsilence.app.ui.profile.UserProfileScreen
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
+import okhttp3.WebSocket
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.net.UnknownHostException
 
 /** Production shared action ownership, real screens/navigation, and local admission pressure. */
 @RunWith(AndroidJUnit4::class)
@@ -66,11 +68,13 @@ class ThreadWindowNavigationTest {
         val app = compose.activity.application as UnsilenceApp
         val factory = field(app.relayPool, "relayConnectionFactory").get(app.relayPool) as RelayConnectionFactory
         val clientField = field(factory, "relayClient")
-        val originalClient = clientField.get(factory) as OkHttpClient
-        clientField.set(factory, originalClient.newBuilder().dns(object : okhttp3.Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> =
-                throw UnknownHostException("Offline navigation fixture")
-        }).build())
+        val originalClient = clientField.get(factory) as WebSocket.Factory
+        // Navigation is offline by design. A synthetic DNS failure would mark unrelated relays
+        // unhealthy and suppress profile fetches in later tests sharing the application.
+        val offline = directClient().newBuilder().addInterceptor {
+            throw RouteUnavailableException("Offline navigation fixture")
+        }.build()
+        clientField.set(factory, TransportClients(offline) { error("No link preview in fixture") }.relay)
         lateinit var store: MemoryEventStore
         lateinit var navigator: AppNavigator
         var previousOwner: String? = null

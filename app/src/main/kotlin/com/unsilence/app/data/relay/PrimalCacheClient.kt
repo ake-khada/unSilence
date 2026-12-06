@@ -1,5 +1,7 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -16,12 +18,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -33,7 +33,6 @@ private const val PRIMAL_PROFILE_KIND = 10000105
 private const val PRIMAL_METADATA_KIND = 0
 private const val PRIMAL_PAGING_KIND = 10000113
 private const val PRIMAL_FOLLOWER_COUNTS_KIND = 10000133
-private const val PRIMAL_CONNECT_TIMEOUT_SECONDS = 5L
 private const val PRIMAL_OVERALL_TIMEOUT_MS = 8_000L
 
 internal data class PrimalSuggestedProfile(
@@ -126,12 +125,9 @@ internal fun parsePrimalSuggestedProfiles(frames: Collection<String>): List<Prim
 
 /** One-shot access to Primal's cache protocol. This is intentionally not a RelayPool connection. */
 @Singleton
-class PrimalCacheClient @Inject constructor(baseClient: OkHttpClient) {
-    private val client = baseClient.newBuilder()
-        .connectTimeout(PRIMAL_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-        .pingInterval(0, TimeUnit.MILLISECONDS)
-        .build()
-
+class PrimalCacheClient @Inject constructor(
+    @param:ForNetwork(Purpose.Primal) private val client: WebSocket.Factory,
+) {
     suspend fun fetchFollowerCount(pubkey: String): Long? = withContext(Dispatchers.IO) {
         try {
             withTimeoutOrNull(PRIMAL_OVERALL_TIMEOUT_MS) {

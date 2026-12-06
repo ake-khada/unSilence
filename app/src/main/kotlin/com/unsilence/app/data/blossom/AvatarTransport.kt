@@ -1,11 +1,9 @@
 package com.unsilence.app.data.blossom
 
 import com.unsilence.app.data.network.parseAllowedUntrustedHttpUrl
-import com.unsilence.app.data.network.UntrustedHttpNetworkGuard
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okio.Buffer
@@ -16,11 +14,7 @@ import kotlin.coroutines.resume
 internal data class VerifiedAvatar(val bytes: ByteArray, val contentType: String?)
 
 /** Every hop retains the image network guard. No source cookies, credentials or query are copied. */
-internal class AvatarTransport(client: OkHttpClient) {
-    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false)
-        .apply { if (UntrustedHttpNetworkGuard !in client.networkInterceptors) addNetworkInterceptor(UntrustedHttpNetworkGuard) }
-        .build()
-
+internal class AvatarTransport(private val client: Call.Factory) {
     suspend fun fetch(raw: String, hash: String, hostBlocked: (String) -> Boolean = { false },
         onTransportFailure: (String) -> Unit = {}): VerifiedAvatar? {
         var url = parseAllowedUntrustedHttpUrl(raw) ?: return null

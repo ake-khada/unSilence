@@ -1,5 +1,6 @@
 package com.unsilence.app.data.wallet
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import com.unsilence.app.data.network.UntrustedHttpNetworkGuard
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType
@@ -16,7 +17,7 @@ class LnurlSafetyTest {
     private val cap = 1024 * 1024
 
     @Test fun `metadata and callback client checks the connected peer on each redirect hop`() {
-        val client = lnurlHttpClient(OkHttpClient())
+        val client = OkHttpClient().withTransportPolicies().lnurl
         assertTrue(client.followRedirects)
         assertEquals(1, client.networkInterceptors.count { it === UntrustedHttpNetworkGuard })
     }

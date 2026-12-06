@@ -1,5 +1,8 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.WebSocket
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -11,9 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,17 +30,10 @@ internal const val RECONNECT_HANDSHAKE_TIMEOUT_MS = 15_000L
  */
 @Singleton
 class RelayConnectionFactory @Inject constructor(
-    client: OkHttpClient,
+    @param:ForNetwork(Purpose.Relay) private val relayClient: WebSocket.Factory,
     private val capabilitiesStore: RelayCapabilitiesStore,
     private val trafficMetrics: RelayTrafficMetrics,
 ) {
-    // Shares transport resources with HTTP clients, but bounds only relay upgrades.
-    // OkHttp exits this timeout after HTTP 101; established sockets stay long-lived.
-    // Dispatcher queue time is separate, so retain the registry's owner deadline.
-    private val relayClient = client.newBuilder()
-        .callTimeout(RECONNECT_HANDSHAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-        .build()
-
     fun create(url: String): RelayConnection =
         RelayConnection(url, relayClient, capabilitiesStore, trafficMetrics)
 }

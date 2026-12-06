@@ -1,5 +1,7 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.UserEntity
 import kotlinx.coroutines.CancellationException
@@ -27,12 +29,10 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -81,11 +81,11 @@ class TrendingClient internal constructor(
     private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) {
     @Inject constructor(
-        okHttpClient: OkHttpClient,
+        @ForNetwork(Purpose.Trending) sockets: WebSocket.Factory,
         memoryEventStore: MemoryEventStore,
         relayPool: RelayPool,
     ) : this(
-        transport = NetworkTrendingTransport(okHttpClient, relayPool),
+        transport = NetworkTrendingTransport(sockets, relayPool),
         profileLookup = memoryEventStore::getUserEntity,
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     )
@@ -271,13 +271,9 @@ class TrendingClient internal constructor(
 }
 
 private class NetworkTrendingTransport(
-    okHttpClient: OkHttpClient,
+    private val wsClient: WebSocket.Factory,
     private val relayPool: RelayPool,
 ) : TrendingTransport {
-    private val wsClient by lazy {
-        okHttpClient.newBuilder().pingInterval(0, TimeUnit.MILLISECONDS).build()
-    }
-
     override suspend fun fetchTrendingEvents(): List<JsonObject>? {
         return withTimeoutOrNull(5_000) {
             suspendCancellableCoroutine { cont ->

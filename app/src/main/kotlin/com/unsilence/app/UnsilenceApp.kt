@@ -1,5 +1,8 @@
 package com.unsilence.app
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.pm.ApplicationInfo
@@ -33,13 +36,11 @@ import com.unsilence.app.data.relay.Subscription
 import com.unsilence.app.data.repository.PrivateZapRepository
 import com.unsilence.app.data.wallet.NwcManager
 import com.unsilence.app.ui.feed.SharedPlayerHolder
-import com.unsilence.app.di.ImageClient
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.HiltAndroidApp
 import dagger.hilt.components.SingletonComponent
-import okhttp3.OkHttpClient
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -48,7 +49,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
     @EntryPoint
     @InstallIn(SingletonComponent::class)
     interface ImageClientEntryPoint {
-        @ImageClient fun imageClient(): OkHttpClient
+        @ForNetwork(Purpose.Image) fun imageClient(): Call.Factory
         fun feedAvatarFailures(): FeedAvatarFailures
         fun avatarRecovery(): AvatarRecovery
     }

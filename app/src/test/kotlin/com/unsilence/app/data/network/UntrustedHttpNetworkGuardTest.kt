@@ -1,6 +1,6 @@
 package com.unsilence.app.data.network
 
-import com.unsilence.app.di.AppModule
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -46,10 +46,8 @@ class UntrustedHttpNetworkGuardTest {
 
     @Test
     fun `image and media clients install guard only as a network interceptor`() {
-        val clients = listOf(
-            AppModule.provideImageClient(OkHttpClient()),
-            AppModule.provideMediaClient(OkHttpClient()),
-        )
+        val policies = OkHttpClient().withTransportPolicies()
+        val clients = listOf(policies.image, policies.media)
 
         clients.forEach { client ->
             assertEquals(1, client.networkInterceptors.count { it === UntrustedHttpNetworkGuard })

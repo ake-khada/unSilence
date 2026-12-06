@@ -1,5 +1,6 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import com.unsilence.app.data.auth.MuteKeyProvider
 import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.memory.MemoryEventStore
@@ -173,7 +174,7 @@ class AvatarRecoveryTest {
             val gate = InitGate().apply { beginSession("test") }
             val client = OkHttpClient.Builder().proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", server.port)))
                 .dns { error("No external network") }.apply(configure).build()
-            val recovery = AvatarRecovery(Lazy { store }, gate, client)
+            val recovery = AvatarRecovery(Lazy { store }, gate, client.withTransportPolicies().avatar)
             try { withTimeout(10_000) { block(Fixture(server, store, gate, recovery)) } }
             finally { recovery.clear(); client.connectionPool.evictAll(); client.dispatcher.executorService.shutdownNow() }
         }

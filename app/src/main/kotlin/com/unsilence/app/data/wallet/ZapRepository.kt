@@ -1,7 +1,9 @@
 package com.unsilence.app.data.wallet
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import com.unsilence.app.data.auth.SigningManager
-import com.unsilence.app.data.network.UntrustedHttpNetworkGuard
 import com.unsilence.app.data.network.readBoundedUtf8
 import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.toEventJson
@@ -23,12 +25,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
 import javax.inject.Inject
 import javax.inject.Singleton
-import java.util.concurrent.TimeUnit
 
 /**
  * Bundled zap parameters. [amountSats] is the only required value. [message]
@@ -68,15 +68,13 @@ class ZapRepository @Inject constructor(
     private val nwcManager: NwcManager,
     private val userRepository: UserRepository,
     private val signingManager: SigningManager,
-    private val okHttpClient: OkHttpClient,
+    @param:ForNetwork(Purpose.Lnurl) private val lnurlClient: Call.Factory,
 ) {
     /** LNURL metadata cache: lud16 → (metadata, expiresAtMs). Saves an HTTP round-trip on repeat zaps. */
     private val lnurlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<LnurlMeta, Long>>()
     /** Same-address requests coalesce; unrelated recipients must never block each other. */
     private val lnurlMetaInFlight =
         java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Result<LnurlMeta>>>()
-
-    private val lnurlClient by lazy { lnurlHttpClient(okHttpClient) }
 
     private fun getCachedMeta(lud16: String): LnurlMeta? {
         val (meta, expiresAt) = lnurlCache[lud16] ?: return null
@@ -359,21 +357,13 @@ class ZapRepository @Inject constructor(
         value.length == 64 && value.all { it in '0'..'9' || it in 'a'..'f' }
 }
 
-/** Keep the WebSocket client's unlimited read timeout out of the LNURL path. */
-internal fun lnurlHttpClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
-    .callTimeout(ZAP_NETWORK_LEG_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-    .readTimeout(10, TimeUnit.SECONDS)
-    .pingInterval(0, TimeUnit.SECONDS)
-    .addNetworkInterceptor(UntrustedHttpNetworkGuard)
-    .build()
-
 internal fun ResponseBody.readLnurlBody(): String? {
     if (contentLength() > MAX_LNURL_BODY_BYTES) return null
     return readBoundedUtf8(source(), MAX_LNURL_BODY_BYTES)
 }
 
 /** GET the bolt11 invoice from the LNURL callback. */
-internal suspend fun fetchZapInvoice(client: OkHttpClient, callback: String, msats: Long, zapRequestJson: String): Result<String> =
+internal suspend fun fetchZapInvoice(client: Call.Factory, callback: String, msats: Long, zapRequestJson: String): Result<String> =
     withContext(Dispatchers.IO) {
         try {
             val url = callback.toHttpUrlOrNull()

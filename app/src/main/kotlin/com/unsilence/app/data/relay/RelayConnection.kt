@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import android.util.Log
+import com.unsilence.app.data.network.transport.RouteUnavailableException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
@@ -30,6 +31,8 @@ enum class RelayState { CONNECTING, CONNECTED, DISCONNECTED, FAILED }
  * (e.g. normal close during shutdown).
  */
 internal fun categorizeTransportFailure(t: Throwable, response: Response?): SkipReason? {
+    if (t is RouteUnavailableException) return null
+
     // Cleartext: Android wraps the exception class inconsistently — message is most reliable
     if (t.message?.contains("CLEARTEXT communication", ignoreCase = true) == true) {
         return SkipReason.CLEARTEXT_BLOCKED

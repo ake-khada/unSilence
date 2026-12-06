@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import android.content.ContentResolver
 import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
@@ -123,11 +124,12 @@ class RelayRequestPacingTest {
                 transform(data.value).also { data.value = it }
         }, scope)
         lateinit var subscription: Subscription
+        val transport = client.withTransportPolicies()
         val pool = RelayPool(
-            RelayConnectionFactory(client, capabilities, RelayTrafficMetrics()), processor,
+            RelayConnectionFactory(transport.relay, capabilities, RelayTrafficMetrics()), processor,
             Lazy { preferences },
             SigningManager(keys, object : ContentResolver(context) {}), keys, Lazy { store }, capabilities,
-            Lazy { subscription }, monitor, Nip11Fetcher(client, Lazy { store }),
+            Lazy { subscription }, monitor, Nip11Fetcher(transport.nip11, Lazy { store }),
         )
         init {
             runBlocking { processor.setTestScope(scope) }
@@ -1201,7 +1203,7 @@ class RelayRequestPacingTest {
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
             val pipeline = ProfilePipeline(f.pool, f.store,
                 com.unsilence.app.data.repository.UserRepository(f.store, resolver),
-                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.client))
+                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.transport.primal))
             val author = "a".repeat(64)
             try {
                 for (reject in listOf(true, false)) {
@@ -1246,7 +1248,7 @@ class RelayRequestPacingTest {
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
             val pipeline = ProfilePipeline(f.pool, f.store,
                 com.unsilence.app.data.repository.UserRepository(f.store, resolver),
-                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.client))
+                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.transport.primal))
             try {
                 val tried = withTimeout(10_000) {
                     kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
@@ -1292,7 +1294,7 @@ class RelayRequestPacingTest {
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
             val pipeline = ProfilePipeline(f.pool, f.store,
                 com.unsilence.app.data.repository.UserRepository(f.store, resolver),
-                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.client))
+                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.transport.primal))
             try {
                 // Execute the existing production stage; avoid unrelated profile discovery.
                 withTimeout(15_000) {
@@ -1570,7 +1572,7 @@ class RelayRequestPacingTest {
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
             val users = UserRepository(f.store, resolver)
             val pipeline = ProfilePipeline(f.pool, f.store, users, f.preferences, f.capabilities,
-                f.monitor, PrimalCacheClient(f.client))
+                f.monitor, PrimalCacheClient(f.transport.primal))
             Dispatchers.setMain(Dispatchers.Unconfined)
             val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
                 WotHydrationCoalescer(f.store, f.scope) { true })
@@ -1620,7 +1622,7 @@ class RelayRequestPacingTest {
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
             val users = UserRepository(f.store, resolver)
             val pipeline = ProfilePipeline(f.pool, f.store, users, f.preferences, f.capabilities,
-                f.monitor, PrimalCacheClient(f.client))
+                f.monitor, PrimalCacheClient(f.transport.primal))
             Dispatchers.setMain(Dispatchers.Unconfined)
             val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
                 WotHydrationCoalescer(f.store, f.scope) { true })
@@ -1755,7 +1757,7 @@ class RelayRequestPacingTest {
             f.store.insert(routes.toNostrEvent(url))
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
             val profile = ProfilePipeline(f.pool, f.store, UserRepository(f.store, resolver),
-                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.client))
+                f.preferences, f.capabilities, f.monitor, PrimalCacheClient(f.transport.primal))
             try {
                 val leaving = launch { profile.loadProfile(routes.pubkey, false, AnchorPolicy.NONE) }
                 f.until { f.requests.size == 1 }

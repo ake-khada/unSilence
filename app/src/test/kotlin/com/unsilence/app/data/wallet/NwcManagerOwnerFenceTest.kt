@@ -1,5 +1,6 @@
 package com.unsilence.app.data.wallet
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import com.unsilence.app.data.storage.FakeSecretRecordStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -23,7 +24,7 @@ class NwcManagerOwnerFenceTest {
     private val ownerA = "a".repeat(64)
     private val ownerB = "b".repeat(64)
 
-    private fun manager(store: FakeSecretRecordStore) = NwcManager(store, OkHttpClient())
+    private fun manager(store: FakeSecretRecordStore) = OkHttpClient().let { NwcManager(store, it, it.withTransportPolicies().balance) }
 
     private fun seedCredentials(store: FakeSecretRecordStore) {
         store.write(mapOf(KEY_PUBKEY to "c".repeat(64), KEY_RELAY to "wss://relay.getalby.com/v1",

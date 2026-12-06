@@ -1,38 +1,24 @@
 package com.unsilence.app.data.network
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
 import com.unsilence.app.data.BROWSER_USER_AGENT
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Dispatcher
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okio.Buffer
 import okio.BufferedSource
 import java.io.IOException
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class Nip05HttpClient @Inject constructor(baseClient: OkHttpClient) {
-    private val client = baseClient.newBuilder()
-        .dispatcher(Dispatcher().apply {
-            maxRequests = MAX_CONCURRENT_RESOLUTIONS
-            maxRequestsPerHost = MAX_CONCURRENT_RESOLUTIONS
-        })
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(6, TimeUnit.SECONDS)
-        .pingInterval(0, TimeUnit.SECONDS)
-        // NIP-05 forbids following redirects from the well-known endpoint.
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .addNetworkInterceptor(UntrustedHttpNetworkGuard)
-        .build()
-
+class Nip05HttpClient @Inject constructor(
+    @param:ForNetwork(Purpose.Nip05) private val client: Call.Factory,
+) {
     internal suspend fun resolve(key: Nip05VerificationCacheKey): Nip05Resolution? {
         val target = nip05LookupTarget(key.nip05) ?: return Nip05Resolution(Nip05VerificationStatus.UNVERIFIED)
         val request = Request.Builder()

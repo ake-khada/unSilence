@@ -1,5 +1,7 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
 import android.util.Log
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -7,7 +9,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import com.unsilence.app.data.relay.NostrJson
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -24,7 +25,6 @@ import okio.BufferedSink
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -52,16 +52,9 @@ sealed class BlossomException(message: String, cause: Throwable? = null) : Excep
 
 @Singleton
 class BlossomClient @Inject constructor(
-    baseClient: OkHttpClient,
+    @param:ForNetwork(Purpose.Blossom) private val client: Call.Factory,
     private val authSigner: BlossomAuthSigner,
 ) {
-    private val client: OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .pingInterval(0, TimeUnit.SECONDS)
-        .build()
-
     /**
      * Upload a file to a Blossom server — streams content without loading into memory.
      * Used for large files (video).

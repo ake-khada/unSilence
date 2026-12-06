@@ -1,7 +1,10 @@
 package com.unsilence.app.data.relay
 
 import android.content.ContextWrapper
-import com.unsilence.app.di.AppModule
+import com.unsilence.app.data.network.transport.AppTransport
+import com.unsilence.app.data.network.transport.TransportModule
+import com.unsilence.app.data.network.transport.directClient
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import okhttp3.*
@@ -18,10 +21,12 @@ import java.util.concurrent.TimeUnit
 class RelayHandshakeTest {
     private class Fixture : AutoCloseable {
         val server = MockWebServer().apply { start() }
-        val base = AppModule.provideOkHttpClient()
+        val base = directClient()
+        val policies = base.withTransportPolicies()
+        val relaySockets = TransportModule.relay(AppTransport { policies })
         private val context = object : ContextWrapper(null) {}
         val capabilities = RelayCapabilitiesStore(context, NetworkMonitor(context))
-        val factory = RelayConnectionFactory(base, capabilities, RelayTrafficMetrics())
+        val factory = RelayConnectionFactory(relaySockets, capabilities, RelayTrafficMetrics())
         private val connections = mutableListOf<RelayConnection>()
         fun connection(): RelayConnection = factory.create(server.url("/").newBuilder().host("127.0.0.1").build().toString()).also {
             connections += it
@@ -105,14 +110,15 @@ class RelayHandshakeTest {
     @Test fun `relay factory does not change image media or base client policies`() {
         Fixture().use { f ->
             val transport = RelayConnection::class.java.getDeclaredField("webSocketFactory").apply { isAccessible = true }
-            val relayClient = transport.get(f.connection()) as OkHttpClient
-            assertSame("one derived client per factory", relayClient, transport.get(f.connection()))
+            assertSame(f.relaySockets, transport.get(f.connection()))
+            val relayClient = f.policies.relay
+            assertSame("one derived client per factory", relayClient, f.policies.relay)
             assertEquals(15_000, relayClient.callTimeoutMillis)
             assertSame(f.base.dispatcher, relayClient.dispatcher)
             assertSame(f.base.connectionPool, relayClient.connectionPool)
             assertEquals(f.base.pingIntervalMillis, relayClient.pingIntervalMillis)
-            val image = AppModule.provideImageClient(f.base)
-            val media = AppModule.provideMediaClient(f.base)
+            val image = f.policies.image
+            val media = f.policies.media
             assertEquals(0, f.base.callTimeoutMillis)
             assertEquals(0, image.callTimeoutMillis)
             assertEquals(0, media.callTimeoutMillis)

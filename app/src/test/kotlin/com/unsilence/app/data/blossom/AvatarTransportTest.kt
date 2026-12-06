@@ -1,5 +1,6 @@
 package com.unsilence.app.data.blossom
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -51,7 +52,7 @@ class AvatarTransportTest {
             server.start()
             val client = OkHttpClient.Builder().proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", server.port)))
                 .dns { error("No external DNS in avatar fixtures") }.build()
-            try { runBlocking { block(server, AvatarTransport(client)) } }
+            try { runBlocking { block(server, AvatarTransport(client.withTransportPolicies().avatar)) } }
             finally { client.connectionPool.evictAll(); client.dispatcher.executorService.shutdownNow() }
         }
     }

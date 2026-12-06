@@ -1,17 +1,17 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import android.graphics.BitmapFactory
 import android.util.Log
 import com.unsilence.app.data.network.parseAllowedUntrustedHttpUrl
-import com.unsilence.app.di.ImageClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.HttpUrl
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -36,17 +36,12 @@ private const val MAX_ASPECT_RATIO = 5.0f  // widest allowed  (5:1)
 @Singleton
 @androidx.compose.runtime.Stable
 class ImageDimensionCache @Inject constructor(
-    @ImageClient baseClient: OkHttpClient,
+    @param:ForNetwork(Purpose.Dimensions) private val client: Call.Factory,
 ) {
     /** url → width/height aspect ratio */
     private val cache = ConcurrentHashMap<String, Float>()
     private val insertionOrder = ConcurrentLinkedQueue<String>()
     private val inFlight = ConcurrentHashMap<String, Boolean>()
-
-    private val client = baseClient.newBuilder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
-        .build()
 
     /** Number of cached aspect ratios. */
     val entryCount: Int get() = cache.size

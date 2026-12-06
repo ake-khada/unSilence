@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import android.content.ContentResolver
 import android.content.ContextWrapper
 import androidx.datastore.core.DataStore
@@ -72,14 +73,15 @@ class RelayMetadataSocketTest {
                 transform(data.value).also { data.value = it }
         }, testScope)
         preferences.setIndexerUrls(listOf(url))
+        val transport = client.withTransportPolicies()
         val pool = RelayPool(
-            RelayConnectionFactory(client, capabilities, RelayTrafficMetrics()), processor,
+            RelayConnectionFactory(transport.relay, capabilities, RelayTrafficMetrics()), processor,
             Lazy { preferences }, SigningManager(keys, object : ContentResolver(context) {}), keys,
             Lazy { store }, capabilities,
             Lazy { object : ActiveSubsSource {
                 override fun activeRelayUrls() = emptySet<String>()
                 override fun activeSubIds() = emptySet<String>()
-            } }, monitor, Nip11Fetcher(client, Lazy { store }),
+            } }, monitor, Nip11Fetcher(transport.nip11, Lazy { store }),
         )
         try {
             pool.connect(listOf(url))

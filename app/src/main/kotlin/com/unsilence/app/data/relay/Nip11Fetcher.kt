@@ -1,5 +1,8 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import android.util.Log
 import com.unsilence.app.data.memory.MemoryEventStore
 import dagger.Lazy
@@ -16,11 +19,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.ResponseBody
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -108,15 +109,9 @@ private fun isHttpUrl(value: String): Boolean =
  */
 @Singleton
 class Nip11Fetcher @Inject constructor(
-    baseClient: OkHttpClient,
+    @param:ForNetwork(Purpose.Nip11) private val client: Call.Factory,
     private val memoryEventStore: Lazy<MemoryEventStore>,
 ) {
-
-    // The base client has readTimeout=0 (WebSocket). Layer finite timeouts for a plain GET.
-    private val client: OkHttpClient = baseClient.newBuilder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .build()
 
     private data class Cached(val doc: DeviceNip11Doc?, val at: Long)
     private val cache = ConcurrentHashMap<String, Cached>()

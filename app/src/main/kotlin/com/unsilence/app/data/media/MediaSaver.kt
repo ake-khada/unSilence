@@ -1,16 +1,17 @@
 package com.unsilence.app.data.media
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import com.unsilence.app.di.MediaClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import javax.inject.Inject
@@ -25,7 +26,7 @@ sealed interface SaveResult {
 @Singleton
 class MediaSaver @Inject constructor(
     @param:ApplicationContext private val context: Context,
-    @param:MediaClient private val okHttpClient: OkHttpClient,
+    @param:ForNetwork(Purpose.Media) private val calls: Call.Factory,
 ) {
     suspend fun saveToGallery(
         url: String,
@@ -37,7 +38,7 @@ class MediaSaver @Inject constructor(
 
         var insertedUri: Uri? = null
         try {
-            val response = okHttpClient.newCall(
+            val response = calls.newCall(
                 Request.Builder().url(url).build()
             ).execute()
             response.use {

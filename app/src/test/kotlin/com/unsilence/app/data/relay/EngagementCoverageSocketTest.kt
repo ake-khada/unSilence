@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import android.content.ContentResolver
 import android.content.ContextWrapper
 import com.unsilence.app.data.auth.*
@@ -93,11 +94,12 @@ class EngagementCoverageSocketTest {
         val processor = EventProcessor(store, SignatureVerifier())
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         lateinit var subscription: Subscription
+        val transport = client.withTransportPolicies()
         val pool = RelayPool(
-            RelayConnectionFactory(client, capabilities, RelayTrafficMetrics()), processor,
+            RelayConnectionFactory(transport.relay, capabilities, RelayTrafficMetrics()), processor,
             preferences,
             SigningManager(keys, object : ContentResolver(context) {}), keys, Lazy { store }, capabilities,
-            Lazy { subscription }, monitor, Nip11Fetcher(client, Lazy { store }),
+            Lazy { subscription }, monitor, Nip11Fetcher(transport.nip11, Lazy { store }),
         )
         init {
             runBlocking { processor.setTestScope(scope) }

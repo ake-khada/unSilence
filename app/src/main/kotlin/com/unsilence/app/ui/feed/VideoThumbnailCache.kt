@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.feed
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
+import okhttp3.Call
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
@@ -9,7 +12,6 @@ import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import com.unsilence.app.data.media.GuardedRemoteMediaDataSource
 import com.unsilence.app.data.network.parseAllowedUntrustedHttpUrl
-import com.unsilence.app.di.MediaClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.roundToInt
@@ -22,7 +24,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
-import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -109,7 +110,7 @@ class VideoThumbnailCache internal constructor(
     @Inject
     constructor(
         @ApplicationContext context: Context,
-        @MediaClient mediaClient: OkHttpClient,
+        @ForNetwork(Purpose.Media) mediaClient: Call.Factory,
     ) : this(PlatformVideoThumbnailFrameExtractor(context, mediaClient), {
         val metrics = context.resources.displayMetrics
         ThumbnailTarget(IntSize(metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1)))
@@ -295,7 +296,7 @@ class VideoThumbnailCache internal constructor(
 
 private class PlatformVideoThumbnailFrameExtractor(
     private val context: Context,
-    private val mediaClient: OkHttpClient,
+    private val mediaClient: Call.Factory,
 ) : VideoThumbnailFrameExtractor {
     override fun extract(input: VideoThumbnailInput, target: ThumbnailTarget): VideoThumbnail? {
         if (input is VideoThumbnailInput.Rejected) return null

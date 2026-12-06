@@ -1,5 +1,6 @@
 package com.unsilence.app.data.wallet
 
+import com.unsilence.app.data.network.transport.withTransportPolicies
 import com.unsilence.app.data.storage.FakeSecretRecordStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.unsilence.app.data.relay.NostrJson
@@ -47,7 +48,7 @@ class NwcSessionSafetyTest {
         .build()
     private val wallet = KeyPair(privKey = "22".repeat(32).hexToByteArray())
     private val secret = "11".repeat(32)
-    private val manager = NwcManager(FakeSecretRecordStore(), client).apply {
+    private val manager = NwcManager(FakeSecretRecordStore(), client, client.withTransportPolicies().balance).apply {
         resetIfOwnerChanged("aa".repeat(32))
     }
     private val connection = NwcConnection(wallet.pubKey.toHexKey(),

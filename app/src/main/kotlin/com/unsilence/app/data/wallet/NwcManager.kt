@@ -1,5 +1,7 @@
 package com.unsilence.app.data.wallet
 
+import com.unsilence.app.data.network.transport.ForNetwork
+import com.unsilence.app.data.network.transport.Purpose
 import android.content.Context
 import android.util.Log
 import androidx.core.net.toUri
@@ -24,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -39,12 +40,10 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.put
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -89,19 +88,14 @@ data class NwcWalletState(
 @Singleton
 class NwcManager internal constructor(
     private val store: SecretRecordStore,
-    private val okHttpClient: OkHttpClient,
+    private val paymentSockets: WebSocket.Factory,
+    private val balanceSockets: WebSocket.Factory,
 ) {
-    @Inject constructor(@ApplicationContext context: Context, okHttpClient: OkHttpClient) :
-        this(DeviceSecretRecordStore.open(context, PREFS_FILE), okHttpClient)
-
-    /** Ping-free client for genuinely one-shot sockets (balance query, ≤10s) —
-     *  the base client's 25s pingInterval would schedule keepalives that never
-     *  fire usefully. The pre-warmed payment socket stays on [okHttpClient]:
-     *  it can sit open across invoice fetch + user confirmation and benefits
-     *  from keepalives. newBuilder() shares pools, so this is cheap. */
-    private val wsClient by lazy {
-        okHttpClient.newBuilder().pingInterval(0, TimeUnit.MILLISECONDS).build()
-    }
+    @Inject constructor(
+        @ApplicationContext context: Context,
+        @ForNetwork(Purpose.Payment) paymentSockets: WebSocket.Factory,
+        @ForNetwork(Purpose.Balance) balanceSockets: WebSocket.Factory,
+    ) : this(DeviceSecretRecordStore.open(context, PREFS_FILE), paymentSockets, balanceSockets)
 
     private val lastBalance = MutableStateFlow<Long?>(null)
     internal val cachedBalanceMsats = lastBalance.asStateFlow()
@@ -282,7 +276,7 @@ class NwcManager internal constructor(
 
         fun connect() {
             Log.i(TAG, "Payment socket connecting: relay=$relayLabel")
-            webSocket = okHttpClient.newWebSocket(request, listener())
+            webSocket = paymentSockets.newWebSocket(request, listener())
         }
 
         fun close(reason: String) {
@@ -676,7 +670,7 @@ class NwcManager internal constructor(
             }
         }
 
-        val ws = wsClient.newWebSocket(Request.Builder().url(creds.conn.relayUrl).build(), listener)
+        val ws = balanceSockets.newWebSocket(Request.Builder().url(creds.conn.relayUrl).build(), listener)
         return try {
             withTimeoutOrNull(10_000) { deferred.await() }
         } finally {
