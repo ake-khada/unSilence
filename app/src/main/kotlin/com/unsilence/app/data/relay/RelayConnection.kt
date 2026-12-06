@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import android.util.Log
+import com.unsilence.app.data.network.transport.RoutedWebSocket
 import com.unsilence.app.data.network.transport.routeInterruption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -101,6 +102,7 @@ class RelayConnection(
     val state: StateFlow<RelayState> get() = _state.asStateFlow()
 
     private var ws: WebSocket? = null
+    internal val usesTorTimeouts: Boolean get() = (ws as? RoutedWebSocket)?.usesTorTimeouts == true
     private val connected = AtomicBoolean(false)
 
     /** True while the WebSocket handshake has completed and onClosed/onFailure has not fired. */
@@ -188,9 +190,12 @@ class RelayConnection(
     }
 
     private inner class Listener : WebSocketListener() {
+        @Volatile private var opened = false
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            opened = true
+            capabilitiesStore?.recordSocketOutcome(url, webSocket, null, response, trackTorHandshake = !terminated.isCompleted)
             _state.value = RelayState.CONNECTED
-            capabilitiesStore?.clearTransportStrikes(url)
             Log.d(TAG, "Connected: $url")
         }
 
@@ -216,15 +221,13 @@ class RelayConnection(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             Log.w(TAG, "Failure on $url: ${t.message}")
+            // Losing an established Tor stream says nothing about the relay's next handshake.
+            capabilitiesStore?.recordSocketOutcome(
+                url, webSocket, t, response, trackTorHandshake = !opened && !terminated.isCompleted,
+            )
             _state.value = RelayState.FAILED
             connected.set(false)
             terminateInbox()
-
-            // Record transport failure for capability tracking
-            val reason = categorizeTransportFailure(t, response)
-            if (reason != null) {
-                capabilitiesStore?.recordTransportFailure(url, reason)
-            }
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {

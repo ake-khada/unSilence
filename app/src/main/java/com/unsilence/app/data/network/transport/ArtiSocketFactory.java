@@ -33,6 +33,8 @@ public final class ArtiSocketFactory extends SocketFactory {
         this.epoch = epoch;
     }
     public static final class RouteException extends RouteUnavailableException {
+        // Return codes from the native stream open call.
+        public static final int TIMEOUT = 2, RESOLUTION = 3, REFUSED = 4, CIRCUIT = 5;
         public final int reason;
         public RouteException(int reason) { super("Tor stream failed (" + reason + ")"); this.reason=reason; }
     }
@@ -46,7 +48,7 @@ public final class ArtiSocketFactory extends SocketFactory {
                 if (!(target instanceof InetSocketAddress) || isConnected()) throw new SocketException("Invalid stream target");
                 InetSocketAddress destination = (InetSocketAddress) target;
                 String host = destination.getHostString();
-                if (publicOnly && !TorTargetPolicy.allows(host)) throw new RouteException(4);
+                if (publicOnly && !TorTargetPolicy.allows(host)) throw new RouteUnavailableException("Blocked Tor destination");
                 int budget = timeout > 0 ? timeout : 30000;
                 long end = SystemClock.elapsedRealtime() + budget;
                 try {
@@ -68,7 +70,7 @@ public final class ArtiSocketFactory extends SocketFactory {
                     }
                 } catch (SocketTimeoutException e) {
                     close();
-                    throw new RouteException(2);
+                    throw new RouteUnavailableException("Local Tor connection deadline expired");
                 } catch (IOException | RuntimeException e) {
                     close();
                     throw e;
@@ -77,9 +79,9 @@ public final class ArtiSocketFactory extends SocketFactory {
         };
     }
 
-    private static int remaining(long end) throws RouteException {
+    private static int remaining(long end) throws RouteUnavailableException {
         long left = end - SystemClock.elapsedRealtime();
-        if (left <= 0) throw new RouteException(2);
+        if (left <= 0) throw new RouteUnavailableException("Local Tor connection deadline expired");
         return (int) left;
     }
     private Socket unsupported() throws IOException { throw new SocketException("OkHttp must supply the destination at connect"); }

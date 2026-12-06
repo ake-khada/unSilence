@@ -13,6 +13,8 @@ import okhttp3.WebSocket
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.SECONDS
 
+internal const val TOR_EPHEMERAL_HANDSHAKE_MS = 4_000L
+
 private class RoutedCalls(
     val clients: () -> TransportClients,
     val select: TransportClients.() -> Call.Factory,
@@ -38,7 +40,7 @@ internal class AppTransport(
         WebSocket.Factory { request, listener ->
             val clients = if (funds && wallet != null) wallet() else current()
             val factory = clients.select()
-            clients.lane?.socket(factory, request, listener) ?: factory.newWebSocket(request, listener)
+            clients.lane?.socket(factory, request, listener, clients.tor) ?: factory.newWebSocket(request, listener)
         }
 }
 
@@ -55,7 +57,7 @@ internal class TransportClients(
     val base: OkHttpClient,
     private val publicDestinations: OkHttpClient = base,
     private val guard: okhttp3.Interceptor = UntrustedHttpNetworkGuard,
-    private val tor: Boolean = false,
+    val tor: Boolean = false,
     val lane: RouteLane? = null,
     previewCache: () -> Cache,
 ) {

@@ -1,6 +1,7 @@
 package com.unsilence.app.data.network.transport
 
 import android.util.Log
+import com.unsilence.app.data.relay.TorRelayCooldowns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -51,6 +52,8 @@ internal class NetworkRouteOwner(
     private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     private val status = MutableStateFlow(RouteState(null, RoutePhase.Restoring))
     val state = status.asStateFlow()
+    @Volatile var torRelayCooldowns: TorRelayCooldowns? = null
+        private set
     private val restored = CompletableDeferred<Unit>()
     suspend fun awaitPolicy() = restored.await()
 
@@ -92,6 +95,7 @@ internal class NetworkRouteOwner(
                 val selection = read()
                 synchronized(this) {
                     if (session !== first) return@post
+                    if (selection == NetworkRoute.Tor) torRelayCooldowns = TorRelayCooldowns()
                     first.route = selection
                     first.stored = true
                     restored.complete(Unit)
@@ -152,6 +156,7 @@ internal class NetworkRouteOwner(
     private fun replace(route: NetworkRoute, persist: Boolean, demanded: Boolean, recovering: Boolean = false) {
         val old = session
         old.invalidate()
+        if (route != old.route) torRelayCooldowns = if (route == NetworkRoute.Tor) TorRelayCooldowns() else null
         val next = Session(old.id + 1, route, recovering)
         next.demanded = demanded
         session = next
@@ -259,6 +264,7 @@ internal class NetworkRouteOwner(
         if (owner == pubkey) return
         owner = pubkey
         rotate(account = true)
+        if (session.route == NetworkRoute.Tor) torRelayCooldowns = TorRelayCooldowns()
     }
 
     @Synchronized fun walletChanged() = rotate(account = false)

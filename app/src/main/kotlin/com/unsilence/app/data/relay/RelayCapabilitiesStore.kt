@@ -5,6 +5,9 @@ import android.util.Log
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.data.network.transport.RoutedWebSocket
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +18,8 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import okhttp3.Response
+import okhttp3.WebSocket
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -35,7 +40,7 @@ private val STRUCTURAL_PREFIXES = setOf(
 private val TRANSIENT_PREFIXES = setOf("auth-required", "rate-limited", "pow", "duplicate", "blocked")
 
 /** Entries older than this are evicted on load — transient failures heal between sessions. */
-private const val STRIKE_TTL_MS = 24 * 60 * 60 * 1000L  // 24 hours
+internal const val STRIKE_TTL_MS = 24 * 60 * 60 * 1000L  // 24 hours
 
 const val MAX_CAPABILITY_STRIKES = 3
 
@@ -48,7 +53,7 @@ private const val DNS_RETRY_BASE_MS       = 5 * 60_000L        // 5 min — DNS 
 private const val TRANSPORT_RETRY_MAX_MS  = 30 * 60_000L       // 30 min cap (non-integral, dead relays)
 private const val INTEGRAL_RETRY_COOLDOWN_MS = 60_000L         // 1 min base — integral relays heal fast
 private const val INTEGRAL_ESCALATED_COOLDOWN_MS = 5 * 60_000L // 5 min after a failure streak (H20b)
-private const val INTEGRAL_ESCALATION_THRESHOLD = 5            // consecutive fails before escalating (H20b)
+internal const val INTEGRAL_ESCALATION_THRESHOLD = 5            // consecutive fails before escalating (H20b)
 private const val CAPABILITY_RETRY_BASE_MS = 60_000L
 private const val CAPABILITY_RETRY_MAX_MS = 5 * 60_000L
 
@@ -118,7 +123,7 @@ internal fun classifyClosedRejection(reason: String): LearnedClosedRejection? {
     )
 }
 
-private fun incrementSaturated(value: Int): Int =
+internal fun incrementSaturated(value: Int): Int =
     if (value == Int.MAX_VALUE) Int.MAX_VALUE else value + 1
 
 /** Apply one structural rejection without Android/store dependencies. */
@@ -264,10 +269,17 @@ interface RelaySkipCheck {
  * write is fire-and-forget after each update.
  */
 @Singleton
-class RelayCapabilitiesStore @Inject constructor(
-    @ApplicationContext private val context: Context,
+class RelayCapabilitiesStore internal constructor(
+    private val context: Context,
     private val networkMonitor: NetworkMonitor,
+    private val torCooldowns: () -> TorRelayCooldowns? = { null },
 ) : RelaySkipCheck {
+    @Inject internal constructor(
+        @ApplicationContext context: Context,
+        monitor: NetworkMonitor,
+        routes: NetworkRouteOwner,
+    ) : this(context, monitor, { routes.torRelayCooldowns })
+
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), RelayCapabilities.serializer())
 
@@ -318,7 +330,7 @@ class RelayCapabilitiesStore @Inject constructor(
      *  degraded (multiple distinct relays failing). Used by RelayPool to gate
      *  reconnect attempts and by this class to gate strikes. */
     val isNetworkDown: Boolean
-        get() = networkMonitor.state.value == NetworkState.OFFLINE || dnsDegradedActive()
+        get() = networkMonitor.state.value == NetworkState.OFFLINE || (torCooldowns() == null && dnsDegradedActive())
 
     /** True while the DNS-degraded latch is armed AND within its TTL. Lazily clears an
      *  expired latch: that's a TIMEOUT-driven expiry, not a recovery — no successful
@@ -447,19 +459,17 @@ class RelayCapabilitiesStore @Inject constructor(
     }
 
     /** True when transport or generic capability health suppresses every REQ class. */
-    override fun shouldSkip(relayUrl: String): Boolean {
-        val c = get(relayUrl) ?: return false
-        if (!isRequestClassCompatible(c, RelayRequestClass.GENERAL)) return true
-        return shouldSkipInternal(relayUrl, c, ignoreCapabilityCooldown = false)
-    }
+    override fun shouldSkip(relayUrl: String): Boolean =
+        shouldSkipRequest(relayUrl, RelayRequestClass.GENERAL)
 
     override fun shouldSkipRequest(
         relayUrl: String,
         requestClass: RelayRequestClass,
         bypassCooldown: Boolean,
     ): Boolean {
-        val c = get(relayUrl) ?: return false
-        if (!isRequestClassCompatible(c, requestClass)) {
+        val key = normalizeRelayUrl(relayUrl) ?: return false
+        val c = caps[key]
+        if (c != null && !isRequestClassCompatible(c, requestClass)) {
             Log.d(TAG, "REQ-SKIP: $relayUrl is learned search-only")
             return true
         }
@@ -470,14 +480,17 @@ class RelayCapabilitiesStore @Inject constructor(
         // A structural rejection of a general REQ must not suppress the one
         // request class the relay explicitly accepts. Restricted/dead and
         // transport cooldowns remain authoritative.
-        val ignoreCapabilityCooldown = shouldIgnoreCapabilityCooldown(c, requestClass)
-        return shouldSkipInternal(relayUrl, c, ignoreCapabilityCooldown)
+        val tor = torCooldowns()
+        if (tor != null && tor.shouldSkip(key, key in integralUrls)) return true
+        if (c == null) return false
+        return shouldSkipInternal(key, c, shouldIgnoreCapabilityCooldown(c, requestClass), direct = tor == null)
     }
 
     private fun shouldSkipInternal(
         relayUrl: String,
         c: RelayCapabilities,
         ignoreCapabilityCooldown: Boolean,
+        direct: Boolean,
     ): Boolean {
         if (c.restricted) {
             Log.w(
@@ -488,7 +501,7 @@ class RelayCapabilitiesStore @Inject constructor(
             return true
         }
         // Dead relay: skip unless weekly reprobe window has elapsed
-        if (c.deadFailCount >= DEAD_RELAY_THRESHOLD) {
+        if (direct && c.deadFailCount >= DEAD_RELAY_THRESHOLD) {
             val now = System.currentTimeMillis()
             if (now - c.lastProbeAt < DEAD_RELAY_REPROBE_MS) {
                 return true  // still dead, not yet time to reprobe
@@ -499,7 +512,7 @@ class RelayCapabilitiesStore @Inject constructor(
         }
         val now = System.currentTimeMillis()
 
-        if (c.strikes >= MAX_CAPABILITY_STRIKES) {
+        if (direct && c.strikes >= MAX_CAPABILITY_STRIKES) {
             val cooldown = retryCooldownMs(relayUrl, c.strikes)
             val elapsed = now - c.lastStrikeAt
             if (elapsed < cooldown) {
@@ -545,6 +558,26 @@ class RelayCapabilitiesStore @Inject constructor(
         val key = normalizeRelayUrl(url) ?: url
         val c = caps[key]
         return computeRetryCooldownMs(isIntegral(url), c?.lastReason, strikes, c?.consecutiveFailures ?: 0)
+    }
+
+    internal fun recordSocketOutcome(
+        url: String, socket: WebSocket, failure: Throwable?, response: Response?, trackTorHandshake: Boolean,
+    ) {
+        // Read the table first. A switch invalidates the old lane before publishing its successor.
+        val tor = torCooldowns()
+        val lane = (socket as? RoutedWebSocket)?.lane
+        when (if (lane == null) NetworkRoute.Direct else lane.activeRoute) {
+            NetworkRoute.Tor -> {
+                if (tor == null || !trackTorHandshake || networkMonitor.state.value == NetworkState.OFFLINE) return
+                val key = normalizeRelayUrl(url) ?: return
+                if (failure == null) tor.clear(key) else tor.record(key, failure, response)
+            }
+            NetworkRoute.Direct -> {
+                if (failure == null) clearTransportStrikes(url)
+                else categorizeTransportFailure(failure, response)?.let { recordTransportFailure(url, it) }
+            }
+            null -> Unit // Retired or never admitted.
+        }
     }
 
     /**
@@ -707,6 +740,7 @@ class RelayCapabilitiesStore @Inject constructor(
      */
     fun clearCooldownForRelay(url: String) {
         val key = normalizeRelayUrl(url) ?: return
+        torCooldowns()?.clear(key)
         var changed = false
         caps.computeIfPresent(key) { _, current ->
             if (current.restricted) {

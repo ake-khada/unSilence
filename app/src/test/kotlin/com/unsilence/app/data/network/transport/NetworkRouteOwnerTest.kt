@@ -42,6 +42,23 @@ class NetworkRouteOwnerTest {
 
     @After fun finish() { boot.countDown(); scope.cancel() }
 
+    @Test fun torCooldownsSurviveHandoverAndResetWithExplicitRouteOrAccountChanges() = runBlocking {
+        val routes = owner({ NetworkRoute.Tor })
+        routes.phase(RoutePhase.Idle)
+        val first = requireNotNull(routes.torRelayCooldowns)
+        routes.defaultNetworkChanged(false)
+        assertSame(first, routes.torRelayCooldowns)
+        routes.defaultNetworkChanged(true)
+        assertSame(first, routes.torRelayCooldowns)
+        routes.selectAccount("new account")
+        val second = requireNotNull(routes.torRelayCooldowns)
+        assertNotSame(first, second)
+        routes.select(NetworkRoute.Direct)
+        assertNull(routes.torRelayCooldowns)
+        routes.select(NetworkRoute.Tor)
+        assertNotSame(second, requireNotNull(routes.torRelayCooldowns))
+    }
+
     @Test fun queuedReadWaitsForRestoreBeforeDirectCanConnect() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("ok"))

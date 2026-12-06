@@ -1,5 +1,9 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.AppTransport
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.RouteLane
+import com.unsilence.app.data.network.transport.TransportClients
 import com.unsilence.app.data.network.transport.withTransportPolicies
 import android.content.ContentResolver
 import android.content.ContextWrapper
@@ -53,6 +57,7 @@ class RelayRequestPacingTest {
         private val stallFirstUpgrade: Boolean = false,
         private val limitEngagementHistory: Boolean = false,
         private val followerIndexes: Boolean = false,
+        tor: Boolean = false,
     ) : AutoCloseable {
         val remote = ConcurrentHashMap<String, List<EventDto>>()
         val held = ConcurrentHashMap.newKeySet<String>()
@@ -124,9 +129,12 @@ class RelayRequestPacingTest {
                 transform(data.value).also { data.value = it }
         }, scope)
         lateinit var subscription: Subscription
-        val transport = client.withTransportPolicies()
+        val transport = if (tor) {
+            val lane = RouteLane(1, 0, false, {}).apply { open(NetworkRoute.Tor) }
+            TransportClients(client, tor = true, lane = lane) { error("No HTTP cache in relay fixture") }
+        } else client.withTransportPolicies()
         val pool = RelayPool(
-            RelayConnectionFactory(transport.relay, capabilities, RelayTrafficMetrics()), processor,
+            RelayConnectionFactory(AppTransport { transport }.sockets { relay }, capabilities, RelayTrafficMetrics()), processor,
             Lazy { preferences },
             SigningManager(keys, object : ContentResolver(context) {}), keys, Lazy { store }, capabilities,
             Lazy { subscription }, monitor, Nip11Fetcher(transport.nip11, Lazy { store }),
@@ -807,6 +815,79 @@ class RelayRequestPacingTest {
         val id = "hint-batch-block-check"
         val req = """["REQ","$id",{"kinds":[1],"limit":1}]"""
         return f.pool.fetchOneShotOutcomes(id, listOf(url), req, timeoutMs = 5_000)[url]
+    }
+
+    @Test fun `slow Tor ephemeral upgrades complete each read once and admit the next queued lookup`() = runBlocking {
+        val gate = CountDownLatch(1)
+        Fixture(handshakeGate = gate, tor = true).use { f ->
+            val urls = (0..MAX_EPHEMERAL_CONNECTIONS).map { "wss://slow-$it.test" }
+            val id = "eng-slow-upgrades"
+            val lookup = async { f.pool.fetchOneShotOutcomes(id, urls, """["REQ","$id",{"kinds":[7]}]""", 6_000) }
+            try {
+                f.until { f.attempts.size == MAX_EPHEMERAL_CONNECTIONS }
+                delay(2_400)
+            } finally { gate.countDown() }
+
+            assertEquals(urls.associateWith { OneShotOutcome.EOSE }, lookup.await())
+            assertEquals(urls.associateWith { 1 }, f.requests.groupingBy { it.first }.eachCount())
+            assertEquals(urls.associateWith { 1 }, f.attempts.mapValues { it.value.get() })
+            assertEquals(MAX_EPHEMERAL_CONNECTIONS, (field(f.pool, "ephemeralSemaphore") as Semaphore).availablePermits)
+        }
+    }
+
+    @Test fun `Tor ephemeral keeps the original response window after an ordinary upgrade`() = runBlocking {
+        val gate = CountDownLatch(1)
+        Fixture(handshakeGate = gate, tor = true).use { f ->
+            val url = "wss://slow-reply.test"
+            val id = "eng-delayed-end"
+            f.held += url
+            val lookup = async {
+                f.pool.sendOneShotBatch(listOf(url), listOf("""["REQ","$id",{"kinds":[7]}]"""), listOf(id), 2_000)
+            }
+            try {
+                f.until { f.attempts.containsKey(url) }
+                delay(1_500)
+                gate.countDown()
+                f.until { f.requests.size == 1 }
+                delay(1_000)
+                assertTrue(f.sockets.getValue(url).send("""["EOSE","$id"]"""))
+                lookup.await()
+                f.until { f.closes.contains(url to id) }
+            } finally { gate.countDown(); lookup.cancelAndJoin() }
+        }
+    }
+
+    @Test fun `Tor ephemeral upgrade cannot extend the total raw lookup deadline`() = runBlocking {
+        val gate = CountDownLatch(1)
+        Fixture(handshakeGate = gate, tor = true).use { f ->
+            val url = "wss://silent-reply.test"
+            val id = "eng-no-end"
+            f.held += url
+            val lookup = async {
+                f.pool.sendOneShotBatch(listOf(url), listOf("""["REQ","$id",{"kinds":[7]}]"""), listOf(id), 2_000)
+            }
+            try {
+                f.until { f.attempts.containsKey(url) }
+                delay(2_900)
+                gate.countDown()
+                f.until { f.requests.size == 1 }
+                // The old outer limit was two seconds for the upgrade plus two for replies.
+                withTimeout(1_650) { lookup.await() }
+                assertEquals(1, f.attempts.getValue(url).get())
+                assertEquals(MAX_EPHEMERAL_CONNECTIONS, (field(f.pool, "ephemeralSemaphore") as Semaphore).availablePermits)
+            } finally { gate.countDown(); lookup.cancelAndJoin() }
+        }
+    }
+
+    @Test fun `Direct ephemeral handshake retains its short cutoff`() = runBlocking {
+        val gate = CountDownLatch(1)
+        Fixture(handshakeGate = gate).use { f ->
+            val url = "wss://slow-direct.test"
+            try {
+                assertEquals(OneShotOutcome.TIMEOUT, withTimeout(3_500) { lookupOutcome(f, url) })
+                assertTrue(f.requests.isEmpty())
+            } finally { gate.countDown() }
+        }
     }
 
     @Test fun `relay guard skips an ephemeral lookup blocked while waiting for capacity`() = runBlocking {

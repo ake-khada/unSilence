@@ -13,6 +13,16 @@ import javax.net.SocketFactory
 import kotlin.concurrent.read
 import kotlin.concurrent.write
 
+/** Carries the originating lane through asynchronous OkHttp callbacks. */
+internal interface RoutedWebSocket : WebSocket {
+    val lane: RouteLane
+    val usesTorTimeouts: Boolean
+}
+
+internal class TorSocketFailure(cause: Throwable) : RouteUnavailableException("Tor connection failed") {
+    init { initCause(cause) }
+}
+
 /** A pool, its raw sockets and in-flight work have the same route and account lifetime. */
 internal class RouteLane(
     private val generation: Long,
@@ -33,6 +43,7 @@ internal class RouteLane(
     @Volatile private var enabled = true
     @Volatile private var path: NetworkRoute? = null
 
+    val activeRoute: NetworkRoute? get() = if (enabled) path else null
     val readyGeneration: Long? get() = generation.takeIf { enabled && path != null }
 
     @Synchronized fun open(route: NetworkRoute) {
@@ -201,10 +212,15 @@ internal class RouteLane(
         if (enabled) dispatchers.add(it)
     }
 
-    fun socket(factory: WebSocket.Factory, request: Request, listener: WebSocketListener): WebSocket {
+    fun socket(
+        factory: WebSocket.Factory, request: Request, listener: WebSocketListener,
+        torTimeouts: Boolean = activeRoute == NetworkRoute.Tor,
+    ): WebSocket {
         // OkHttp replaces the HTTP event listener for upgrades. Keep the actual
         // WebSocket through its terminal callback, including on platform SOCKS.
-        val handle = object : WebSocket {
+        val handle = object : RoutedWebSocket {
+            override val lane = this@RouteLane
+            override val usesTorTimeouts = torTimeouts
             @Volatile lateinit var upstream: WebSocket
             override fun request() = request
             override fun queueSize() = upstream.queueSize()
@@ -236,7 +252,7 @@ internal class RouteLane(
                 val failure = when {
                     !enabled -> RouteUnavailableException("Connection route retired")
                     path == NetworkRoute.Tor && t.routeInterruption() == null ->
-                        RouteUnavailableException("Tor connection failed").also { it.initCause(t) }
+                        TorSocketFailure(t)
                     else -> t
                 }
                 listener.onFailure(handle, failure, response)

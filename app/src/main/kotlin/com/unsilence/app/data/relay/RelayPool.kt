@@ -2,6 +2,10 @@ package com.unsilence.app.data.relay
 
 import android.util.Log
 import com.unsilence.app.data.blossom.FeedAvatarFailures
+import com.unsilence.app.data.network.transport.TOR_EPHEMERAL_HANDSHAKE_MS
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +73,7 @@ private const val MAX_PROFILE_FALLBACK_RELAYS = 8
 /** Wait for EventProcessor cold-lane flush (2s batch cycle) + margin.
  *  Must track EventProcessor.drainCold's 2s timeout — if that changes, update here. */
 private const val COLD_LANE_FLUSH_MS = 2_500L
+private val EPHEMERAL_HANDSHAKE_WAIT = 2.seconds
 private const val RECONNECT_HEALTHY_WINDOW_MS = 30_000L
 private const val FOLLOW_PACK_RELAY_LIMIT = 6
 private const val FOLLOW_PACK_RELAY_TIMEOUT_MS = 8_000L
@@ -1881,6 +1886,7 @@ class RelayPool @Inject constructor(
 
         ephemeralSemaphore.acquire()
         try {
+            val admittedAt = TimeSource.Monotonic.markNow()
             onAdmitted?.invoke(url)
             if (socketTransportSuspended.get() || url in blockedUrls) {
                 subIds.forEach { recordOneShotRelayCoverage(it, url, OneShotOutcome.SKIPPED) }
@@ -1903,8 +1909,13 @@ class RelayPool @Inject constructor(
                     unfinishedOutcome = OneShotOutcome.SKIPPED
                     return
                 }
-                // Wait for WebSocket ready (max 2s)
-                val state = withTimeoutOrNull(2_000) {
+                // A slower Tor upgrade may use part of the reply budget. Keep the original
+                // maximum slot lifetime and the full reply window after fast upgrades.
+                val replyBudget = timeoutMs.milliseconds
+                val deadline = if (conn.usesTorTimeouts) admittedAt + EPHEMERAL_HANDSHAKE_WAIT + replyBudget else null
+                val handshakeWait = deadline?.let { minOf(-it.elapsedNow(), TOR_EPHEMERAL_HANDSHAKE_MS.milliseconds) }
+                    ?: EPHEMERAL_HANDSHAKE_WAIT
+                val state = withTimeoutOrNull(handshakeWait) {
                     conn.state.first {
                         it == RelayState.CONNECTED || it == RelayState.FAILED || it == RelayState.DISCONNECTED
                     }
@@ -1913,6 +1924,11 @@ class RelayPool @Inject constructor(
                     if (state == null) unfinishedOutcome = OneShotOutcome.TIMEOUT
                     if (logInfo) Log.i(TAG, "Ephemeral connect failed: $url (state=$state)")
                     else Log.d(TAG, "Ephemeral connect failed: $url (state=$state)")
+                    return
+                }
+
+                if (deadline?.hasPassedNow() == true) {
+                    unfinishedOutcome = OneShotOutcome.TIMEOUT
                     return
                 }
 
@@ -1934,7 +1950,8 @@ class RelayPool @Inject constructor(
                 if (pendingSubs.isEmpty()) return
 
                 // Collect events until all sub-IDs EOSE'd or timeout
-                val completed = withTimeoutOrNull(timeoutMs) {
+                val replyWait = deadline?.let { minOf(replyBudget, -it.elapsedNow()) } ?: replyBudget
+                val completed = withTimeoutOrNull(replyWait) {
                     conn.messages.consumeEach { raw ->
                         when {
                             raw.startsWith("[\"EVENT\"") -> {
