@@ -1888,7 +1888,9 @@ class RelayPool @Inject constructor(
         try {
             val admittedAt = TimeSource.Monotonic.markNow()
             onAdmitted?.invoke(url)
-            if (socketTransportSuspended.get() || url in blockedUrls) {
+            if (socketTransportSuspended.get() || url in blockedUrls ||
+                relayCapabilitiesStore.shouldSkipRequest(url, requestClass, bypassCooldown)
+            ) {
                 subIds.forEach { recordOneShotRelayCoverage(it, url, OneShotOutcome.SKIPPED) }
                 return
             }
@@ -1915,13 +1917,17 @@ class RelayPool @Inject constructor(
                 val deadline = if (conn.usesTorTimeouts) admittedAt + EPHEMERAL_HANDSHAKE_WAIT + replyBudget else null
                 val handshakeWait = deadline?.let { minOf(-it.elapsedNow(), TOR_EPHEMERAL_HANDSHAKE_MS.milliseconds) }
                     ?: EPHEMERAL_HANDSHAKE_WAIT
+                val timeoutHistory = if (handshakeWait == TOR_EPHEMERAL_HANDSHAKE_MS.milliseconds) conn.activeTorCooldowns else null
                 val state = withTimeoutOrNull(handshakeWait) {
                     conn.state.first {
                         it == RelayState.CONNECTED || it == RelayState.FAILED || it == RelayState.DISCONNECTED
                     }
                 }
                 if (state != RelayState.CONNECTED) {
-                    if (state == null) unfinishedOutcome = OneShotOutcome.TIMEOUT
+                    if (state == null) {
+                        unfinishedOutcome = OneShotOutcome.TIMEOUT
+                        if (timeoutHistory != null && currentCoroutineContext().isActive) conn.recordTorHandshakeTimeout(timeoutHistory)
+                    }
                     if (logInfo) Log.i(TAG, "Ephemeral connect failed: $url (state=$state)")
                     else Log.d(TAG, "Ephemeral connect failed: $url (state=$state)")
                     return

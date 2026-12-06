@@ -306,6 +306,7 @@ class EventProcessor @Inject constructor(
                 val request = requests.request(subId) ?: return false
                 // Remove before callbacks, which may issue a replacement REQ.
                 if (raw.startsWith("[\"CLOSED\"")) requests.close(request)
+                else connection.activeTorCooldowns?.clear(relayUrl)
             }
             dispatchToTaps(RelayTapMessage.Control(raw, relayUrl))
             return true

@@ -20,6 +20,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "RelayConnection"
 private const val MAX_RELAY_MESSAGE_CHARS = 512 * 1024
@@ -104,6 +105,16 @@ class RelayConnection(
     private var ws: WebSocket? = null
     internal val usesTorTimeouts: Boolean get() = (ws as? RoutedWebSocket)?.usesTorTimeouts == true
     private val connected = AtomicBoolean(false)
+    // The upgrade callback and the local deadline can race. Only the winner reports it.
+    private val pendingUpgrade = AtomicReference<Listener?>()
+    internal val activeTorCooldowns: TorRelayCooldowns? get() = capabilitiesStore?.activeTorCooldowns(ws)
+
+    internal fun recordTorHandshakeTimeout(startedOn: TorRelayCooldowns) {
+        if (activeTorCooldowns !== startedOn || terminated.isCompleted || pendingUpgrade.getAndSet(null) == null) return
+        val key = normalizeRelayUrl(url) ?: return
+        startedOn.recordHandshakeTimeout(key)
+        Log.w(TAG, "Tor relay handshake timed out: $url")
+    }
 
     /** True while the WebSocket handshake has completed and onClosed/onFailure has not fired. */
     val isConnected: Boolean get() = _state.value == RelayState.CONNECTED
@@ -136,7 +147,9 @@ class RelayConnection(
             terminateInbox()
             return
         }
-        ws = webSocketFactory.newWebSocket(request, Listener())
+        val listener = Listener()
+        pendingUpgrade.set(listener)
+        ws = webSocketFactory.newWebSocket(request, listener)
         Log.d(TAG, "Connecting to $url")
     }
 
@@ -149,6 +162,7 @@ class RelayConnection(
     }
 
     fun close() {
+        pendingUpgrade.set(null)
         requests.clear()
         val wasConnecting = _state.value == RelayState.CONNECTING
         _state.value = RelayState.DISCONNECTED
@@ -190,11 +204,9 @@ class RelayConnection(
     }
 
     private inner class Listener : WebSocketListener() {
-        @Volatile private var opened = false
-
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            opened = true
-            capabilitiesStore?.recordSocketOutcome(url, webSocket, null, response, trackTorHandshake = !terminated.isCompleted)
+            val wasPending = pendingUpgrade.compareAndSet(this, null)
+            capabilitiesStore?.recordSocketOutcome(url, webSocket, null, response, trackTorHandshake = wasPending && !terminated.isCompleted)
             _state.value = RelayState.CONNECTED
             Log.d(TAG, "Connected: $url")
         }
@@ -220,10 +232,12 @@ class RelayConnection(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            Log.w(TAG, "Failure on $url: ${t.message}")
-            // Losing an established Tor stream says nothing about the relay's next handshake.
+            val wasPending = pendingUpgrade.compareAndSet(this, null)
+            val alreadyClosed = terminated.isCompleted
+            if (!alreadyClosed) Log.w(TAG, "Failure on $url: ${t.message}")
+            // A callback after local termination adds no new evidence about the destination.
             capabilitiesStore?.recordSocketOutcome(
-                url, webSocket, t, response, trackTorHandshake = !opened && !terminated.isCompleted,
+                url, webSocket, t, response, trackTorHandshake = wasPending && !alreadyClosed,
             )
             _state.value = RelayState.FAILED
             connected.set(false)

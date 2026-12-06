@@ -13,7 +13,7 @@ internal class TorRelayCooldowns(private val elapsedMs: () -> Long = SystemClock
     private data class Failures(val strikes: Int, val streak: Int, val reason: SkipReason?, val time: Long)
     private val failures = LinkedHashMap<String, Failures>()
 
-    @Synchronized fun record(url: String, error: Throwable, response: Response?) {
+    fun record(url: String, error: Throwable, response: Response?) {
         val reason = when (val cause = error.routeInterruption()) {
             is TorSocketFailure -> when (response?.code) {
                 in 400..499 -> SkipReason.HTTP_UPGRADE_4XX
@@ -28,6 +28,12 @@ internal class TorRelayCooldowns(private val elapsedMs: () -> Long = SystemClock
             }
             else -> return
         }
+        addFailure(url, reason)
+    }
+
+    fun recordHandshakeTimeout(url: String) = addFailure(url, null)
+
+    @Synchronized private fun addFailure(url: String, reason: SkipReason?) {
         // Keep recently failed relays. Reading eligibility never extends a cooldown.
         val now = elapsedMs()
         val old = failures.remove(url)?.takeIf { now - it.time < STRIKE_TTL_MS }

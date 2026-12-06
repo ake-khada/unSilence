@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.network.transport.ArtiSocketFactory
 import com.unsilence.app.data.network.transport.AppTransport
 import com.unsilence.app.data.network.transport.NetworkRoute
 import com.unsilence.app.data.network.transport.RouteLane
@@ -58,8 +59,10 @@ class RelayRequestPacingTest {
         private val limitEngagementHistory: Boolean = false,
         private val followerIndexes: Boolean = false,
         tor: Boolean = false,
+        torReady: Boolean = true,
     ) : AutoCloseable {
         val remote = ConcurrentHashMap<String, List<EventDto>>()
+        val silentUpgrades = ConcurrentHashMap.newKeySet<String>()
         val held = ConcurrentHashMap.newKeySet<String>()
         val closed = ConcurrentHashMap.newKeySet<String>()
         val requests = CopyOnWriteArrayList<Pair<String, JsonArray>>()
@@ -74,7 +77,7 @@ class RelayRequestPacingTest {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     val relay = requireNotNull(request.getHeader("X-Fixture-Relay"))
                     val attempt = attempts.computeIfAbsent(relay) { AtomicInteger() }.incrementAndGet()
-                    if (stallFirstUpgrade && attempt == 1) {
+                    if (relay in silentUpgrades || (stallFirstUpgrade && attempt == 1)) {
                         return MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)
                     }
                     check(handshakeGate?.await(5, TimeUnit.SECONDS) != false)
@@ -118,7 +121,8 @@ class RelayRequestPacingTest {
         }.build()
         val context = object : ContextWrapper(null) {}
         val monitor = NetworkMonitor(context)
-        val capabilities = RelayCapabilitiesStore(context, monitor)
+        val torCooldowns = if (tor) TorRelayCooldowns() else null
+        val capabilities = RelayCapabilitiesStore(context, monitor) { torCooldowns }
         val keys = KeyManager(context)
         val store = MemoryEventStore(object : MuteKeyProvider {}, stubTimelineServiceProvider())
         val processor = EventProcessor(store, SignatureVerifier())
@@ -130,7 +134,7 @@ class RelayRequestPacingTest {
         }, scope)
         lateinit var subscription: Subscription
         val transport = if (tor) {
-            val lane = RouteLane(1, 0, false, {}).apply { open(NetworkRoute.Tor) }
+            val lane = RouteLane(1, 0, false, {}).apply { if (torReady) open(NetworkRoute.Tor) }
             TransportClients(client, tor = true, lane = lane) { error("No HTTP cache in relay fixture") }
         } else client.withTransportPolicies()
         val pool = RelayPool(
@@ -815,6 +819,94 @@ class RelayRequestPacingTest {
         val id = "hint-batch-block-check"
         val req = """["REQ","$id",{"kinds":[1],"limit":1}]"""
         return f.pool.fetchOneShotOutcomes(id, listOf(url), req, timeoutMs = 5_000)[url]
+    }
+
+    private fun seedTorTimeouts(f: Fixture, url: String, count: Int) {
+        val table = requireNotNull(f.torCooldowns)
+        repeat(count) {
+            table.record(url, ArtiSocketFactory.RouteException(ArtiSocketFactory.RouteException.TIMEOUT), null)
+        }
+    }
+
+    @Test fun `owner cancellation and shortened Tor waits do not penalize the destination`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val url = "wss://short.test"
+            f.silentUpgrades += url
+            seedTorTimeouts(f, url, INTEGRAL_ESCALATION_THRESHOLD - 1)
+            val read = launch { lookupOutcome(f, url) }
+            f.until { f.attempts.containsKey(url) }
+            read.cancelAndJoin()
+            delay(100) // Allow the ordinary per-URL opening gap to pass.
+            val id = "eng-short-window"
+            f.pool.sendOneShotBatch(listOf(url), listOf("""["REQ","$id",{"kinds":[7]}]"""), listOf(id), 500)
+            assertEquals(2, f.attempts.getValue(url).get())
+            assertFalse(f.capabilities.shouldSkip(url))
+        }
+    }
+
+    @Test fun `a Tor lane must be ready for the entire handshake allowance`() = runBlocking {
+        for (initiallyReady in listOf(false, true)) {
+            Fixture(tor = true, torReady = initiallyReady).use { f ->
+                val url = "wss://handover.test"
+                val lane = requireNotNull(f.transport.lane)
+                f.silentUpgrades += url
+                seedTorTimeouts(f, url, INTEGRAL_ESCALATION_THRESHOLD - 1)
+                val read = async { lookupOutcome(f, url) }
+                f.until { f.attempts.containsKey(url) }
+                delay(150)
+                if (initiallyReady) lane.invalidate() else lane.open(NetworkRoute.Tor)
+                assertEquals(OneShotOutcome.TIMEOUT, read.await())
+                assertFalse(f.capabilities.shouldSkip(url))
+            }
+        }
+    }
+
+    @Test fun `a matching reply on a live Tor socket clears a newer cooldown`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val url = "wss://recovering.test"
+            f.held += url
+            val read = async { lookupOutcome(f, url) }
+            f.until { f.requests.size == 1 }
+            seedTorTimeouts(f, url, INTEGRAL_ESCALATION_THRESHOLD)
+            val peer = f.sockets.getValue(url)
+            assertTrue(f.capabilities.shouldSkip(url))
+            val id = f.requests.single().second[1].jsonPrimitive.content
+            assertTrue(peer.send("""["EOSE","$id"]"""))
+            assertEquals(OneShotOutcome.EOSE, read.await())
+            assertFalse(f.capabilities.shouldSkip(url))
+        }
+    }
+
+    @Test fun `five full Tor upgrade timeouts pause only the silent relay`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val silent = "wss://silent.test"
+            val healthy = "wss://healthy.test"
+            f.silentUpgrades += silent
+            repeat(INTEGRAL_ESCALATION_THRESHOLD) {
+                assertFalse(f.capabilities.shouldSkip(silent))
+                assertEquals(OneShotOutcome.TIMEOUT, lookupOutcome(f, silent))
+            }
+            assertTrue(f.capabilities.shouldSkip(silent))
+            assertEquals(OneShotOutcome.SKIPPED, lookupOutcome(f, silent))
+            assertEquals(INTEGRAL_ESCALATION_THRESHOLD, f.attempts.getValue(silent).get())
+            assertEquals(OneShotOutcome.EOSE, lookupOutcome(f, healthy))
+            assertEquals(0, f.capabilities.strikesFor(silent))
+        }
+    }
+
+    @Test fun `queued lookup respects a Tor cooldown that began while waiting`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val url = "wss://queued.test"
+            val permits = field(f.pool, "ephemeralSemaphore") as Semaphore
+            repeat(MAX_EPHEMERAL_CONNECTIONS) { permits.acquire() }
+            val lookup = async { lookupOutcome(f, url) }
+            try {
+                f.until { url in (field(f.pool, "ephemeralLastOpenNanos") as Map<*, *>) }
+                seedTorTimeouts(f, url, INTEGRAL_ESCALATION_THRESHOLD)
+            } finally { repeat(MAX_EPHEMERAL_CONNECTIONS) { permits.release() } }
+            assertEquals(OneShotOutcome.SKIPPED, lookup.await())
+            assertFalse(f.attempts.containsKey(url))
+        }
     }
 
     @Test fun `slow Tor ephemeral upgrades complete each read once and admit the next queued lookup`() = runBlocking {

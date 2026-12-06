@@ -560,6 +560,14 @@ class RelayCapabilitiesStore internal constructor(
         return computeRetryCooldownMs(isIntegral(url), c?.lastReason, strikes, c?.consecutiveFailures ?: 0)
     }
 
+    internal fun activeTorCooldowns(socket: WebSocket?): TorRelayCooldowns? {
+        val table = torCooldowns() ?: return null
+        return table.takeIf {
+            (socket as? RoutedWebSocket)?.lane?.activeRoute == NetworkRoute.Tor &&
+                networkMonitor.state.value != NetworkState.OFFLINE
+        }
+    }
+
     internal fun recordSocketOutcome(
         url: String, socket: WebSocket, failure: Throwable?, response: Response?, trackTorHandshake: Boolean,
     ) {
