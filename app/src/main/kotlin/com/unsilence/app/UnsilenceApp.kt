@@ -103,6 +103,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
             private var foregroundNetwork: Job? = null
 
             override fun onStop(owner: LifecycleOwner) {
+                routes.background()
                 foregroundNetwork?.cancel()
                 subscription.pauseAll()
                 feedRelayWarmer.onBackground()

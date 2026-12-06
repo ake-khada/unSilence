@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.navigation
 
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.ui.settings.ConnectionSettingsScreen
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
@@ -210,9 +212,10 @@ private fun feedTypeMatches(a: FeedType, b: FeedType): Boolean = when {
 }
 
 @Composable
-fun AppNavigation(
+internal fun AppNavigation(
     ownPubkey: String,
     sessionKey: String,
+    routes: NetworkRouteOwner,
     onLogout: () -> Unit,
     onMediaBackdropChange: (Boolean) -> Unit = {},
     theme: AppTheme,
@@ -728,6 +731,7 @@ fun AppNavigation(
                     actions = noteActionsVm,
                 )
                 AppDestination.Settings -> com.unsilence.app.ui.profile.SettingsScreen(
+                    routes = routes,
                     theme = theme,
                     onDismiss = navigator::pop,
                     onLogout = onLogout,
@@ -739,6 +743,7 @@ fun AppNavigation(
                     onDismiss = navigator::pop,
                     navigationOwnsBack = true,
                 )
+                AppDestination.Connection -> ConnectionSettingsScreen(routes)
                 AppDestination.Theme -> ThemeSettingsScreen(theme, onThemeChange)
                 AppDestination.Appearance -> AppearanceSettingsScreen(textSize, onTextSizeChange)
                 AppDestination.MediaData -> com.unsilence.app.ui.settings.MediaDataSettingsScreen(

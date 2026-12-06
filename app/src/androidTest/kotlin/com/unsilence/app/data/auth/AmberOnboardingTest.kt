@@ -1,5 +1,6 @@
 package com.unsilence.app.data.auth
 
+import com.unsilence.app.UnsilenceApp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -28,7 +29,7 @@ class AmberOnboardingTest {
         ui.setContent {
             UnsilenceTheme {
                 CompositionLocalProvider(LocalShowSnackbar provides { notice = it }) {
-                    OnboardingScreen(keys) { completed = true }
+                    OnboardingScreen(keys, (context.applicationContext as UnsilenceApp).routes) { completed = true }
                 }
             }
         }

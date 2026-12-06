@@ -7,9 +7,6 @@ import com.unsilence.app.data.relay.RelayPreferencesStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.launch
 import dagger.Module
 import dagger.Provides
@@ -37,13 +34,21 @@ internal object TransportModule {
     fun owner(@ApplicationContext context: Context, prefs: RelayPreferencesStore, monitor: NetworkMonitor): NetworkRouteOwner {
         val cache by lazy { Cache(File(context.cacheDir, "og_http"), 8L * 1024 * 1024) }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val initial = monitor.currentConditions
         val routes = NetworkRouteOwner(
             scope, prefs::readNetworkRoute, prefs::saveNetworkRoute,
-            EmbeddedTor(context.filesDir, context.cacheDir),
+            EmbeddedTor(context.filesDir, context.cacheDir), initiallyOnline = initial.state != NetworkState.OFFLINE,
         ) { cache }
         scope.launch {
-            merge(monitor.networkChanged, monitor.state.filter { it != NetworkState.OFFLINE }.map { Unit })
-                .collect { routes.networkAvailable() }
+            var previous = initial
+            monitor.conditions.collect { current ->
+                if (current.networkGeneration != previous.networkGeneration) {
+                    routes.defaultNetworkChanged(current.state != NetworkState.OFFLINE)
+                } else if (current.state == NetworkState.ONLINE && previous.state != NetworkState.ONLINE) {
+                    routes.networkAvailable()
+                }
+                previous = current
+            }
         }
         return routes
     }

@@ -32,7 +32,7 @@ class RootViewModel @Inject internal constructor(
     private val savedStateHandle: SavedStateHandle,
     val keyManager: KeyManager,
     private val wallet: NwcManager,
-    private val routes: NetworkRouteOwner,
+    internal val routes: NetworkRouteOwner,
     private val bootstrapper: AppBootstrapper,
     private val initGate: InitGate,
     private val zapPreferencesStore: ZapPreferencesStore,

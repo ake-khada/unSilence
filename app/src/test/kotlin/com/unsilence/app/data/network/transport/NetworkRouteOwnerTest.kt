@@ -167,6 +167,67 @@ class NetworkRouteOwnerTest {
         }
     }
 
+    @Test fun establishedTorWaitsForANewChannelAfterLossWithoutRewritingThePreference() = runBlocking {
+        val routes = owner({ NetworkRoute.Tor }) { error("Handover must preserve the saved choice") }
+        routes.foreground()
+        boot.countDown()
+        val first = routes.phase(RoutePhase.Ready)
+        val old = TransportModule.lnurl(routes.transport).newCall(Request.Builder().url("https://unused.invalid/").build())
+
+        routes.defaultNetworkChanged(false)
+        assertEquals(RoutePhase.Reconnecting, routes.state.value.phase)
+        assertThrows(RouteUnavailableException::class.java) { old.execute() }
+        withTimeout(3000) { while (stops.get() == 0) delay(5) }
+        routes.networkAvailable() // A stale validation callback while there is no default.
+        assertEquals(1, creates.get())
+        assertEquals(RoutePhase.Reconnecting, routes.state.value.phase)
+
+        routes.defaultNetworkChanged(true)
+        val recovered = routes.phase(RoutePhase.Ready)
+        assertEquals(NetworkRoute.Tor, recovered.route)
+        assertTrue(recovered.generation > first.generation)
+        assertEquals(2, creates.get())
+    }
+
+    @Test fun replacementWithoutAnOfflineGapAlsoRetiresTheOldTorRuntime() = runBlocking {
+        val routes = owner({ NetworkRoute.Tor })
+        routes.foreground()
+        boot.countDown()
+        val first = routes.phase(RoutePhase.Ready)
+        routes.defaultNetworkChanged(true)
+        assertTrue(routes.phase(RoutePhase.Ready).generation > first.generation)
+        assertEquals(1, stops.get())
+        assertEquals(2, creates.get())
+    }
+
+    @Test fun aHandoverInTheBackgroundDoesNotStartTorUntilThereIsDemand() = runBlocking {
+        val routes = owner({ NetworkRoute.Tor })
+        routes.foreground()
+        boot.countDown()
+        routes.phase(RoutePhase.Ready)
+        routes.background()
+        routes.defaultNetworkChanged(false)
+        routes.phase(RoutePhase.Idle)
+        routes.defaultNetworkChanged(true)
+        routes.networkAvailable()
+        assertEquals(RoutePhase.Idle, routes.state.value.phase)
+        assertEquals(1, creates.get())
+        routes.foreground()
+        routes.phase(RoutePhase.Ready)
+        assertEquals(2, creates.get())
+    }
+
+    @Test fun directNetworkChangesKeepClientsAndLeaveTorStopped() = runBlocking {
+        val routes = owner({ NetworkRoute.Direct })
+        val original = routes.phase(RoutePhase.Ready)
+        routes.defaultNetworkChanged(false)
+        routes.defaultNetworkChanged(true)
+        routes.defaultNetworkChanged(true)
+        assertEquals(original, routes.state.value)
+        assertEquals(0, creates.get())
+        assertEquals(0, stops.get())
+    }
+
     @Test fun changingBackToDirectWhileNativeBootstrapIsRunningCannotReopenTor() = runBlocking {
         val routes = owner({ NetworkRoute.Direct })
         routes.phase(RoutePhase.Ready)

@@ -14,8 +14,13 @@ import java.io.File
 import java.io.IOException
 
 internal enum class NetworkRoute { Direct, Tor }
-internal enum class RoutePhase { Restoring, Switching, Idle, Connecting, Ready, Blocked }
-internal data class RouteState(val route: NetworkRoute?, val phase: RoutePhase, val generation: Long = 1)
+internal enum class RoutePhase { Restoring, Switching, Idle, Connecting, Reconnecting, Ready, Blocked }
+internal data class RouteState(
+    val route: NetworkRoute?,
+    val phase: RoutePhase,
+    val generation: Long = 1,
+    val canRetry: Boolean = false,
+)
 
 internal interface TorRuntime {
     fun create(id: Long): Int
@@ -40,6 +45,7 @@ internal class NetworkRouteOwner(
     private val save: suspend (NetworkRoute) -> Unit,
     private val runtime: TorRuntime,
     private val resolver: Dns = Dns.SYSTEM,
+    initiallyOnline: Boolean = true,
     private val cache: () -> Cache,
 ) {
     private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
@@ -50,6 +56,8 @@ internal class NetworkRouteOwner(
 
     // Only the serialized lifecycle commands access the native runtime ID.
     private var liveRuntime: Long? = null
+    @Volatile private var hasNetwork = initiallyOnline
+    private var inForeground = false
     private var owner: String? = null
     private var session = Session(1, null)
     val transport = AppTransport(wallet = { clients(true) }) { clients(false) }
@@ -59,7 +67,7 @@ internal class NetworkRouteOwner(
         var torTimeouts = false
     }
 
-    private inner class Session(val id: Long, var route: NetworkRoute?) {
+    private inner class Session(val id: Long, var route: NetworkRoute?, val recovering: Boolean = false) {
         var content = traffic(0, false)
         var wallet = traffic(0, true)
         var demanded = false
@@ -117,7 +125,12 @@ internal class NetworkRouteOwner(
         return traffic.lane.clients(tor, cache).also { traffic.clients = it }
     }
 
-    @Synchronized fun foreground() = demand(session)
+    @Synchronized fun foreground() {
+        inForeground = true
+        demand(session)
+    }
+
+    @Synchronized fun background() { inForeground = false }
 
     @Synchronized private fun demand(target: Session) {
         if (session !== target || target.demanded || target.route == NetworkRoute.Direct) return
@@ -128,20 +141,27 @@ internal class NetworkRouteOwner(
     @Synchronized fun select(route: NetworkRoute) {
         val old = session
         if (old.route == route && status.value.phase != RoutePhase.Blocked) {
-            if (route == NetworkRoute.Tor && status.value.phase == RoutePhase.Connecting) networkAvailable()
+            if (route == NetworkRoute.Tor && awaitingChannel()) networkAvailable()
             else demand(old)
             return
         }
+        replace(route, persist = true, demanded = true)
+    }
+
+    /** Retire an old path synchronously. A handover reuses the saved policy and guard state. */
+    private fun replace(route: NetworkRoute, persist: Boolean, demanded: Boolean, recovering: Boolean = false) {
+        val old = session
         old.invalidate()
-        val next = Session(old.id + 1, route)
-        next.demanded = true
+        val next = Session(old.id + 1, route, recovering)
+        next.demanded = demanded
         session = next
-        status.value = RouteState(route, RoutePhase.Switching, next.id)
+        val phase = if (recovering) RoutePhase.Reconnecting else RoutePhase.Switching
+        status.value = RouteState(route, phase, next.id)
         post {
             old.content.lane.drain()
             old.wallet.lane.drain()
             val saved = current(next) && try {
-                save(route)
+                if (persist) save(route)
                 true
             } catch (_: IOException) {
                 false
@@ -175,8 +195,9 @@ internal class NetworkRouteOwner(
             return
         }
         if (target.booted || target.bootstrapping) return
+        publish(target, if (target.recovering) RoutePhase.Reconnecting else RoutePhase.Connecting)
+        if (!hasNetwork) return
         if (liveRuntime != target.id) {
-            publish(target, RoutePhase.Connecting)
             if (!native { runtime.create(target.id) }) {
                 block(target)
                 return
@@ -203,14 +224,32 @@ internal class NetworkRouteOwner(
                     }
                     INTERNAL_ERROR -> block(target)
                     // Stay on Tor. Coalesce connectivity changes while Arti was busy.
-                    else -> if (synchronized(this) { target.wakeups != wakeup }) activate(target)
+                    else -> {
+                        if (synchronized(this) { target.wakeups != wakeup }) activate(target)
+                        else publish(target, if (target.recovering) RoutePhase.Reconnecting else RoutePhase.Connecting, canRetry = true)
+                    }
                 }
             }
         }
     }
 
+    /** Called once per real Android default-network change, including loss. */
+    @Synchronized fun defaultNetworkChanged(available: Boolean) {
+        val hadNetwork = hasNetwork
+        hasNetwork = available
+        if (session.route != NetworkRoute.Tor) return
+        val wasReady = status.value.phase == RoutePhase.Ready
+        if (hadNetwork && (wasReady || awaitingChannel())) {
+            replace(NetworkRoute.Tor, persist = false, demanded = inForeground, recovering = wasReady || session.recovering)
+        } else if (available) {
+            networkAvailable()
+        }
+    }
+
+    private fun awaitingChannel() = status.value.phase == RoutePhase.Connecting || status.value.phase == RoutePhase.Reconnecting
+
     @Synchronized fun networkAvailable() {
-        if (status.value.phase != RoutePhase.Connecting) return
+        if (!hasNetwork || !awaitingChannel()) return
         val target = session
         target.wakeups++
         post { activate(target) }
@@ -271,7 +310,7 @@ internal class NetworkRouteOwner(
         if (!current(target) || status.value.phase == RoutePhase.Blocked) return
         target.invalidate()
         restored.complete(Unit)
-        publish(target, RoutePhase.Blocked)
+        publish(target, RoutePhase.Blocked, canRetry = target.route != null)
         post {
             target.content.lane.drain()
             target.wallet.lane.drain()
@@ -287,8 +326,8 @@ internal class NetworkRouteOwner(
     }
 
     @Synchronized private fun current(target: Session) = session === target
-    @Synchronized private fun publish(target: Session, phase: RoutePhase) {
-        if (session === target) status.value = RouteState(target.route, phase, target.id)
+    @Synchronized private fun publish(target: Session, phase: RoutePhase, canRetry: Boolean = false) {
+        if (session === target) status.value = RouteState(target.route, phase, target.id, canRetry)
     }
 
     private companion object {

@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.settings
 
+import androidx.test.core.app.ApplicationProvider
+import com.unsilence.app.UnsilenceApp
 import android.os.Build
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -104,7 +106,7 @@ class TextSizeSurfacesTest {
                                         Surface.Profile -> ProfileScreen(onArticleClick = {}, onOpenSettings = {}, onEditProfile = {})
                                         Surface.Article -> ArticleReaderScreen(parent, article, articleModel,
                                             onDismiss = {}, onComment = {}, onReply = {})
-                                        Surface.Settings -> SettingsScreen({}, {}, {}, {}, theme = com.unsilence.app.domain.model.AppTheme.Dark)
+                                        Surface.Settings -> SettingsScreen({}, {}, {}, {}, routes = ApplicationProvider.getApplicationContext<UnsilenceApp>().routes, theme = com.unsilence.app.domain.model.AppTheme.Dark)
                                         Surface.Composer -> ComposeScreen(onDismiss = {}, initialDraft = draft)
                                     }
                                 }

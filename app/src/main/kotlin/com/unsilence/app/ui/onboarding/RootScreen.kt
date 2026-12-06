@@ -39,6 +39,7 @@ internal fun RootScreen(
                 LoadingScreen()
             } else if (viewModel.isLoggedIn) {
                 AppNavigation(
+                    routes = viewModel.routes,
                     ownPubkey = pubkey,
                     sessionKey = requireNotNull(sessionKey),
                     onLogout = viewModel::logout,
@@ -58,6 +59,7 @@ internal fun RootScreen(
                     if (withContext(Dispatchers.IO) { viewModel.keyManager.hasKey() }) viewModel.onOnboardingComplete()
                 }
                 OnboardingScreen(
+                    routes = viewModel.routes,
                     keyManager = viewModel.keyManager,
                     unreadable = viewModel.readError,
                     retryRead = viewModel::retryOpen,

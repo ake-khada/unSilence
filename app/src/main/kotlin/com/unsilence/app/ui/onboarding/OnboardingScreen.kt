@@ -1,5 +1,13 @@
 package com.unsilence.app.ui.onboarding
 
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.ui.settings.SignInConnection
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
@@ -49,6 +57,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
@@ -73,7 +83,7 @@ private val ButtonShape  = RoundedCornerShape(16.dp)
 private val ButtonPadding = PaddingValues(horizontal = 24.dp, vertical = 16.dp)
 
 @Composable
-fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryRead: () -> Unit = {}, onComplete: () -> Unit) {
+internal fun OnboardingScreen(keyManager: KeyManager, routes: NetworkRouteOwner, unreadable: Boolean = false, retryRead: () -> Unit = {}, onComplete: () -> Unit) {
     val showNotice = LocalShowSnackbar.current
     val uriHandler = LocalUriHandler.current
     val clipboardManager = LocalClipboardManager.current
@@ -108,12 +118,8 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
         } else showNotice("Amber sign-in failed or was cancelled")
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Background)
-            .padding(horizontal = 28.dp),
-    ) {
+    val compact = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { 740.dp.roundToPx() }
+    OnboardingLayout {
         // 1. Status bar inset
         Spacer(Modifier.statusBarsPadding())
 
@@ -122,13 +128,13 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
 
         // 3. Animated waveform mark
         LogoMark(
-            sizeDp = 112.dp,
+            sizeDp = if (compact) 64.dp else 112.dp,
             color = Brand,
             static = rememberAnimatorDurationScale() == 0f,
         )
 
         // 4. Logo → headline
-        Spacer(Modifier.height(Spacing.xxl))
+        Spacer(Modifier.height(if (compact) Spacing.medium else Spacing.xxl))
 
         // 5. Headline
         Text(
@@ -140,9 +146,9 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
                     append("freely.")
                 }
             },
-            fontSize      = 44.appSp,
+            fontSize      = if (compact) 36.appSp else 44.appSp,
             fontWeight    = FontWeight.Bold,
-            lineHeight    = 48.appSp,
+            lineHeight    = if (compact) 40.appSp else 48.appSp,
             letterSpacing = (-0.9).appSp,
         )
 
@@ -159,7 +165,10 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
         )
 
         // 8. Subtitle → buttons
-        Spacer(Modifier.height(Spacing.xxl))
+        Spacer(Modifier.height(if (compact) Spacing.medium else Spacing.xxl))
+
+        SignInConnection(routes)
+        Spacer(Modifier.height(Spacing.small))
 
         if (unreadable) {
             Text("The saved account could not be read. Try again, or restore your account with its backup key or Amber. Restoring replaces the saved account on this device.",
@@ -329,5 +338,16 @@ fun OnboardingScreen(keyManager: KeyManager, unreadable: Boolean = false, retryR
 
         // 17. System navigation inset
         Spacer(Modifier.navigationBarsPadding())
+    }
+}
+
+@Composable
+private fun OnboardingLayout(content: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Background).imePadding()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight).padding(horizontal = 28.dp),
+            content = content,
+        )
     }
 }

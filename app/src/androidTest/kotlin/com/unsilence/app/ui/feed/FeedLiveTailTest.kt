@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.feed
 
+import androidx.test.core.app.ApplicationProvider
+import com.unsilence.app.UnsilenceApp
 import android.os.Build
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.SideEffect
@@ -83,7 +85,7 @@ class FeedLiveTailTest {
                     SessionContent(session) {
                         val vm: FeedViewModel = hiltViewModel(key = "feed-$session")
                         SideEffect { feed = vm }
-                        AppNavigation(owner, session, onLogout = {}, theme = com.unsilence.app.domain.model.AppTheme.Dark, onThemeChange = {}, textSize = AppTextSize.Default, onTextSizeChange = {})
+                        AppNavigation(owner, session, routes = ApplicationProvider.getApplicationContext<UnsilenceApp>().routes, onLogout = {}, theme = com.unsilence.app.domain.model.AppTheme.Dark, onThemeChange = {}, textSize = AppTextSize.Default, onTextSizeChange = {})
                     }
                 }
             }

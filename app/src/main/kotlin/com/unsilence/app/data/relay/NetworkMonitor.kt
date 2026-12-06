@@ -14,7 +14,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,6 +28,7 @@ data class NetworkConditions(
     val state: NetworkState = NetworkState.UNKNOWN,
     val isMetered: Boolean = true,
     val isCellular: Boolean = false,
+    val networkGeneration: Long = 0,
 ) {
     /** Conservative gate for speculative work; user-requested loads still run. */
     val isConstrained: Boolean
@@ -63,24 +63,26 @@ class NetworkMonitor @Inject constructor(
     )
     val networkChanged: SharedFlow<Unit> = _networkChanged.asSharedFlow()
 
-    private val lastDefaultNetwork = AtomicReference<Network?>(null)
     private val lastNetworkChangedAt = AtomicLong(0L)
 
     init {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         if (cm != null) {
+            // After registration these are owned by Android's serial connectivity callback.
+            var currentNetwork = cm.activeNetwork
+            var networkGeneration = 0L
             fun updateConditions(state: NetworkState, caps: NetworkCapabilities?) {
                 _state.value = state
                 _conditions.value = NetworkConditions(
                     state = state,
+                    networkGeneration = networkGeneration,
                     isMetered = runCatching { cm.isActiveNetworkMetered }.getOrDefault(true),
                     isCellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true,
                 )
             }
             // Seed with current state before callback fires
-            val active = cm.activeNetwork
+            val active = currentNetwork
             val caps = active?.let { cm.getNetworkCapabilities(it) }
-            lastDefaultNetwork.set(active)
             val initialState = when {
                 active == null -> NetworkState.OFFLINE
                 caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true -> NetworkState.ONLINE
@@ -90,12 +92,12 @@ class NetworkMonitor @Inject constructor(
 
             cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    val prev = lastDefaultNetwork.getAndSet(network)
-                    val currentCaps = cm.getNetworkCapabilities(network)
-                    val availableState = if (
-                        currentCaps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-                    ) NetworkState.ONLINE else NetworkState.UNKNOWN
-                    updateConditions(availableState, currentCaps)
+                    val prev = currentNetwork
+                    if (prev != network) {
+                        currentNetwork = network
+                        networkGeneration++
+                        updateConditions(NetworkState.UNKNOWN, null)
+                    }
                     if (prev != null && prev != network) {
                         val now = System.currentTimeMillis()
                         if (now - lastNetworkChangedAt.get() >= NETWORK_CHANGE_DEBOUNCE_MS) {
@@ -111,7 +113,9 @@ class NetworkMonitor @Inject constructor(
                     // Android can report the old default network as lost after a
                     // replacement has already become available. Only the network
                     // we still consider current may move the app to OFFLINE.
-                    if (lastDefaultNetwork.compareAndSet(network, null)) {
+                    if (currentNetwork == network) {
+                        currentNetwork = null
+                        networkGeneration++
                         updateConditions(NetworkState.OFFLINE, null)
                         Log.w(TAG, "Default network lost")
                     } else {
@@ -123,9 +127,7 @@ class NetworkMonitor @Inject constructor(
                     network: Network,
                     capabilities: NetworkCapabilities,
                 ) {
-                    val current = lastDefaultNetwork.get()
-                    if (current != null && current != network) return
-                    lastDefaultNetwork.compareAndSet(null, network)
+                    if (currentNetwork != network) return
                     val validated = capabilities.hasCapability(
                         NetworkCapabilities.NET_CAPABILITY_VALIDATED
                     )

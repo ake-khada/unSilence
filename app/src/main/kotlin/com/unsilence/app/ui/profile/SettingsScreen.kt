@@ -1,5 +1,8 @@
 package com.unsilence.app.ui.profile
 
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import androidx.compose.material.icons.filled.Shield
+import com.unsilence.app.ui.settings.connectionLabel
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
@@ -76,15 +79,16 @@ import com.unsilence.app.ui.theme.Text4
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.appSp
 
-enum class SettingsPage { APPEARANCE, THEME, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
+enum class SettingsPage { APPEARANCE, THEME, CONNECTION, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
 
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     onDismiss: () -> Unit,
     onLogout: () -> Unit,
     onEditProfile: () -> Unit,
     onOpen: (SettingsPage) -> Unit,
     theme: AppTheme,
+    routes: NetworkRouteOwner,
     navigationOwnsBack: Boolean = false,
     viewModel: SettingsViewModel = hiltViewModel(
         key = "settings-${LocalAppSessionKey.current}",
@@ -175,6 +179,10 @@ fun SettingsScreen(
 
                 // ── NETWORK ────────────────────────────────────────────────────
                 GroupLabel("Network")
+                val route by routes.state.collectAsStateWithLifecycle()
+                SettingsRow(Icons.Filled.Shield, "Connection", route.connectionLabel) {
+                    onOpen(SettingsPage.CONNECTION)
+                }
                 SettingsRow(Icons.Filled.Dns, "Relays", "Where your notes are published & read",
                     badge = if (onlineCount > 0) "$onlineCount online" else null) { onOpen(SettingsPage.RELAYS) }
                 SettingsRow(Icons.Filled.PhotoLibrary, "Media uploads", "Where images & video are hosted") { onOpen(SettingsPage.MEDIA_UPLOADS) }
