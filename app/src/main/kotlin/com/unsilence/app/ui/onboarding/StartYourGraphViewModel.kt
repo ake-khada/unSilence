@@ -3,11 +3,13 @@ package com.unsilence.app.ui.onboarding
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.unsilence.app.data.auth.KeyManager
-import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.WotAssertionEntity
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.data.network.transport.RoutePhase
 import com.unsilence.app.data.relay.FollowPack
+import com.unsilence.app.data.relay.SuggestionStatus
 import com.unsilence.app.data.relay.GLOBAL_RELAY_URLS
 import com.unsilence.app.data.relay.GraphLanding
 import com.unsilence.app.data.relay.NOTABLE_PEOPLE_LIMIT
@@ -19,11 +21,7 @@ import com.unsilence.app.data.relay.RankedFollowPack
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.RelayPreferencesStore
 import com.unsilence.app.data.relay.graphLanding
-import com.unsilence.app.data.relay.latestFollowPacks
 import com.unsilence.app.data.relay.rankFollowPacks
-import com.unsilence.app.data.relay.shouldAutoOpenStartGraph
-import com.unsilence.app.data.relay.shouldMaterializeEmptyFollows
-import com.unsilence.app.data.relay.shouldShowEmptyFollowingEntry
 import com.unsilence.app.data.relay.topFollowPackMembers
 import com.unsilence.app.data.relay.topNotablePubkeys
 import com.unsilence.app.data.repository.FollowBatchPublisher
@@ -31,10 +29,11 @@ import com.unsilence.app.data.repository.FollowPublishResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -58,7 +57,8 @@ internal data class StartGraphPackUi(
 )
 
 internal data class StartGraphUiState(
-    val loading: Boolean = false,
+    val packStatus: SuggestionStatus = SuggestionStatus.Loading,
+    val peopleStatus: SuggestionStatus = SuggestionStatus.Loading,
     val publishing: Boolean = false,
     val packs: List<StartGraphPackUi> = emptyList(),
     val notablePeople: List<StartGraphPersonUi> = emptyList(),
@@ -66,13 +66,11 @@ internal data class StartGraphUiState(
     val selectedPackCoordinates: Set<String> = emptySet(),
     val selectedPeople: Set<String> = emptySet(),
     val selectedFollowCount: Int = 0,
-    val error: String? = null,
 )
 
 @HiltViewModel
 internal class StartYourGraphViewModel @Inject constructor(
     private val keyManager: KeyManager,
-    private val initGate: InitGate,
     private val memoryEventStore: MemoryEventStore,
     private val relayPool: RelayPool,
     private val relayPreferencesStore: RelayPreferencesStore,
@@ -96,10 +94,11 @@ internal class StartYourGraphViewModel @Inject constructor(
     private var primalProfiles: Map<String, PrimalSuggestedProfile> = emptyMap()
     private val followerCounts = ConcurrentHashMap<String, Long>()
     private val requestedFollowerCounts: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private var loadStarted = false
+    private val packRetries = MutableStateFlow(0)
+    private val peopleRetries = MutableStateFlow(0)
 
     init {
-        open()
+        useNotableAssertions()
         viewModelScope.launch {
             memoryEventStore.followsSignalFlow.collect { rebuildUi() }
         }
@@ -111,16 +110,36 @@ internal class StartYourGraphViewModel @Inject constructor(
         }
     }
 
-    fun open() {
-        if (loadStarted) return
-        loadStarted = true
-        viewModelScope.launch { loadGraphChoices() }
+    suspend fun loadWhileVisible(routes: NetworkRouteOwner) {
+        routes.state.collectLatest { route ->
+            if (route.phase != RoutePhase.Ready || ownPubkey != keyManager.getPublicKeyHex()) return@collectLatest
+            coroutineScope {
+                launch {
+                    packRetries.collect {
+                        if (_uiState.value.packStatus == SuggestionStatus.Loading) loadPacks()
+                    }
+                }
+                launch {
+                    peopleRetries.collect {
+                        if (_uiState.value.peopleStatus == SuggestionStatus.Loading) loadPeople()
+                    }
+                }
+            }
+        }
     }
 
-    fun retry() {
-        if (_uiState.value.loading || _uiState.value.publishing) return
-        loadStarted = true
-        viewModelScope.launch { loadGraphChoices() }
+    fun retryPacks() {
+        if (_uiState.value.packStatus == SuggestionStatus.Unavailable) {
+            _uiState.value = _uiState.value.copy(packStatus = SuggestionStatus.Loading)
+            packRetries.value++
+        }
+    }
+
+    fun retryPeople() {
+        if (_uiState.value.peopleStatus == SuggestionStatus.Unavailable) {
+            _uiState.value = _uiState.value.copy(peopleStatus = SuggestionStatus.Loading)
+            peopleRetries.value++
+        }
     }
 
     fun togglePack(coordinate: String) {
@@ -155,7 +174,7 @@ internal class StartYourGraphViewModel @Inject constructor(
     fun finish() {
         if (_uiState.value.publishing) return
         val selected = selectedPubkeys()
-        _uiState.value = _uiState.value.copy(publishing = true, error = null)
+        _uiState.value = _uiState.value.copy(publishing = true)
         viewModelScope.launch {
             try {
                 val follows = if (selected.isEmpty()) {
@@ -184,99 +203,76 @@ internal class StartYourGraphViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadGraphChoices() {
-        _uiState.value = _uiState.value.copy(loading = true, error = null)
+    private suspend fun loadPacks() {
+        _uiState.value = _uiState.value.copy(packStatus = SuggestionStatus.Loading)
         try {
-            val existingFollows = ownPubkey?.let(memoryEventStore::getFollows).orEmpty()
-            val initialAssertions = memoryEventStore.getWotAssertions()
-            notablePubkeys = topNotablePubkeys(
-                assertions = initialAssertions.values,
-                ownPubkey = ownPubkey,
-                alreadyFollowed = existingFollows,
-            )
-            notableFromGrapevine = notablePubkeys.isNotEmpty()
-
-            val relayTargets = interleavedPackRelays(
-                GLOBAL_RELAY_URLS,
-                relayPreferencesStore.indexerRelayUrlsSuspending(),
-            )
-            val (packEvents, fallbackProfiles) = coroutineScope {
-                val packsDeferred = async(Dispatchers.IO) {
-                    relayPool.fetchFollowPackEvents(relayTargets)
-                }
-                val fallbackDeferred = if (!notableFromGrapevine && ownPubkey != null) {
-                    async {
-                        primalCacheClient.fetchTrendingProfiles(ownPubkey, NOTABLE_PEOPLE_LIMIT)
-                            .orEmpty()
+            val indexers = relayPreferencesStore.indexerRelayUrlsSuspending()
+            relayPool.fetchFollowPackEvents(GLOBAL_RELAY_URLS, indexers)
+                .flowOn(Dispatchers.IO)
+                .collect { page ->
+                    if (page.packs.isNotEmpty()) {
+                        val selected = _uiState.value.selectedPackCoordinates
+                        packs = (page.packs + packs.filter { it.coordinate in selected }).distinctBy(FollowPack::coordinate)
                     }
-                } else {
-                    null
+                    _uiState.value = _uiState.value.copy(packStatus = page.status)
+                    rebuildUi()
                 }
-                packsDeferred.await() to fallbackDeferred?.await().orEmpty()
-            }
-
-            val hydratedNotable = topNotablePubkeys(
-                assertions = memoryEventStore.getWotAssertions().values,
-                ownPubkey = ownPubkey,
-                alreadyFollowed = existingFollows,
-            )
-            if (hydratedNotable.isNotEmpty()) {
-                notableFromGrapevine = true
-                notablePubkeys = hydratedNotable
-                primalProfiles = emptyMap()
-            } else if (!notableFromGrapevine) {
-                val fallback = fallbackProfiles
-                    .filter { it.pubkey != ownPubkey && it.pubkey !in existingFollows }
-                primalProfiles = fallback.associateBy(PrimalSuggestedProfile::pubkey)
-                fallback.forEach { profile ->
-                    profile.followerCount?.let { followerCounts[profile.pubkey] = it }
-                }
-                notablePubkeys = fallback.map(PrimalSuggestedProfile::pubkey)
-            }
-            packs = latestFollowPacks(packEvents)
-
-            val profileTargets = LinkedHashSet<String>()
-            val assertions = memoryEventStore.getWotAssertions()
-            packs.forEach { pack ->
-                profileTargets.addAll(topFollowPackMembers(pack, assertions))
-            }
-            profileTargets.addAll(notablePubkeys)
-            profileResolver.request(profileTargets.toList())
-
-            rebuildUi(loading = false)
-            if (packs.isEmpty() && notablePubkeys.isEmpty()) {
-                val follows = materializeEmptyFollowsIfNeeded().orEmpty()
-                finishOnboarding(follows)
-                return
-            }
-
-            val creatorPubkeys = packs.map(FollowPack::authorPubkey).distinct()
-            if (creatorPubkeys.isNotEmpty()) {
-                val provider = memoryEventStore.activeWotProvider()
-                try {
-                    withContext(Dispatchers.IO) {
-                        relayPool.fetchWotAssertions(
-                            providerPubkey = provider.providerPubkey,
-                            relayHint = provider.relayHint,
-                            subjects = creatorPubkeys,
-                        )
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Throwable) {
-                    // Ranking enrichment is optional; loaded packs remain usable.
-                }
-                rebuildUi()
-            }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
-            rebuildUi(loading = false, error = "Couldn't load suggestions")
-            if (packs.isEmpty() && notablePubkeys.isEmpty()) {
-                val follows = materializeEmptyFollowsIfNeeded().orEmpty()
-                finishOnboarding(follows)
+        } catch (_: Exception) {
+            _uiState.value = _uiState.value.copy(packStatus = SuggestionStatus.Unavailable)
+        }
+        if (packs.isEmpty()) return
+        val assertions = memoryEventStore.getWotAssertions()
+        profileResolver.request(packs.flatMap { topFollowPackMembers(it, assertions) }.distinct())
+        val provider = memoryEventStore.activeWotProvider()
+        withContext(Dispatchers.IO) {
+            try {
+                relayPool.fetchWotAssertions(provider.providerPubkey, provider.relayHint, packs.map { it.authorPubkey }.distinct())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Optional ranking enrichment. Verified packs are already usable.
             }
         }
+    }
+
+    private fun useNotableAssertions(): Boolean {
+        val people = topNotablePubkeys(
+            memoryEventStore.getWotAssertions().values, ownPubkey,
+            ownPubkey?.let(memoryEventStore::getFollows).orEmpty(),
+        )
+        if (people.isEmpty()) return false
+        notablePubkeys = people
+        notableFromGrapevine = true
+        primalProfiles = emptyMap()
+        return true
+    }
+
+    private suspend fun loadPeople() {
+        _uiState.value = _uiState.value.copy(peopleStatus = SuggestionStatus.Loading)
+        var answered = useNotableAssertions()
+        if (!answered && ownPubkey != null) {
+            val profiles = try {
+                primalCacheClient.fetchTrendingProfiles(ownPubkey, NOTABLE_PEOPLE_LIMIT)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            answered = useNotableAssertions()
+            if (!answered) {
+                val follows = memoryEventStore.getFollows(ownPubkey).orEmpty()
+                primalProfiles = profiles.orEmpty().filter { it.pubkey != ownPubkey && it.pubkey !in follows }
+                    .associateBy(PrimalSuggestedProfile::pubkey)
+                notablePubkeys = primalProfiles.keys.toList()
+                notableFromGrapevine = false
+                answered = profiles != null
+            }
+        }
+        _uiState.value = _uiState.value.copy(peopleStatus = if (answered) SuggestionStatus.Ready else SuggestionStatus.Unavailable)
+        rebuildUi()
+        profileResolver.request(notablePubkeys)
     }
 
     private suspend fun finishOnboarding(follows: Set<String>) {
@@ -287,22 +283,17 @@ internal class StartYourGraphViewModel @Inject constructor(
         else followFeedbackChannel.send("Couldn’t save onboarding progress. Try again.")
     }
 
-    private fun rebuildUi(
-        loading: Boolean = _uiState.value.loading,
-        error: String? = _uiState.value.error,
-    ) {
+    private fun rebuildUi() {
         val current = _uiState.value
         val assertions = memoryEventStore.getWotAssertions()
         val ranked = rankFollowPacks(packs, assertions)
         val packUi = ranked.map { rankedPack -> rankedPack.toUi(assertions) }
         val notableUi = notablePubkeys.map { pubkey -> personUi(pubkey, assertions) }
         _uiState.value = current.copy(
-            loading = loading,
             packs = packUi,
             notablePeople = notableUi,
             notableFromGrapevine = notableFromGrapevine,
             selectedFollowCount = selectedPubkeys().size,
-            error = error,
         )
     }
 
@@ -371,13 +362,3 @@ internal fun startGraphFollowError(result: FollowPublishResult): String = when (
     is FollowPublishResult.NoRelayAccepted ->
         "No relay accepted the follow list. Check your connection and try again."
 }
-
-internal fun interleavedPackRelays(
-    globalRelays: List<String>,
-    indexerRelays: List<String>,
-): List<String> = buildList {
-    repeat(maxOf(globalRelays.size, indexerRelays.size)) { index ->
-        globalRelays.getOrNull(index)?.let(::add)
-        indexerRelays.getOrNull(index)?.let(::add)
-    }
-}.distinct()

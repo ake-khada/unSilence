@@ -3,6 +3,7 @@ package com.unsilence.app.data.relay
 import com.unsilence.app.data.network.transport.ArtiSocketFactory
 import com.unsilence.app.data.network.transport.AppTransport
 import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.TOR_EPHEMERAL_HANDSHAKE_MS
 import com.unsilence.app.data.network.transport.RouteLane
 import com.unsilence.app.data.network.transport.TransportClients
 import com.unsilence.app.data.network.transport.withTransportPolicies
@@ -32,6 +33,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.flow.first
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -163,6 +166,117 @@ class RelayRequestPacingTest {
 
     private fun field(owner: Any, name: String): Any =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)!!
+
+    @Test fun `starter packs reuse the ready general relay socket`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val relay = "wss://packs.test"
+            prepare(f, relay)
+            f.held.remove(relay)
+            assertEquals(SuggestionStatus.Ready, f.pool.fetchFollowPackEvents(listOf(relay)).last().status)
+            assertEquals(1, f.requests.count { it.first == relay && it.second[2].jsonObject["kinds"] == buildJsonArray { add(39089) } })
+            assertEquals(1, f.opens.getValue(relay).get())
+        }
+    }
+
+    @Test fun `pack from a healthy relay is delivered before a stalled sibling and stays outside MES`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val good = "wss://good-packs.test"
+            val slow = "wss://slow-packs.test"
+            prepare(f, good)
+            prepare(f, slow)
+            val crypto = ZapCryptoTestFixture()
+            val pack = crypto.signedEvent(crypto.sender, FOLLOW_PACK_KIND, listOf(listOf("d", "garden")) +
+                listOf(crypto.sender.pubkey, crypto.recipient.pubkey, crypto.attacker.pubkey).map { listOf("p", it) }, "")
+            f.remote[good] = listOf(pack)
+            f.held.remove(good)
+            val first = CompletableDeferred<FollowPackPage>()
+            val last = async {
+                f.pool.fetchFollowPackEvents(listOf(good, slow)).onEach {
+                    if (it.packs.isNotEmpty()) first.complete(it)
+                }.last()
+            }
+            assertEquals("garden", withTimeout(3_000) { first.await() }.packs.single().dTag)
+            assertFalse(last.isCompleted)
+            f.until { f.requests.any { it.first == slow } }
+            val id = f.requests.first { it.first == slow }.second[1].jsonPrimitive.content
+            f.sockets.getValue(slow).send("""["CLOSED","$id","restricted"]""")
+            assertEquals(pack.id, last.await().packs.single().eventId)
+            assertNull(f.store.getNostrEvent(pack.id))
+            assertFalse((field(f.processor, "verifiedEvents") as Map<*, *>).containsKey(pack.id))
+            f.until { f.closes.any { it.first == good } }
+            assertEquals(2, f.opens.values.sumOf { it.get() })
+        }
+    }
+
+    @Test fun `packs reuse the bootstrap reader requested before Tor was ready`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val relay = "wss://bootstrap-packs.test"
+            f.pool.suspendSocketsForBackground()
+            f.pool.addPurpose(relay, ConnectionPurpose.PERSISTENT)
+            f.pool.connect(listOf(relay))
+            f.pool.resumeSocketsForForeground()
+            assertEquals(SuggestionStatus.Ready, f.pool.fetchFollowPackEvents(listOf(relay)).last().status)
+            f.pool.connect(listOf(relay))
+            f.until { f.pool.healthyReadRelayUrls().contains(relay) }
+            assertEquals(1, f.opens.getValue(relay).get())
+        }
+    }
+
+    @Test fun `cold pack readers do not queue behind three stalled pooled handshakes`() = runBlocking {
+        val gate = CountDownLatch(1)
+        Fixture(tor = true, handshakeGate = gate).use { f ->
+            val urls = (1..6).map { "wss://cold-$it.test" }
+            f.silentUpgrades.addAll(urls.take(3))
+            val crypto = ZapCryptoTestFixture()
+            val event = crypto.signedEvent(crypto.sender, FOLLOW_PACK_KIND, listOf(listOf("d", "garden")) +
+                listOf(crypto.sender.pubkey, crypto.recipient.pubkey, crypto.attacker.pubkey).map { listOf("p", it) }, "")
+            for (url in urls.drop(3).take(2)) f.remote[url] = listOf(event)
+            f.pool.connect(urls)
+            f.until { urls.all(f.attempts::containsKey) }
+            val first = async { f.pool.fetchFollowPackEvents(urls).first { it.packs.isNotEmpty() } }
+            delay(1_000)
+            gate.countDown()
+            assertEquals(event.id, withTimeout(1_500) { first.await() }.packs.single().eventId)
+            f.until { f.closes.isNotEmpty() }
+            assertTrue(urls.take(3).none(f.opens::containsKey))
+            assertTrue(f.attempts.values.all { it.get() == 1 })
+        }
+    }
+
+    @Test fun `a pooled Tor reader can finish connecting inside the pack visit`() = runBlocking {
+        val gate = CountDownLatch(1)
+        Fixture(tor = true, handshakeGate = gate).use { f ->
+            val relay = "wss://cold-packs.test"
+            val crypto = ZapCryptoTestFixture()
+            val event = crypto.signedEvent(crypto.sender, FOLLOW_PACK_KIND, listOf(listOf("d", "garden")) +
+                listOf(crypto.sender.pubkey, crypto.recipient.pubkey, crypto.attacker.pubkey).map { listOf("p", it) }, "")
+            f.remote[relay] = listOf(event)
+            f.pool.connect(listOf(relay))
+            f.until { f.attempts.containsKey(relay) }
+            val read = async { f.pool.fetchFollowPackEvents(listOf(relay)).last() }
+            delay(TOR_EPHEMERAL_HANDSHAKE_MS + 150L)
+            gate.countDown()
+            val result = read.await()
+            assertEquals(SuggestionStatus.Ready, result.status)
+            assertEquals(event.id, result.packs.single().eventId)
+            assertNull(f.store.getNostrEvent(event.id))
+            assertEquals(1, f.opens.getValue(relay).get())
+        }
+    }
+
+    @Test fun `empty pack coverage requires every attempted relay to finish`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val urls = (1..5).map { "wss://group-$it.test" }
+            f.closed.add(urls.first())
+            val refused = f.pool.fetchFollowPackEvents(urls).last()
+            assertTrue(refused.packs.isEmpty())
+            assertEquals(SuggestionStatus.Unavailable, refused.status)
+            assertEquals(urls.toSet(), f.requests.map { it.first }.toSet())
+            val empty = listOf("wss://completed-empty.test")
+            assertEquals(SuggestionStatus.Ready, f.pool.fetchFollowPackEvents(empty).last().status)
+            assertEquals(SuggestionStatus.Unavailable, f.pool.fetchFollowPackEvents(emptyList()).last().status)
+        }
+    }
 
     private fun connection(f: Fixture, url: String): RelayConnection =
         (field(field(f.pool, "connectionRegistry"), "pooled") as Map<*, *>)[url] as RelayConnection

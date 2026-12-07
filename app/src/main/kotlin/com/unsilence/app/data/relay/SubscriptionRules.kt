@@ -35,6 +35,7 @@ object SubscriptionRules {
         "older-",
         "relay-ecosystem-",
         "following-history-",
+        FOLLOW_PACK_SUB_PREFIX,
         "thread-event-",
         "thread-replies-",
         "thread-reactions-",

@@ -3,6 +3,7 @@ package com.unsilence.app.data.relay
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.memory.WotAssertionEntity
 
+internal const val FOLLOW_PACK_SUB_PREFIX = "follow-packs-"
 internal const val FOLLOW_PACK_KIND = 39089
 internal const val FOLLOW_PACK_FETCH_LIMIT = 40
 internal const val FOLLOW_PACK_MIN_MEMBERS = 3
@@ -20,6 +21,10 @@ internal data class FollowPack(
 ) {
     val coordinate: String get() = "$FOLLOW_PACK_KIND:$authorPubkey:$dTag"
 }
+
+internal enum class SuggestionStatus { Loading, Ready, Unavailable }
+
+internal data class FollowPackPage(val packs: List<FollowPack>, val status: SuggestionStatus)
 
 internal data class RankedFollowPack(
     val pack: FollowPack,

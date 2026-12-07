@@ -17,6 +17,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -47,6 +49,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import com.unsilence.app.data.memory.MAX_FUTURE_DRIFT_SECONDS
 import com.unsilence.app.data.memory.NostrEvent
@@ -76,7 +79,8 @@ private const val COLD_LANE_FLUSH_MS = 2_500L
 private val EPHEMERAL_HANDSHAKE_WAIT = 2.seconds
 private const val RECONNECT_HEALTHY_WINDOW_MS = 30_000L
 private const val FOLLOW_PACK_RELAY_LIMIT = 6
-private const val FOLLOW_PACK_RELAY_TIMEOUT_MS = 8_000L
+private const val FOLLOW_PACK_LOOKUP_MS = 11_000L
+private const val FOLLOW_PACK_FIRST_WAVE_MS = 6_000L
 private const val PROFILE_RELAY_FACTS_INDEXER_LIMIT = 4
 private const val PROFILE_RELAY_FACTS_AUTHOR_RELAY_LIMIT = 3
 private const val PROFILE_RELAY_FACTS_TIMEOUT_MS = 8_000L
@@ -1727,8 +1731,10 @@ class RelayPool @Inject constructor(
             val conn = connections[url] ?: continue
             onAdmitted?.invoke(url)
             if (!conn.isConnected) {
-                // Mid-handshake — wait up to 1s for ready, skip if it fails
-                val state = withTimeoutOrNull(1_000) {
+                // A foreground pack visit already bounds its own parallel per-relay wait.
+                val pack = subIds.singleOrNull()?.startsWith(FOLLOW_PACK_SUB_PREFIX) == true
+                val handshakeMs = if (pack && conn.usesTorTimeouts) timeoutMs else if (pack) 3_000L else 1_000L
+                val state = withTimeoutOrNull(handshakeMs) {
                     conn.state.first {
                         it == RelayState.CONNECTED || it == RelayState.FAILED || it == RelayState.DISCONNECTED
                     }
@@ -1915,8 +1921,9 @@ class RelayPool @Inject constructor(
                 // maximum slot lifetime and the full reply window after fast upgrades.
                 val replyBudget = timeoutMs.milliseconds
                 val deadline = if (conn.usesTorTimeouts) admittedAt + EPHEMERAL_HANDSHAKE_WAIT + replyBudget else null
+                val pack = subIds.singleOrNull()?.startsWith(FOLLOW_PACK_SUB_PREFIX) == true
                 val handshakeWait = deadline?.let { minOf(-it.elapsedNow(), TOR_EPHEMERAL_HANDSHAKE_MS.milliseconds) }
-                    ?: EPHEMERAL_HANDSHAKE_WAIT
+                    ?: if (pack) 3.seconds else EPHEMERAL_HANDSHAKE_WAIT
                 val timeoutHistory = if (handshakeWait == TOR_EPHEMERAL_HANDSHAKE_MS.milliseconds) conn.activeTorCooldowns else null
                 val state = withTimeoutOrNull(handshakeWait) {
                     conn.state.first {
@@ -3588,92 +3595,98 @@ class RelayPool @Inject constructor(
         return allChunksResponded
     }
 
-    /**
-     * Fetch verified NIP-51 starter packs without admitting kind 39089 to feed lanes.
-     * Each endpoint gets a small share of the global budget; callers apply the
-     * addressable latest-per-(author,d) projection before rendering.
-     */
-    suspend fun fetchFollowPackEvents(
-        relayUrls: Collection<String>,
-        limit: Int = FOLLOW_PACK_FETCH_LIMIT,
-    ): List<NostrEvent> {
-        val targets = relayUrls.asSequence()
-            .mapNotNull(::normalizeRelayUrl)
-            .distinct()
-            .filter { it !in blockedUrls && !relayCapabilitiesStore.shouldSkip(it) }
-            .take(FOLLOW_PACK_RELAY_LIMIT)
-            .toList()
-        if (targets.isEmpty() || limit <= 0) return emptyList()
+    /** Both waves share one visit budget. Emit verified choices while slower peers finish. */
+    internal fun fetchFollowPackEvents(
+        relayUrls: List<String>,
+        indexers: List<String> = emptyList(),
+    ): Flow<FollowPackPage> = channelFlow {
+        fun eligible(url: String) = url !in blockedUrls && !isAuthUnavailable(url) &&
+            !isRateLimited(url) && !relayCapabilitiesStore.shouldSkipRequest(url, RelayRequestClass.GENERAL)
 
-        val perRelayLimit = ((limit + targets.size - 1) / targets.size + 3)
-            .coerceIn(4, limit)
-        val fetched = coroutineScope {
-            targets.map { relayUrl ->
-                async { fetchFollowPacksFromRelay(relayUrl, perRelayLimit) }
-            }.awaitAll().flatten()
-        }
-
-        val byId = LinkedHashMap<String, NostrEvent>(fetched.size)
-        fetched.sortedByDescending(NostrEvent::createdAt).forEach { event ->
-            val existing = byId[event.id]
-            if (existing == null) byId[event.id] = event
-            else existing.relaysSeen.addAll(event.relaysSeen)
-        }
-        return byId.values.take(limit)
-    }
-
-    private suspend fun fetchFollowPacksFromRelay(
-        relayUrl: String,
-        limit: Int,
-    ): List<NostrEvent> {
-        val conn = relayConnectionFactory.create(relayUrl)
-        return try {
-            if (!connectTrackedEphemeral(conn)) return emptyList()
-            val state = withTimeoutOrNull(3_000L) {
-                conn.state.first {
-                    it == RelayState.CONNECTED || it == RelayState.FAILED || it == RelayState.DISCONNECTED
-                }
-            }
-            if (state != RelayState.CONNECTED) return emptyList()
-
-            val subId = "follow-packs-${System.nanoTime()}"
-            val request = buildJsonArray {
-                add(JsonPrimitive("REQ"))
-                add(JsonPrimitive(subId))
-                add(buildJsonObject {
-                    put("kinds", buildJsonArray { add(JsonPrimitive(FOLLOW_PACK_KIND)) })
-                    put("limit", JsonPrimitive(limit))
-                })
-            }.toString()
-            if (!conn.send(request)) return emptyList()
-
-            val events = ArrayList<NostrEvent>(limit)
-            withTimeoutOrNull(FOLLOW_PACK_RELAY_TIMEOUT_MS) {
-                while (events.size < limit) {
-                    val raw = conn.messages.receive()
-                    when {
-                        raw.startsWith("[\"EVENT\"") -> {
-                            processor.parseAndVerify(raw, conn)
-                                ?.takeIf { it.kind == FOLLOW_PACK_KIND }
-                                ?.let(events::add)
+        val open = healthyReadRelayUrls()
+        val readers = relayUrls.mapNotNull(::normalizeRelayUrl).distinct().filter(::eligible)
+        val ready = readers.filter(open::contains)
+        val targets = (ready + readers + indexers.mapNotNull(::normalizeRelayUrl).filter(::eligible))
+            .distinct().take(FOLLOW_PACK_RELAY_LIMIT)
+        val firstCount = if (ready.isEmpty()) targets.size else minOf(ready.size, 3)
+        val waves = listOf(targets.take(firstCount), targets.drop(firstCount)).filter { it.isNotEmpty() }
+        val packs = LinkedHashMap<String, FollowPack>()
+        var remaining = FOLLOW_PACK_FETCH_LIMIT
+        val completed = withTimeoutOrNull(FOLLOW_PACK_LOOKUP_MS) {
+            var allAnswered = targets.isNotEmpty()
+            for ((index, urls) in waves.withIndex()) {
+                // Leave at least one result per unused destination for an all-invalid first wave.
+                val unused = waves.getOrNull(index + 1)?.size ?: 0
+                val allowance = remaining - unused
+                val budget = if (unused == 0) FOLLOW_PACK_LOOKUP_MS else FOLLOW_PACK_FIRST_WAVE_MS
+                val outcomes = coroutineScope {
+                    urls.mapIndexed { position, url ->
+                        val limit = allowance / urls.size + if (position < allowance % urls.size) 1 else 0
+                        async {
+                            readFollowPacks(url, limit, budget) { event ->
+                                synchronized(packs) {
+                                    remaining--
+                                    val pack = parseFollowPack(event) ?: return@synchronized
+                                    val old = packs[pack.coordinate]
+                                    if (old == null || pack.createdAt > old.createdAt ||
+                                        (pack.createdAt == old.createdAt && pack.eventId < old.eventId)
+                                    ) {
+                                        packs[pack.coordinate] = pack
+                                        trySend(FollowPackPage(packs.values.toList(), SuggestionStatus.Loading))
+                                    }
+                                }
+                            }
                         }
-                        raw.startsWith("[\"EOSE\"") && extractEoseSubId(raw) == subId -> break
-                        raw.startsWith("[\"CLOSED\"") && raw.contains("\"$subId\"") -> break
+                    }.awaitAll()
+                }
+                if (outcomes.any { it != OneShotOutcome.EOSE }) allAnswered = false
+                if (synchronized(packs) { packs.isNotEmpty() }) break
+            }
+            allAnswered
+        } == true
+        send(FollowPackPage(synchronized(packs) { packs.values.toList() },
+            if (completed) SuggestionStatus.Ready else SuggestionStatus.Unavailable))
+    }.conflate()
+
+    private suspend fun readFollowPacks(url: String, limit: Int, budget: Long, onEvent: (NostrEvent) -> Unit): OneShotOutcome? {
+        // Bootstrap can register its readers while Tor is still starting. Claim the ordinary
+        // capped pool entry it already requested instead of racing it with a temporary socket.
+        if (hasPurpose(url, ConnectionPurpose.PERSISTENT) && !connections.containsKey(url)) connect(listOf(url))
+        val subId = "${FOLLOW_PACK_SUB_PREFIX}${java.util.UUID.randomUUID()}"
+        val filter = NostrFilter(kinds = listOf(FOLLOW_PACK_KIND), limit = limit)
+        val req = buildJsonArray { add("REQ"); add(subId); add(filter.toWireJsonObject()) }.toString()
+        val lock = Any()
+        var remaining = limit
+        val tap = RelayMessageTap { message ->
+            when (message) {
+                is RelayTapMessage.VerifiedEvent -> if (message.subscriptionId == subId &&
+                    message.event.relayUrl == url && message.event.kind == FOLLOW_PACK_KIND
+                ) synchronized(lock) {
+                    if (remaining > 0) {
+                        remaining--
+                        onEvent(message.event)
                     }
                 }
+                is RelayTapMessage.Control -> if (message.relayUrl == url) {
+                    val id = when {
+                        message.raw.startsWith("[\"EOSE\"") -> extractEoseSubId(message.raw)
+                        message.raw.startsWith("[\"CLOSED\"") -> runCatching {
+                            NostrJson.parseToJsonElement(message.raw).jsonArray[1].jsonPrimitive.content
+                        }.getOrNull()
+                        else -> null
+                    }
+                    if (id == subId) synchronized(lock) { remaining = 0 }
+                }
             }
-            conn.send(buildJsonArray {
-                add(JsonPrimitive("CLOSE"))
-                add(JsonPrimitive(subId))
-            }.toString())
-            events
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            Log.w(TAG, "Follow-pack fetch failed on $relayUrl: ${e.message}")
-            emptyList()
+        }
+        processor.registerTap(tap)
+        return try {
+            withTimeoutOrNull(budget) {
+                fetchOneShotOutcomes(subId, listOf(url), req, budget, includeActiveFeedRelay = true)[url]
+            }
         } finally {
-            closeTrackedEphemeral(conn)
+            synchronized(lock) { remaining = 0 }
+            processor.unregisterTap(tap)
         }
     }
 

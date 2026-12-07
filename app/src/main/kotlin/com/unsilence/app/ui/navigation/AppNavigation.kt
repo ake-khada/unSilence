@@ -852,13 +852,18 @@ internal fun AppNavigation(
                             }
                         }
                     }
+                    ResumedEffect(vm, routes) { vm.loadWhileVisible(routes) }
+                    val route by routes.state.collectAsStateWithLifecycle()
                     StartYourGraphScreen(
+                        route = route,
+                        onRetryConnection = { route.route?.let(routes::select) },
                         state = state,
                         onTogglePack = vm::togglePack,
                         onTogglePerson = vm::togglePerson,
                         onPersonVisible = vm::requestVisiblePerson,
                         onDone = vm::finish,
-                        onRetry = vm::retry,
+                        onRetryPacks = vm::retryPacks,
+                        onRetryPeople = vm::retryPeople,
                     )
                 }
             }

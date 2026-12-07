@@ -6,6 +6,10 @@ import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
+import com.unsilence.app.data.network.transport.RoutePhase
+import com.unsilence.app.data.network.transport.RouteState
+import com.unsilence.app.data.relay.SuggestionStatus
+import com.unsilence.app.ui.settings.connectionLabel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +64,7 @@ import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
 
+private val PackHeight = 148.dp
 private val GraphCardShape = RoundedCornerShape(8.dp)
 
 @Composable
@@ -69,7 +74,10 @@ internal fun StartYourGraphScreen(
     onTogglePerson: (String) -> Unit,
     onPersonVisible: (String) -> Unit,
     onDone: () -> Unit,
-    onRetry: () -> Unit,
+    route: RouteState,
+    onRetryConnection: () -> Unit,
+    onRetryPacks: () -> Unit,
+    onRetryPeople: () -> Unit,
 ) {
     BackHandler(onBack = onDone)
     Box(
@@ -101,49 +109,12 @@ internal fun StartYourGraphScreen(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) {
-                when {
-                    state.loading && state.packs.isEmpty() && state.notablePeople.isEmpty() -> {
-                        StartGraphProgress(
-                            message = "Finding your people…",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.Center),
-                        )
-                    }
-                    state.error != null && state.packs.isEmpty() && state.notablePeople.isEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(state.error, color = TextSecondary, style = AppTextStyles.body)
-                            TextButton(onClick = onRetry) { Text("Retry", color = Brand) }
-                        }
-                    }
-                    else -> GraphChoices(
-                        state = state,
-                        onTogglePack = onTogglePack,
-                        onTogglePerson = onTogglePerson,
-                        onPersonVisible = onPersonVisible,
-                    )
-                }
+            if (route.phase != RoutePhase.Ready) {
+                SuggestionMessage(route.connectionLabel, if (route.canRetry) onRetryConnection else null)
             }
-
-            state.error?.takeIf { state.packs.isNotEmpty() || state.notablePeople.isNotEmpty() }?.let {
-                Text(
-                    text = it,
-                    color = TextSecondary,
-                    style = AppTextStyles.caption,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = Spacing.large, vertical = Spacing.micro),
-                )
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                GraphChoices(state, onTogglePack, onTogglePerson, onPersonVisible, onRetryPacks, onRetryPeople,
+                    connected = route.phase == RoutePhase.Ready)
             }
             Button(
                 onClick = onDone,
@@ -224,6 +195,9 @@ private fun GraphChoices(
     onTogglePack: (String) -> Unit,
     onTogglePerson: (String) -> Unit,
     onPersonVisible: (String) -> Unit,
+    onRetryPacks: () -> Unit,
+    onRetryPeople: () -> Unit,
+    connected: Boolean,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -243,10 +217,16 @@ private fun GraphChoices(
                 ),
             )
         }
-        if (state.packs.isNotEmpty()) {
-            item("packs-label") { GraphSectionLabel("STARTER PACKS") }
-            item("packs") {
-                LazyRow(
+        item("packs-label") { GraphSectionLabel("STARTER PACKS") }
+        item("packs") {
+            Box(Modifier.fillMaxWidth().heightIn(min = PackHeight), contentAlignment = Alignment.CenterStart) {
+                if (state.packs.isEmpty()) {
+                    if (connected) SuggestionMessage(when (state.packStatus) {
+                        SuggestionStatus.Loading -> "Finding starter packs…"
+                        SuggestionStatus.Ready -> "No starter packs found"
+                        SuggestionStatus.Unavailable -> "Couldn’t load starter packs"
+                    }, if (state.packStatus == SuggestionStatus.Unavailable) onRetryPacks else null)
+                } else LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(Spacing.small),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Spacing.large),
                 ) {
@@ -259,7 +239,16 @@ private fun GraphChoices(
                     }
                 }
             }
-            item("pack-gap") { Spacer(Modifier.height(Spacing.xl)) }
+        }
+        item("pack-gap") { Spacer(Modifier.height(Spacing.xl)) }
+        if (connected && state.notablePeople.isEmpty()) {
+            item("people-state") {
+                SuggestionMessage(when (state.peopleStatus) {
+                    SuggestionStatus.Loading -> "Finding people…"
+                    SuggestionStatus.Ready -> "No suggestions found"
+                    SuggestionStatus.Unavailable -> "Couldn’t load suggested people"
+                }, if (state.peopleStatus == SuggestionStatus.Unavailable) onRetryPeople else null)
+            }
         }
         if (state.notablePeople.isNotEmpty()) {
             item("people-label") {
@@ -272,7 +261,7 @@ private fun GraphChoices(
                 )
             }
             items(state.notablePeople, key = StartGraphPersonUi::pubkey) { person ->
-                LaunchedEffect(person.pubkey) { onPersonVisible(person.pubkey) }
+                if (connected) LaunchedEffect(person.pubkey) { onPersonVisible(person.pubkey) }
                 NotablePersonRow(
                     person = person,
                     selected = person.pubkey in state.selectedPeople,
@@ -280,6 +269,14 @@ private fun GraphChoices(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun SuggestionMessage(message: String, onRetry: (() -> Unit)?) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.large), verticalAlignment = Alignment.CenterVertically) {
+        Text(message, Modifier.weight(1f), color = TextSecondary, style = AppTextStyles.body)
+        if (onRetry != null) TextButton(onClick = onRetry) { Text("Retry", color = Brand) }
     }
 }
 
@@ -308,7 +305,7 @@ private fun FollowPackCard(
     Column(
         modifier = Modifier
             .width(228.dp)
-            .heightIn(min = 148.dp)
+            .heightIn(min = PackHeight)
             .clip(GraphCardShape)
             .background(Surface1)
             .border(
