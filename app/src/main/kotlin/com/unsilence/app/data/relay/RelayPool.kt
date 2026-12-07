@@ -3697,18 +3697,26 @@ class RelayPool @Inject constructor(
     private suspend fun wotSignerWriteRelays(signer: String): List<String> {
         val indexers = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
         val targets = (indexers.take(3) + WOT_REGISTRY_LOOKUP_RELAYS).distinct()
-        val signed = readWotProviderEvent(signer, 10002, targets)
+        val signed = readWotProviderEvent(signer, 10002, targets).event
         return if (signed != null) parseNip65RelayTags(signed.tags)
             .filter { it.marker != "read" }.map { it.url }
         else memoryEventStore.get().writeRelaysFor(signer)
     }
 
-    private suspend fun relayServesWotScores(signer: String, url: String): Boolean =
-        readWotProviderEvent(signer, 30382, listOf(url)) != null
+    private data class WotProviderRead(val event: NostrEvent?, val eose: Boolean)
+
+    private suspend fun relayServesWotScores(signer: String, url: String): Boolean? {
+        val read = readWotProviderEvent(signer, 30382, listOf(url))
+        return when {
+            read.event != null -> true
+            read.eose -> false
+            else -> null
+        }
+    }
 
     /** Look up only the signer during discovery. Profile subjects go to the chosen score relay. */
-    private suspend fun readWotProviderEvent(signer: String, kind: Int, relays: List<String>): NostrEvent? {
-        if (relays.isEmpty()) return null
+    private suspend fun readWotProviderEvent(signer: String, kind: Int, relays: List<String>): WotProviderRead {
+        if (relays.isEmpty()) return WotProviderRead(null, false)
         val subId = "${WOT_DISCOVERY_SUB_PREFIX}$kind-${System.nanoTime()}"
         val req = buildJsonArray {
             add(JsonPrimitive("REQ"))
@@ -3729,8 +3737,10 @@ class RelayPool @Inject constructor(
         }
         processor.registerTap(tap)
         try {
-            withTimeoutOrNull(5_000L) { fetchOneShotOutcomes(subId, relays, req, 5_000L, includeActiveFeedRelay = true) }
-            return newest.get()
+            val outcomes = withTimeoutOrNull(5_000L) {
+                fetchOneShotOutcomes(subId, relays, req, 5_000L, includeActiveFeedRelay = true)
+            }
+            return WotProviderRead(newest.get(), outcomes?.containsValue(OneShotOutcome.EOSE) == true)
         } finally {
             processor.unregisterTap(tap)
         }
@@ -3750,6 +3760,7 @@ class RelayPool @Inject constructor(
         subjects: Collection<String>,
         prioritySubjects: Collection<String> = emptyList(),
     ): Boolean {
+        if (socketTransportSuspended.get()) return false
         val provider = normalizeWotPubkey(providerPubkey) ?: return false
         val store = memoryEventStore.get()
         val allowDiscovery = store.allowWotRelayDiscovery
@@ -3765,7 +3776,7 @@ class RelayPool @Inject constructor(
                     store.useWotQueryRelay(owner, provider, hint, it, allowDiscovery)
                 } ?: return false
                 var inventory: Boolean? = null
-                suspend fun hasScores() = inventory ?: relayServesWotScores(provider, url).also { inventory = it }
+                suspend fun hasScores() = inventory ?: (relayServesWotScores(provider, url) == true).also { inventory = it }
                 val complete = runWotChunkBatch(chunks) { chunk, page, total ->
                     if (inventory == false) return@runWotChunkBatch false
                     try {

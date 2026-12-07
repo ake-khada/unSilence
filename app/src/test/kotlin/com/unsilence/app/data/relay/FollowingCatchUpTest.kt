@@ -270,6 +270,22 @@ class FollowingCatchUpTest {
         }
     }
 
+    @Test fun `opening fill requests older rows without spending the manual gap allowance`() = runTest {
+        Fixture(this).use { f ->
+            f.displayed = listOf(f.event(1))
+            f.remote[a] = (15L downTo 1L).map { f.event(it) }
+            val handle = f.open()
+            advanceUntilIdle()
+            val before = f.reqs().size
+            val load = async { f.service.fetchOlderTimeline(handle.timelineKey, 1, 100, manualGapRepair = false) }
+            advanceUntilIdle()
+            load.await()
+            assertEquals(before + 1, f.reqs().size)
+            assertTrue(f.pending())
+            assertNull(f.reqs().last()[2].jsonObject["since"])
+        }
+    }
+
     @Test fun `rate limited catch up waits for a later manual action without requests`() = runTest {
         Fixture(this).use { f ->
             f.displayed = listOf(f.event(1))

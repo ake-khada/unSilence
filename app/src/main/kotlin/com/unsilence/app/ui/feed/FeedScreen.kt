@@ -35,6 +35,11 @@ import androidx.compose.material3.Text
 import com.unsilence.app.ui.shared.ResumedEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.LazyListState
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.withTimeoutOrNull
+import com.unsilence.app.data.relay.WOT_FETCH_TIMEOUT_MS
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
@@ -163,8 +168,6 @@ fun FeedScreen(
     val currentFilter by viewModel.filterFlow.collectAsStateWithLifecycle()
     val currentFeedType by viewModel.feedType.collectAsStateWithLifecycle()
     val globalFeedLens by viewModel.globalFeedLens.collectAsStateWithLifecycle()
-    val scoreFilter by viewModel.wotScoreFilter.collectAsStateWithLifecycle()
-    val trustedHiddenCount by viewModel.trustedHiddenCount.collectAsStateWithLifecycle()
     val globalDropCounters by viewModel.globalFeedDropCounters.collectAsStateWithLifecycle()
     val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
     val reposts   by actionsViewModel.reposts.collectAsStateWithLifecycle()
@@ -242,9 +245,25 @@ fun FeedScreen(
     val liveArrivalIds by viewModel.liveArrivalIds.collectAsStateWithLifecycle()
     val showThreadParents = contentFilter == FeedContentFilter.REPLIES_ONLY
     val immersiveMode = currentFilter.isImmersiveVideoMode()
-    val trustedGlobalHydrating = currentFeedType is FeedType.Global &&
-        globalFeedLens == GlobalFeedLens.TRUSTED && globalDropCounters.pendingAuthors > 0
+    val isTrustedGlobal = currentFeedType is FeedType.Global && globalFeedLens == GlobalFeedLens.TRUSTED
+    val openingDragged by viewModel.trustedOpeningDragged.collectAsStateWithLifecycle()
+    if (isTrustedGlobal) {
+        ResumedEffect(listState, viewModel) {
+            listState.interactionSource.interactions.collect { interaction ->
+                if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start) viewModel.markTrustedFeedDrag()
+            }
+        }
+    }
+    val trustedGlobalHydrating = isTrustedGlobal && globalDropCounters.pendingAuthors > 0
     val trustedGlobalFailed = trustedGlobalHydrating && trustedHydrationFailed
+    val checkingScores = if (trustedGlobalHydrating) viewModel.checkingTrustedScores.collectAsStateWithLifecycle().value else false
+    val trustStatus = if (checkingScores) "Checking trust scores…" else "Waiting for trust scores…"
+    if (isTrustedGlobal && !openingDragged && !immersiveMode && !isLoadingV && !isRefreshing && rawEventCount > 0 &&
+        presentation.restorationReady && !trustedGlobalFailed
+    ) {
+        TrustedOpeningFill(listState, events.lastOrNull()?.id, trustedGlobalHydrating,
+            viewModel.checkingTrustedScores, presentation.paging.generation, viewModel::fillTrustedOpening)
+    }
     val immersiveItems = remember(events, immersiveMode) {
         if (!immersiveMode) {
             emptyList()
@@ -373,12 +392,10 @@ fun FeedScreen(
     }
 
     // Row projection can finish after the arrival signal. Pin when the new head is displayed.
-    val liveHeadId = events.firstOrNull()?.id?.takeIf { it in liveArrivalIds }
-    LaunchedEffect(liveHeadId) {
-        if (liveHeadId != null && isAtTop && !listState.isScrollInProgress) {
-            listState.requestScrollToItem(0)
-        }
+    val pinnedHead = events.firstOrNull()?.id?.takeIf {
+        it in liveArrivalIds || (isTrustedGlobal && !openingDragged && presentation.restorationReady)
     }
+    PinFeedHead(listState, pinnedHead, isAtTop)
 
     // Tab row: constant height, slides via offset (no height-collapse jerk)
     val tabRowHeight = 48.dp
@@ -441,7 +458,7 @@ fun FeedScreen(
             }
 
             "trust_loading" -> {
-                LoadingScreen()
+                EmptyState(icon = Icons.Outlined.Forum, message = trustStatus)
             }
 
             "trust_failed" -> {
@@ -471,8 +488,10 @@ fun FeedScreen(
                     icon    = Icons.Outlined.Forum,
                     message = if (contentFilter == FeedContentFilter.REPLIES_ONLY)
                         "No conversations yet" else "No notes match",
-                    hint    = "Loading more...",
-                    modifier = Modifier,
+                    hint    = if (isTrustedGlobal) {
+                        if (isLoadingMore) "Loading more…" else "Tap to load more"
+                    } else "Loading more...",
+                    modifier = if (isTrustedGlobal && !isLoadingMore) Modifier.clickable { viewModel.loadMore() } else Modifier,
                 )
             }
 
@@ -524,20 +543,24 @@ fun FeedScreen(
                         },
                     )
 
-                    if (currentFeedType is FeedType.Global &&
-                        globalFeedLens == GlobalFeedLens.TRUSTED && trustedHiddenCount > 0
-                    ) {
+                    if (isTrustedGlobal && (trustedGlobalHydrating || globalDropCounters.total > 0)) {
                         item(key = "trusted-global-footer") {
-                            Text(
-                                text = if (scoreFilter?.enabled == true) "Trusted hides $trustedHiddenCount posts · minimum WoT score ${scoreFilter?.minimum}"
-                                    else "Trusted hides $trustedHiddenCount unscored or spam-shaped notes \u00B7 local filter",
-                                color = TextSecondary,
-                                style = AppTextStyles.caption,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = Spacing.large, vertical = Spacing.medium),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            )
+                            Column(Modifier.fillMaxWidth().padding(Spacing.small), horizontalAlignment = Alignment.CenterHorizontally) {
+                                if (trustedGlobalFailed) {
+                                    androidx.compose.material3.TextButton(onClick = viewModel::retryTrustedHydration) {
+                                        Text("Couldn’t check some scores · Retry")
+                                    }
+                                } else if (trustedGlobalHydrating) {
+                                    Text(trustStatus, color = TextSecondary, style = AppTextStyles.caption)
+                                }
+                                if (globalDropCounters.total > 0) {
+                                    val scoreFilter by viewModel.wotScoreFilter.collectAsStateWithLifecycle()
+                                    val minimum = scoreFilter?.takeIf { it.enabled }?.minimum
+                                    val hidden = "Hidden by Trusted: ${globalDropCounters.total}"
+                                    Text(if (minimum == null) hidden else "$hidden · minimum WoT score $minimum",
+                                        color = TextSecondary, style = AppTextStyles.caption)
+                                }
+                            }
                         }
                     }
 
@@ -606,7 +629,7 @@ fun FeedScreen(
                 }
 
                 @OptIn(kotlinx.coroutines.FlowPreview::class)
-                ResumedEffect(headerCount) {
+                ResumedEffect(headerCount, isTrustedGlobal) {
                     snapshotFlow {
                         val info = listState.layoutInfo
                         val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
@@ -625,7 +648,7 @@ fun FeedScreen(
                         // total includes the "load-more" sentinel item when
                         // events.isNotEmpty(). last >= total - 1 - trigger
                         // means the user is within `trigger` rows of the bottom.
-                        if (!viewport.loadingMore && viewport.totalItems > 0 &&
+                        if ((!isTrustedGlobal || openingDragged) && !viewport.loadingMore && viewport.totalItems > 0 &&
                             viewport.lastVisible >= viewport.totalItems - 1 - AUTO_PAGE_TRIGGER_DISTANCE
                         ) {
                             viewModel.loadMore()
@@ -799,6 +822,45 @@ private fun FeedContentTabs(
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
                 )
             }
+        }
+    }
+}
+
+
+@Composable
+internal fun PinFeedHead(listState: LazyListState, head: String?, atTop: Boolean) {
+    LaunchedEffect(head) {
+        if (head != null && atTop && !listState.isScrollInProgress) listState.requestScrollToItem(0)
+    }
+}
+
+/** Wait for the first active score batch, even when live arrivals keep other authors pending. */
+@Composable
+internal fun TrustedOpeningFill(
+    listState: LazyListState,
+    lastCard: String?,
+    pending: Boolean,
+    checking: StateFlow<Boolean>,
+    generation: Long,
+    fill: () -> Unit,
+) {
+    val underfilled by remember(listState, lastCard) {
+        derivedStateOf {
+            val layout = listState.layoutInfo
+            val last = layout.visibleItemsInfo.firstOrNull { it.key == lastCard }
+            lastCard == null || (last != null && !listState.canScrollBackward &&
+                last.offset + last.size < layout.viewportEndOffset - layout.afterContentPadding)
+        }
+    }
+    val currentFill by rememberUpdatedState(fill)
+    ResumedEffect(underfilled, pending, checking, generation) {
+        if (underfilled) {
+            if (pending) {
+                withTimeoutOrNull(WOT_FETCH_TIMEOUT_MS) {
+                    checking.dropWhile { !it }.first { !it }
+                }
+            }
+            if (underfilled) currentFill()
         }
     }
 }

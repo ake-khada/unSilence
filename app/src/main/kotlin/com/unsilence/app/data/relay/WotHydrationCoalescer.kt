@@ -8,6 +8,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
@@ -33,6 +35,8 @@ class WotHydrationCoalescer internal constructor(
 
     private val pendingSubjects: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val staleProfileSubjects: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val _checkingSubjects = MutableStateFlow<List<String>>(emptyList())
+    val checkingSubjects = _checkingSubjects.asStateFlow()
     private val workerActive = AtomicBoolean(false)
     private val _failedSubjects = MutableSharedFlow<Set<String>>(
         extraBufferCapacity = 1,
@@ -74,11 +78,13 @@ class WotHydrationCoalescer internal constructor(
             try {
                 delay(WOT_HYDRATION_WINDOW_MS)
                 val subjects = drainEligibleSubjects()
+                _checkingSubjects.value = subjects
                 if (subjects.isNotEmpty() && !fetchScores(subjects)) {
                     _failedSubjects.tryEmit(subjects.toSet())
                 }
             } finally {
                 // Release before checking: an arrival can now start the next worker itself.
+                _checkingSubjects.value = emptyList()
                 workerActive.set(false)
                 if (pendingSubjects.isNotEmpty() || staleProfileSubjects.isNotEmpty()) {
                     schedule()

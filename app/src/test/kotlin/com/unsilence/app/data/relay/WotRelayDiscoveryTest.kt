@@ -14,6 +14,17 @@ class WotRelayDiscoveryTest {
     private val signer = "a".repeat(64)
     private val target = "b".repeat(64)
 
+    @Test fun anInterruptedInventoryCanBeRetriedImmediatelyAndAConfirmedRouteStaysCached() = runTest {
+        var calls = 0
+        val resolver = WotRelayDiscovery({ emptyList() }, { _, _ -> if (++calls == 1) null else true }, { 10L })
+        val relay = "wss://scores.test"
+        suspend fun lookup() = resolver.resolve(null, "provider", relay, true) { true }
+        assertNull(lookup())
+        assertEquals(relay, lookup())
+        assertEquals(relay, lookup())
+        assertEquals(2, calls)
+    }
+
     @Test fun sameSignerOnNewRelayRetriesAnOldMiss() {
         val store = MemoryEventStore(object : MuteKeyProvider {}, stubTimelineServiceProvider())
         store.setActiveWotProvider(signer, "wss://old.example")

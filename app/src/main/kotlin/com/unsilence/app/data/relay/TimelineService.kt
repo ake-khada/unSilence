@@ -835,11 +835,12 @@ class TimelineService @Inject constructor(
         timelineKey: String,
         until: Long,
         limit: Int,
+        manualGapRepair: Boolean = true,
     ): List<NostrEvent> {
         val epoch = storeEpoch.get()
         val keys = snapshotTimelineKeys(timelineKey)
         val pending = keys.filter { key -> timelines[key]?.coverage?.values?.any { it.pending } == true }
-        if (pending.isNotEmpty()) {
+        if (manualGapRepair && pending.isNotEmpty()) {
             // Schedule one gap page per gesture, independent of the automatic
             // budget and the older-page result. Neither slow nor successful gap
             // work may consume the gesture instead of extending the bottom.

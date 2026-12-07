@@ -43,7 +43,7 @@ internal data class GlobalFeedDropCounters(
     val pendingAuthors: Int = 0,
 ) {
     val total: Int
-        get() = jsonArtifacts + tagOnlyProtocolArtifacts + burstDuplicates + unscoredAuthors + pendingAuthors
+        get() = jsonArtifacts + tagOnlyProtocolArtifacts + burstDuplicates + unscoredAuthors
 }
 
 internal data class GlobalFeedProjection(

@@ -220,6 +220,15 @@ class FeedViewModel @Inject constructor(
     private val _isLoadingMore = MutableStateFlow(false)
     private var loadMoreJob: Job? = null
     private var loadMoreToken: Any? = null
+    private var openingPageSpent = restoredSession?.pagingPages?.let { it > 0 } ?: false
+    private var loadingOpeningPage = false
+    private val _trustedOpeningDragged = MutableStateFlow(restoredSession?.isAtTop == false)
+    val trustedOpeningDragged = _trustedOpeningDragged.asStateFlow()
+
+    fun markTrustedFeedDrag() {
+        _trustedOpeningDragged.value = true
+        openingPageSpent = true
+    }
 
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
@@ -261,13 +270,15 @@ class FeedViewModel @Inject constructor(
     private val globalFeedPolicy = GlobalFeedPolicy()
     private val trustedSweepRequested: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val _wotSubjects = MutableStateFlow<Set<String>>(emptySet())
+    val checkingTrustedScores = combine(wotHydrationCoalescer.checkingSubjects, _wotSubjects) { batch, _ ->
+        batch.any(trustedSweepRequested::contains)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), false)
     private val _globalFeedDropCounters = MutableStateFlow(GlobalFeedDropCounters())
     internal val globalFeedDropCounters: StateFlow<GlobalFeedDropCounters> =
         _globalFeedDropCounters.asStateFlow()
-    private val _trustedHiddenCount = MutableStateFlow(0)
-    val trustedHiddenCount: StateFlow<Int> = _trustedHiddenCount.asStateFlow()
-    private val _trustedHydrationFailed = MutableStateFlow(false)
-    val trustedHydrationFailed: StateFlow<Boolean> = _trustedHydrationFailed.asStateFlow()
+    private val failedTrustedSubjects = MutableStateFlow<Set<String>>(emptySet())
+    val trustedHydrationFailed = failedTrustedSubjects.map { it.isNotEmpty() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     fun setFeedType(type: FeedType) {
         resetPaging()
@@ -419,7 +430,6 @@ class FeedViewModel @Inject constructor(
             previousFeedRows = emptyList()
             feedRowCache.evictAll()
             _globalFeedDropCounters.value = GlobalFeedDropCounters()
-            _trustedHiddenCount.value = 0
             requestTrustedCandidateSweep(emptyList())
             return projected
         }
@@ -434,7 +444,6 @@ class FeedViewModel @Inject constructor(
             scoreFilter = safety.scoreFilter,
         )
         _globalFeedDropCounters.value = policyProjection.counters
-        _trustedHiddenCount.value = if (trustedGlobal) policyProjection.counters.total else 0
         requestTrustedCandidateSweep(
             if (trustedGlobal) policyProjection.pendingAuthorPubkeys else emptyList(),
         )
@@ -683,6 +692,7 @@ class FeedViewModel @Inject constructor(
 
     fun setScreenActive(active: Boolean) {
         screenActive.value = active
+        if (!active && loadingOpeningPage) cancelLoadMore()
         if (active) wotHydrationCoalescer.requestHydration(_wotSubjects.value)
     }
 
@@ -989,7 +999,8 @@ class FeedViewModel @Inject constructor(
         val wasAtTop = _isAtTop.value
         _isAtTop.value = atTop
         if (atTop && (!wasAtTop || _timeline.value.paging.pages > 0)) {
-            resetPaging()
+            cancelLoadMore()
+            _timeline.update { it.resetPaging() }
             flushPending()
         }
     }
@@ -1001,7 +1012,16 @@ class FeedViewModel @Inject constructor(
         if (pending.isNotEmpty()) mergeLive(pending)
     }
 
-    fun loadMore() {
+    fun loadMore() = loadPage(opening = false)
+
+    fun fillTrustedOpening() {
+        if (!openingPageSpent && screenActive.value && isAtTop.value &&
+            _feedType.value == FeedType.Global && globalFeedLens.value == GlobalFeedLens.TRUSTED &&
+            failedTrustedSubjects.value.isEmpty()
+        ) loadPage(opening = true)
+    }
+
+    private fun loadPage(opening: Boolean) {
         if (_isLoadingMore.value) return
         val timeline = _timeline.value
         val window = timeline.paging
@@ -1013,17 +1033,20 @@ class FeedViewModel @Inject constructor(
 
         val bufferedEnd = projected.nextBufferedEnd
         if (bufferedEnd != null && timeline.events.any { it.id == bufferedEnd.id }) {
+            openingPageSpent = true
             _timeline.update { if (it.paging == window) it.copy(paging = window.advance(bufferedEnd)) else it }
             return
         }
         val handle = currentHandle ?: return
         val until = timeline.events.lastOrNull()?.createdAt ?: return
         if (!_isLoadingMore.compareAndSet(false, true)) return
+        openingPageSpent = true
+        loadingOpeningPage = opening
         val token = Any()
         loadMoreToken = token
         loadMoreJob = viewModelScope.launch {
             try {
-                val older = timelineService.fetchOlderTimeline(handle.timelineKey, until, FeedPagingWindow.PAGE_SIZE)
+                val older = timelineService.fetchOlderTimeline(handle.timelineKey, until, FeedPagingWindow.PAGE_SIZE, manualGapRepair = !opening)
                 if (loadMoreToken === token && currentHandle === handle && older.isNotEmpty()) {
                     _timeline.update {
                         if (it.paging == window) it.copy(paging = window.advance(older.last().pageCursor())).merge(older)
@@ -1036,6 +1059,7 @@ class FeedViewModel @Inject constructor(
                 Log.w(TAG, "Older feed page failed", failure)
             } finally {
                 if (loadMoreToken === token) {
+                    loadingOpeningPage = false
                     loadMoreToken = null
                     _isLoadingMore.value = false
                 }
@@ -1044,6 +1068,7 @@ class FeedViewModel @Inject constructor(
     }
 
     private fun cancelLoadMore() {
+        loadingOpeningPage = false
         loadMoreToken = null
         loadMoreJob?.cancel()
         loadMoreJob = null
@@ -1051,6 +1076,8 @@ class FeedViewModel @Inject constructor(
     }
 
     private fun resetPaging() {
+        openingPageSpent = false
+        _trustedOpeningDragged.value = false
         cancelLoadMore()
         _timeline.update { it.resetPaging() }
     }
@@ -1059,7 +1086,7 @@ class FeedViewModel @Inject constructor(
         resetPaging()
         pendingRestoredSession = null
         restoreTimelineOnSubscribe = false
-        if (_trustedHydrationFailed.value) retryTrustedHydration()
+        if (failedTrustedSubjects.value.isNotEmpty()) retryTrustedHydration()
         _refreshCounter.value = _refreshCounter.value + 1
     }
 
@@ -1068,7 +1095,7 @@ class FeedViewModel @Inject constructor(
             memoryEventStore.wotFor(it) == WotLookup.Pending
         }
         trustedSweepRequested.removeAll(pending.toSet())
-        _trustedHydrationFailed.value = false
+        failedTrustedSubjects.value = emptySet()
         requestTrustedCandidateSweep(pending)
     }
 
@@ -1088,7 +1115,7 @@ class FeedViewModel @Inject constructor(
         pendingRestoredSession = null
         restoreTimelineOnSubscribe = false
         lastRefreshAt = now
-        if (_trustedHydrationFailed.value) retryTrustedHydration()
+        if (failedTrustedSubjects.value.isNotEmpty()) retryTrustedHydration()
         _isRefreshing.value = true
         _refreshCounter.value = _refreshCounter.value + 1
     }
@@ -1137,7 +1164,7 @@ class FeedViewModel @Inject constructor(
                         lookup = memoryEventStore::wotFor,
                     )
                 ) {
-                    _trustedHydrationFailed.value = true
+                    failedTrustedSubjects.update { it + failed.filter(trustedSweepRequested::contains) }
                 }
             }
         }
@@ -1541,16 +1568,18 @@ class FeedViewModel @Inject constructor(
             resetTrustedCandidateSweep()
             return
         }
+        if (failedTrustedSubjects.value.isNotEmpty()) {
+            failedTrustedSubjects.update { failed -> subjects.filterTo(mutableSetOf(), failed::contains) }
+        }
         val newlyRequested = subjects.filter { trustedSweepRequested.add(it) }
         if (newlyRequested.isEmpty()) return
-        _trustedHydrationFailed.value = false
         _wotSubjects.update { current -> current + newlyRequested }
         wotHydrationCoalescer.requestHydration(newlyRequested)
     }
 
     private fun resetTrustedCandidateSweep() {
         trustedSweepRequested.clear()
-        _trustedHydrationFailed.value = false
+        failedTrustedSubjects.value = emptySet()
     }
 
     // ── Mute / Report actions ──────────────────────────────────────────────

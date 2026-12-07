@@ -289,6 +289,24 @@ class RelayRequestPacingTest {
         return owner.children.firstOrNull { it !in before }
     }
 
+    @Test fun `score discovery before Tor is ready cannot suppress the first online lookup`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val relay = "wss://score-provider.test"
+            val crypto = ZapCryptoTestFixture()
+            val provider = crypto.sender.pubkey
+            val subject = crypto.recipient.pubkey
+            f.store.setActiveWotProvider(provider, relay)
+            f.remote[relay] = listOf(crypto.signedEvent(crypto.sender, 30382,
+                listOf(listOf("d", subject), listOf("rank", "85")), ""))
+            f.pool.suspendSocketsForBackground()
+            assertFalse(f.pool.fetchWotAssertions(provider, relay, listOf(subject)))
+            assertTrue(f.requests.isEmpty())
+            f.pool.resumeSocketsForForeground()
+            assertTrue(f.pool.fetchWotAssertions(provider, relay, listOf(subject)))
+            assertTrue(f.requests.any { (url, frame) -> url == relay && "#d" in frame[2].jsonObject })
+        }
+    }
+
     @Test fun `a deliberate open shares four targets between author relays and indexers after an ordinary miss`() = runBlocking {
         Fixture(bridgeLoopback = true).use { f ->
             val indexers = (1..4).map { "wss://index-$it.test" }

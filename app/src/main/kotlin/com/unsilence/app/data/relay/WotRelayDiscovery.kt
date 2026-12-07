@@ -16,7 +16,8 @@ internal fun isWotFetchRequest(id: String) =
 /** Only the relay address is discovered. Every probe and score request uses the selected signer. */
 internal class WotRelayDiscovery(
     private val writeRelays: suspend (String) -> List<String>,
-    private val servesScores: suspend (String, String) -> Boolean,
+    // null means no matching terminal answer; only false establishes an empty inventory.
+    private val servesScores: suspend (String, String) -> Boolean?,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private data class Route(
@@ -41,8 +42,14 @@ internal class WotRelayDiscovery(
                 (rejected == null || previous.url != rejected)
             ) return@withLock previous.url?.takeIf(activate)
 
+            var answered = false
+            suspend fun foundScores(url: String): Boolean {
+                val result = servesScores(signer, url)
+                if (result != null) answered = true
+                return result == true
+            }
             val preferred = listOfNotNull(previous?.url, hint).distinct().filter { it != rejected }
-            var selected = preferred.firstOrNull { servesScores(signer, it) }
+            var selected = preferred.firstOrNull { foundScores(it) }
             var nextCandidate = 0
             if (selected == null) {
                 val candidates = writeRelays(signer).mapNotNull(::normalizeRelayUrl)
@@ -53,7 +60,7 @@ internal class WotRelayDiscovery(
                     for (attempt in 0 until minOf(MAX_WOT_WRITE_RELAY_PROBES, candidates.size)) {
                         val candidate = candidates[index]
                         index = (index + 1) % candidates.size
-                        if (servesScores(signer, candidate)) {
+                        if (foundScores(candidate)) {
                             selected = candidate
                             break
                         }
@@ -61,7 +68,12 @@ internal class WotRelayDiscovery(
                     if (selected == null) nextCandidate = index
                 }
             }
-            val ttl = if (selected == null) WOT_DISCOVERY_RETRY_MS else WOT_STALENESS_MS
+            // Preserve the probe cursor after transport failures without suppressing the next lookup.
+            val ttl = when {
+                selected != null -> WOT_STALENESS_MS
+                answered -> WOT_DISCOVERY_RETRY_MS
+                else -> 0L
+            }
             cached = Route(owner, signer, hint, selected, nowMs() + ttl, nextCandidate)
             selected?.takeIf(activate)
         }

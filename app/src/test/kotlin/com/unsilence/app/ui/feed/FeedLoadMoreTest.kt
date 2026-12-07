@@ -34,7 +34,7 @@ class FeedLoadMoreTest {
     @Before fun setUp() { Dispatchers.setMain(StandardTestDispatcher()) }
     @After fun tearDown() { Dispatchers.resetMain() }
 
-    private class Fixture(initial: List<NostrEvent>, val accepted: (NostrEvent) -> Boolean = { true }) : AutoCloseable {
+    private class Fixture(initial: List<NostrEvent>, val source: FeedType = FeedType.Following, val accepted: (NostrEvent) -> Boolean = { true }) : AutoCloseable {
         val transport = FakeRelayTransport()
         val taps = FakeTapRegistration()
         val subscription = Subscription(transport, taps, FakeReconnectSource(), FakeRelayCapabilitiesStore())
@@ -56,7 +56,7 @@ class FeedLoadMoreTest {
             override val timelineKey = key
             override fun close() = Unit
         }
-        val timeline = MutableStateFlow(FeedTimeline(initial, FeedType.Following, FeedFilter()))
+        val timeline = MutableStateFlow(FeedTimeline(initial, source, FeedFilter()))
         val projection = MutableStateFlow(FeedPresentation())
         val loading = MutableStateFlow(false)
         val pending = MutableStateFlow(emptyList<NostrEvent>())
@@ -76,10 +76,11 @@ class FeedLoadMoreTest {
                 "_isAtTop" to MutableStateFlow(false), "_isLoading" to MutableStateFlow(false),
                 "_isLoadingMore" to loading, "_newEvents" to pending,
                 "_liveArrivalIds" to MutableStateFlow(emptySet<String>()),
-                "_feedType" to MutableStateFlow<FeedType>(FeedType.Following),
+                "_feedType" to MutableStateFlow(source),
                 "_filter" to MutableStateFlow(FeedFilter()),
                 "_contentFilter" to MutableStateFlow(FeedContentFilter.NOTES_ONLY),
-                "_refreshCounter" to MutableStateFlow(0), "_trustedHydrationFailed" to MutableStateFlow(false),
+                "_refreshCounter" to MutableStateFlow(0), "failedTrustedSubjects" to MutableStateFlow(emptySet<String>()),
+                "_trustedOpeningDragged" to MutableStateFlow(false),
                 "timelineService" to service, "memoryEventStore" to store,
                 "currentHandle" to handle).forEach { (name, value) -> set(name, value) }
             cached(emptyList())
@@ -96,7 +97,7 @@ class FeedLoadMoreTest {
             val state = timeline.value
             val page = state.paging.project(state.events.filter(accepted), projection.value.rows)
             projection.value = FeedPresentation(rows = page.events.map(store::synthesizeFeedRow),
-                selection = FeedSelection(FeedType.Following.savedSource(), FeedFilter(), FeedContentFilter.NOTES_ONLY.value),
+                selection = FeedSelection(source.savedSource(), FeedFilter(), FeedContentFilter.NOTES_ONLY.value),
                 restorationReady = true, paging = state.paging, nextBufferedEnd = page.nextBufferedEnd)
         }
         fun batch(events: List<NostrEvent>, since: Long? = null) {
@@ -115,6 +116,39 @@ class FeedLoadMoreTest {
             vm.viewModelScope.cancel()
             subscription.resetForTest()
             service.clear()
+        }
+    }
+
+    @Test fun `opening Trusted can fill once with verified rows and manual paging remains available`() = runTest {
+        Fixture(pagingEvents(0, 4), FeedType.Global) { it.createdAt % 2L == 0L }.use { f ->
+            val active = MutableStateFlow(false)
+            val failures = MutableStateFlow(setOf("pending"))
+            f.set("screenActive", active)
+            f.set("isAtTop", MutableStateFlow(true))
+            f.set("globalFeedLens", MutableStateFlow(com.unsilence.app.domain.model.GlobalFeedLens.TRUSTED))
+            f.set("failedTrustedSubjects", failures)
+            f.cached(pagingEvents(4, 10))
+            assertEquals(2, f.projection.value.rows.size)
+            f.vm.fillTrustedOpening()
+            active.value = true
+            f.vm.fillTrustedOpening()
+            runCurrent()
+            assertEquals(0, f.timeline.value.paging.pages)
+            failures.value = emptySet()
+            f.vm.fillTrustedOpening()
+            runCurrent()
+            f.project()
+            assertEquals(7, f.projection.value.rows.size)
+            assertEquals(1, f.timeline.value.paging.pages)
+            f.cached(pagingEvents(14, 4))
+            f.vm.fillTrustedOpening()
+            runCurrent()
+            assertEquals(1, f.timeline.value.paging.pages)
+            f.vm.loadMore()
+            runCurrent()
+            f.project()
+            assertEquals(9, f.projection.value.rows.size)
+            assertTrue(f.reqs.isEmpty())
         }
     }
 

@@ -95,6 +95,21 @@ class GlobalFeedPolicyTest {
     }
 
     @Test
+    fun `opening trusted feed counts only final exclusions as hidden`() {
+        val notes = listOf("waiting", "absent", "scored").map { event(id = it, pubkey = it, content = it) }
+        val projection = GlobalFeedPolicy().project(notes, applyHeuristics = true) {
+            when (it) {
+                "waiting" -> WotLookup.Pending
+                "absent" -> WotLookup.Absent
+                else -> scored(it)
+            }
+        }
+        assertEquals(listOf("scored"), projection.accepted.map { it.id })
+        assertEquals(1, projection.counters.pendingAuthors)
+        assertEquals(1, projection.counters.total)
+    }
+
+    @Test
     fun `pending trusted row is held and enters after its score resolves`() {
         val policy = GlobalFeedPolicy()
         val note = event(id = "note", pubkey = "alice", content = "hello")
