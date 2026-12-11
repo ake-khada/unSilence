@@ -2,6 +2,7 @@ package com.unsilence.app.data.relay
 
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
+import com.unsilence.app.data.network.transport.TransportClients
 import okhttp3.WebSocket
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.currentCoroutineContext
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
@@ -34,6 +36,27 @@ class RelayConnectionFactory @Inject constructor(
     private val capabilitiesStore: RelayCapabilitiesStore,
     private val trafficMetrics: RelayTrafficMetrics,
 ) {
+    internal fun onion(url: String, alias: String, clients: TransportClients, trial: Boolean = false): RelayConnection {
+        val lane = requireNotNull(clients.lane)
+        val socket = WebSocket.Factory { request, listener -> lane.socket(clients.onionRelay, request, listener) }
+        return RelayConnection(url, socket, capabilitiesStore, trafficMetrics, dialUrl = alias, onionTrial = trial)
+    }
+
+    internal fun selected(
+        url: String, alias: String, clients: TransportClients,
+        scope: kotlinx.coroutines.CoroutineScope, allowed: () -> Boolean,
+    ): RelayConnection {
+        val lane = requireNotNull(clients.lane)
+        val sockets = WebSocket.Factory { request, listener -> lane.socket(clients.onionRelay, request, listener) }
+        val dial = SelectedRelayDial(url, alias, sockets, scope, allowed, { refused ->
+            capabilitiesStore.onionDiscovery.failed(url, alias, transient = !refused)
+        })
+        return RelayConnection(url, dial, capabilitiesStore, trafficMetrics, dialUrl = alias)
+    }
+
+    internal fun trial(url: String, alias: String, prepared: WebSocket.Factory) =
+        RelayConnection(url, prepared, capabilitiesStore, trafficMetrics, dialUrl = alias, onionTrial = true)
+
     fun create(url: String): RelayConnection =
         RelayConnection(url, relayClient, capabilitiesStore, trafficMetrics)
 }
@@ -77,10 +100,44 @@ internal class RelayConnectionRegistry(
         }
     }.distinctUntilChanged()
 
+    /** Observe only the selected pooled socket. An alias trial never enters membership. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun readingViaOnion(url: String): Flow<Boolean> = membership
+        .map { sockets -> sockets.firstOrNull { it.url == url } }
+        .distinctUntilChanged()
+        .flatMapLatest { socket ->
+            val reads = socket?.requests?.hasLiveRead ?: return@flatMapLatest flowOf(false)
+            combine(socket.state, reads) { state, hasRead ->
+                state == RelayState.CONNECTED && hasRead && isOnionRelay(socket.dialUrl) && socket.exactTorUpgrade
+            }
+        }.distinctUntilChanged()
+
+    /** The candidate is already connected. Publish it only after every live read is admitted. */
+    fun promote(
+        origin: RelayConnection,
+        onion: RelayConnection,
+        restoredOnConnect: (String) -> Boolean = { false },
+        replay: (String) -> String?,
+    ): Boolean =
+        synchronized(lifecycleLock) {
+            if (pooled[origin.url] !== origin || origin.url != onion.url || !origin.isConnected || !onion.isConnected) return false
+            val transferred = origin.requests.retireAfterReplay { ids ->
+                val reads = ids.filterNot(restoredOnConnect).map { replay(it) ?: return@retireAfterReplay false }
+                reads.all { onion.send(it, liveRead = true) }
+            }
+            if (!transferred) return false
+            onion.onionTrial = false
+            pooled[origin.url] = onion
+            membership.value = pooled.values.toList()
+            origin.close()
+            true
+        }
+
     fun acquire(
         url: String,
         transportAllowed: () -> Boolean,
         canCreateNew: () -> Boolean,
+        preferReplacement: (RelayConnection) -> Boolean = { false },
         beforeInstall: (url: String, replaced: RelayConnection?) -> Unit = { _, _ -> },
     ): RelayConnectionClaim? = synchronized(lifecycleLock) {
         if (!transportAllowed()) return@synchronized null
@@ -97,7 +154,7 @@ internal class RelayConnectionRegistry(
                 (existing.state.value == RelayState.CONNECTED ||
                     existing.state.value == RelayState.CONNECTING)
             ) {
-                return@compute existing
+                if (!preferReplacement(existing) || !existing.requests.retireIfIdle()) return@compute existing
             }
             if (existing == null && !mayCreate) return@compute null
 

@@ -20,7 +20,7 @@ internal data class SavedFeedSource(
         "following" -> FeedType.Following
         "global" -> FeedType.Global
         "relay-set" -> FeedType.RelaySet(id, label)
-        "relay" -> normalizeRelayEndpoint(id)?.let { FeedType.SingleRelay(it, label) }
+        "relay" -> normalizeRelayEndpoint(id)?.let(FeedType.SingleRelay::from)
         else -> null
     }?.let(::restoreFeedTypeOrGlobal)
 }
@@ -29,7 +29,7 @@ internal fun FeedType.savedSource(): SavedFeedSource = when (this) {
     FeedType.Following -> SavedFeedSource("following")
     FeedType.Global -> SavedFeedSource("global")
     is FeedType.RelaySet -> SavedFeedSource("relay-set", dTag, name)
-    is FeedType.SingleRelay -> SavedFeedSource("relay", url, label)
+    is FeedType.SingleRelay -> SavedFeedSource("relay", url)
 }
 
 @Serializable

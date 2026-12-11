@@ -58,7 +58,7 @@ class FeedHeaderPolicyTest {
         val raw = feedHeaderElements(FeedType.Global, GlobalFeedLens.RAW, FeedFilter())
         val following = feedHeaderElements(FeedType.Following, GlobalFeedLens.RAW, FeedFilter())
         val relay = feedHeaderElements(
-            FeedType.SingleRelay("wss://nos.lol", "nos.lol"),
+            FeedType.SingleRelay.from("wss://nos.lol"),
             GlobalFeedLens.TRUSTED,
             FeedFilter(),
         )

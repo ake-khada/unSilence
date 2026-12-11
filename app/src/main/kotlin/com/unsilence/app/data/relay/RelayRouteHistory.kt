@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 
-internal data class RelayActivity(val readAt: Long? = null, val publishedAt: Long? = null)
+internal data class RelayActivity(val readAt: Long? = null, val publishedAt: Long? = null, val readViaOnion: Boolean = false)
 
 internal data class RelayActivitySnapshot(
     val route: NetworkRoute?,
@@ -21,18 +21,23 @@ internal class RelayRouteHistory(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val byUrl = LinkedHashMap<String, RelayActivity>()
+    // A competing socket may have read the same relay by a different path inside the throttle window.
+    @Volatile var readPathVersion = 0L
+        private set
     private val changes = MutableStateFlow(0L)
 
     @Synchronized
-    fun record(url: String, publish: Boolean) {
+    fun record(url: String, publish: Boolean, viaOnion: Boolean = false): Long {
         val now = clock()
         val previous = byUrl[url] ?: RelayActivity()
         val last = if (publish) previous.publishedAt else previous.readAt
-        if (last != null && now - last < UPDATE_MS) return
+        if (last != null && now - last < UPDATE_MS && (publish || previous.readViaOnion == viaOnion)) return readPathVersion
+        if (!publish && previous.readViaOnion != viaOnion) readPathVersion++
         byUrl.remove(url)
-        byUrl[url] = if (publish) previous.copy(publishedAt = now) else previous.copy(readAt = now)
+        byUrl[url] = if (publish) previous.copy(publishedAt = now) else previous.copy(readAt = now, readViaOnion = viaOnion)
         if (byUrl.size > 256) byUrl.remove(byUrl.keys.first())
         changes.value++
+        return readPathVersion
     }
 
     @Synchronized
@@ -42,7 +47,7 @@ internal class RelayRouteHistory(
             for ((url, activity) in byUrl) {
                 val read = activity.readAt?.takeIf { now - it < MAX_AGE_MS }
                 val write = activity.publishedAt?.takeIf { now - it < MAX_AGE_MS }
-                if (read != null || write != null) put(url, RelayActivity(read, write))
+                if (read != null || write != null) put(url, activity.copy(readAt = read, publishedAt = write, readViaOnion = read != null && activity.readViaOnion))
             }
         }
         return RelayActivitySnapshot(route, fresh, now)

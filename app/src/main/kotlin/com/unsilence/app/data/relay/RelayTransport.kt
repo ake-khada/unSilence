@@ -31,3 +31,8 @@ interface RelayTransport {
     /** True while the relay is inside a server-triggered rate-limit cooldown. */
     fun isRateLimited(url: String): Boolean = false
 }
+
+/** Optional transport capability for read-first onion admission. */
+internal interface RelayLiveReadTransport {
+    fun sendLiveRead(url: String, msg: String): Boolean
+}

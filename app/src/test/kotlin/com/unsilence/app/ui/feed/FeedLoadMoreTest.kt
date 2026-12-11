@@ -345,7 +345,7 @@ class FeedLoadMoreTest {
             // Newer arrivals exceed the old reading depth. The restore query
             // must seek from the saved cursor, not just take the newest rows.
             pagingEvents(-1000, 3500).forEach(f.store::insert)
-            val relay = FeedType.SingleRelay(f.url, "Relay")
+            val relay = FeedType.SingleRelay.from(f.url)
             val session = saved.copy(source = relay.savedSource())
             @Suppress("UNCHECKED_CAST")
             val rebuilt = FeedViewModel::class.java.getDeclaredMethod("loadCachedEvents",

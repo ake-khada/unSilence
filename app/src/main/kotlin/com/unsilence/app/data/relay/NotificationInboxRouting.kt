@@ -39,6 +39,10 @@ internal class NotificationInboxRouting(
         return urls.size
     }
 
+    /** This stream is restored by the new socket's connected listener. */
+    @Synchronized
+    fun owns(url: String, socket: RelayConnection): Boolean = live?.acceptedBy?.get(url) === socket
+
     @Synchronized
     fun replay(url: String, socketIdentity: Any) {
         val current = live ?: return

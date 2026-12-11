@@ -43,6 +43,32 @@ import kotlin.math.abs
 class HeaderControlsTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun onionIndicatorKeepsTheLongRelayLabelAndTheSameSelectorTarget() {
+        val active = mutableStateOf(false)
+        val label = "news.archive.community.example"
+        var clicks = 0
+        compose.setContent {
+            UnsilenceTheme {
+                FeedSourcePill(label, { clicks++ }, modifier = Modifier.width(150.dp), onion = active.value)
+            }
+        }
+        val source = compose.onNodeWithContentDescription("Feed source")
+        val initial = source.fetchSemanticsNode().boundsInRoot
+        val before = source.captureToImage().toPixelMap()
+        source.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, label))
+        compose.runOnIdle { active.value = true }
+        source.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "$label, Onion service"))
+        assertEquals(initial, source.fetchSemanticsNode().boundsInRoot)
+        val after = source.captureToImage().toPixelMap()
+        val changed = (0 until before.width).filter { x ->
+            (0 until before.height).any { y -> before[x, y] != after[x, y] }
+        }
+        assertTrue("The leading onion is visible", changed.isNotEmpty())
+        assertTrue("The label and trailing arrow stay in place", changed.last() < before.width / 2)
+        source.performClick()
+        assertEquals(1, clicks)
+    }
+
     @Test fun completeTextAndJunctionGroupRemainsCentered() {
         val sample = mutableStateOf(0)
         var densityScale = 1f

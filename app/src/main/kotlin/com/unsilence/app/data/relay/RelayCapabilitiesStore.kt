@@ -27,6 +27,8 @@ import javax.inject.Singleton
 
 private const val TAG = "RelayCapStore"
 private val Context.relayCapsDataStore by preferencesDataStore("relay_capabilities")
+private val LEGACY_ONION_KEY = stringPreferencesKey("onion_locations")
+private val ONION_KEY = stringPreferencesKey("onion_locations_v2")
 private val CAPS_KEY = stringPreferencesKey("caps_json")
 
 /** Structural rejection prefixes that teach us something reusable about the relay. */
@@ -289,9 +291,23 @@ class RelayCapabilitiesStore internal constructor(
     // work. A conflated process-lifetime writer preserves the latest snapshot while
     // bounding pending disk work to one follow-up write.
     private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val onionDiscovery = RelayOnionDiscovery(persistenceScope, changed = { onionWrites.trySend(Unit) })
+    private val onionWrites = Channel<Unit>(Channel.CONFLATED)
+    internal fun readyTorContent() = routes?.readyTorContent()
+    internal fun torContentFor(socket: RoutedWebSocket?) = routes?.torContentFor(socket?.lane)
     private val persistRequests = Channel<Unit>(capacity = Channel.CONFLATED)
 
     init {
+        persistenceScope.launch {
+            for (ignored in onionWrites) {
+                try {
+                    context.relayCapsDataStore.edit { prefs ->
+                        prefs[ONION_KEY] = onionDiscovery.encode()
+                        prefs.remove(LEGACY_ONION_KEY)
+                    }
+                } catch (e: java.io.IOException) { Log.w(TAG, "Failed to persist onion locations", e) }
+            }
+        }
         persistenceScope.launch {
             for (ignored in persistRequests) {
                 runCatching { persist() }
@@ -401,7 +417,10 @@ class RelayCapabilitiesStore internal constructor(
 
     /** Load persisted capabilities from DataStore. Call once at bootstrap before first REQ. */
     suspend fun load() {
-        val raw = context.relayCapsDataStore.data.first()[CAPS_KEY] ?: return
+        val saved = context.relayCapsDataStore.data.first()
+        val onionCache = saved[ONION_KEY]
+        onionDiscovery.restore(onionCache ?: saved[LEGACY_ONION_KEY], onlyAds = onionCache == null)
+        val raw = saved[CAPS_KEY] ?: return
         runCatching { json.decodeFromString(serializer, raw) }
             .onSuccess { map ->
                 // Evict stale entries — transient failures shouldn't poison across sessions

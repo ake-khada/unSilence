@@ -111,6 +111,14 @@ internal class TransportClients(
             .addNetworkInterceptor(guard)
             .build()
     }
+    val onionDiscovery by lazy {
+        publicDestinations.newBuilder()
+            .followRedirects(false).followSslRedirects(false)
+            .callTimeout(15, SECONDS).addNetworkInterceptor(guard).build()
+    }
+    val onionRelay by lazy {
+        relay.newBuilder().followRedirects(false).followSslRedirects(false).build()
+    }
     val nip11 by lazy {
         base.newBuilder().connectTimeout(if (tor) 30 else 8, SECONDS).readTimeout(8, SECONDS).build()
     }

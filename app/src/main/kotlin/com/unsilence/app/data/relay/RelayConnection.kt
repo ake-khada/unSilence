@@ -2,6 +2,7 @@ package com.unsilence.app.data.relay
 
 import android.os.SystemClock
 import android.util.Log
+import com.unsilence.app.data.network.transport.NetworkRoute
 import com.unsilence.app.data.network.transport.RoutedWebSocket
 import com.unsilence.app.data.network.transport.routeInterruption
 import kotlinx.coroutines.CancellationException
@@ -85,6 +86,11 @@ private fun parseHttpCodeFromMessage(msg: String?): Int? {
     return match.groupValues[1].toIntOrNull()
 }
 
+internal fun refusedOnionUpgrade(status: Int?) = when (status) {
+    401, 403, 404, 405, 410, 426 -> true
+    else -> false
+}
+
 /**
  * Single WebSocket connection to one Nostr relay.
  *
@@ -100,11 +106,18 @@ class RelayConnection(
     private val webSocketFactory: WebSocket.Factory,
     private val capabilitiesStore: RelayCapabilitiesStore? = null,
     private val trafficMetrics: RelayTrafficMetrics = RelayTrafficMetrics(),
+    dialUrl: String = url,
+    @Volatile internal var onionTrial: Boolean = false,
 ) {
+    private val initialEndpoint = dialUrl
+    internal val selectedDial = webSocketFactory as? SelectedRelayDial
+    internal val dialUrl: String get() = selectedDial?.endpoint ?: initialEndpoint
+
     private val _messages = Channel<String>(capacity = Channel.BUFFERED)
     val messages: ReceiveChannel<String> get() = _messages
 
-    internal val requests = RelayRequestAdmission()
+    internal val requests = RelayRequestAdmission(observeLiveReads = capabilitiesStore != null && isOnionRelay(dialUrl))
+    internal val exactTorUpgrade: Boolean get() = observedSocket?.lane?.activeRoute == NetworkRoute.Tor
 
     /** Channel.close alone does not release an already suspended sender. */
     private val terminated = CompletableDeferred<Unit>()
@@ -112,18 +125,24 @@ class RelayConnection(
     private val _state = MutableStateFlow(RelayState.DISCONNECTED)
     val state: StateFlow<RelayState> get() = _state.asStateFlow()
 
-    private var ws: WebSocket? = null
+    @Volatile private var ws: WebSocket? = null
+    internal var onFirstRead: ((RelayConnection) -> Unit)? = null
+    internal val routedSocket get() = (selectedDial?.currentSocket ?: ws) as? RoutedWebSocket
     @Volatile private var observedSocket: RoutedWebSocket? = null
     private var nextReadUpdate = 0L
+    private var recentHistory: RelayRouteHistory? = null
+    private var lastPathVersion = -1L
 
     /** Called after subscription admission, never from synthetic completion or a handshake. */
     internal fun recordRead(eose: String? = null, subId: String? = null) {
+        if (onionTrial) return
         val socket = observedSocket ?: return
         val now = SystemClock.elapsedRealtime()
-        if (now < nextReadUpdate) return
+        if (now < nextReadUpdate && recentHistory?.readPathVersion == lastPathVersion) return
         val history = capabilitiesStore?.activeRelayHistory(socket) ?: return
         if (eose != null && !isCompleteEose(eose, subId)) return
-        history.record(url, publish = false)
+        recentHistory = history
+        lastPathVersion = history.record(url, publish = false, viaOnion = isOnionRelay(dialUrl))
         nextReadUpdate = now + RelayRouteHistory.UPDATE_MS
     }
 
@@ -133,11 +152,11 @@ class RelayConnection(
         }
     }
 
-    internal val usesTorTimeouts: Boolean get() = (ws as? RoutedWebSocket)?.usesTorTimeouts == true
+    internal val usesTorTimeouts: Boolean get() = routedSocket?.usesTorTimeouts == true
     private val connected = AtomicBoolean(false)
     // The upgrade callback and the local deadline can race. Only the winner reports it.
     private val pendingUpgrade = AtomicReference<Listener?>()
-    internal val activeTorCooldowns: TorRelayCooldowns? get() = capabilitiesStore?.activeTorCooldowns(ws)
+    internal val activeTorCooldowns: TorRelayCooldowns? get() = if (url == dialUrl) capabilitiesStore?.activeTorCooldowns(routedSocket) else null
 
     internal fun recordTorHandshakeTimeout(startedOn: TorRelayCooldowns) {
         if (activeTorCooldowns !== startedOn || terminated.isCompleted || pendingUpgrade.getAndSet(null) == null) return
@@ -166,7 +185,7 @@ class RelayConnection(
         if (connected.getAndSet(true)) return
         _state.value = RelayState.CONNECTING
         val request = try {
-            Request.Builder().url(url).build()
+            Request.Builder().url(dialUrl).build()
         } catch (e: IllegalArgumentException) {
             // Malformed URL — must never crash the app. Mark permanently invalid
             // so shouldSkip prevents all future attempts.
@@ -183,12 +202,31 @@ class RelayConnection(
         Log.d(TAG, "Connecting to $url")
     }
 
-    fun send(text: String): Boolean {
+    fun send(text: String): Boolean = send(text, liveRead = false)
+
+    internal fun send(text: String, liveRead: Boolean): Boolean {
+        if (dialUrl != url && text.startsWith("[\"AUTH\"")) return false
         // Process local CLOSE even after remote termination: it must revoke any
         // still-buffered frames although there is no longer a usable socket.
-        val accepted = requests.send(text) { !terminated.isCompleted && ws?.send(text) == true }
-        if (accepted && text.startsWith("[\"REQ\"")) trafficMetrics.reqAccepted()
+        val accepted = requests.send(text, liveRead) { !terminated.isCompleted && ws?.send(text) == true }
+        if (accepted && text.startsWith("[\"REQ\"")) {
+            trafficMetrics.reqAccepted()
+            onFirstRead?.let { discover ->
+                onFirstRead = null
+                discover(this)
+            }
+        }
         return accepted
+    }
+
+    /** True only when the upgrade response rules out using this address as a relay. */
+    @Volatile internal var onionUpgradeRefused = false
+        private set
+
+    internal fun rejectOnion(transient: Boolean = false) {
+        if (!onionTrial && dialUrl != url && capabilitiesStore?.activeTorCooldowns(routedSocket) != null) {
+            capabilitiesStore.onionDiscovery.failed(url, dialUrl, transient)
+        }
     }
 
     fun close() {
@@ -235,13 +273,14 @@ class RelayConnection(
 
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (terminated.isCompleted) return
             // Attribute the route to this relay only when the upgrade ended at its requested address.
             if (webSocket is RoutedWebSocket && response.request.url == webSocket.request().url) {
                 observedSocket = webSocket
             }
             val wasPending = pendingUpgrade.compareAndSet(this, null)
-            capabilitiesStore?.recordSocketOutcome(url, webSocket, null, response, trackTorHandshake = wasPending && !terminated.isCompleted)
-            _state.value = RelayState.CONNECTED
+            if (dialUrl == url) capabilitiesStore?.recordSocketOutcome(url, webSocket, null, response, trackTorHandshake = wasPending && !terminated.isCompleted)
+            if (!_state.compareAndSet(RelayState.CONNECTING, RelayState.CONNECTED)) return
             Log.d(TAG, "Connected: $url")
         }
 
@@ -250,6 +289,7 @@ class RelayConnection(
             // or allocation on the reader thread, which is also our backpressure point.
             if (text.startsWith("[\"EVENT\"")) trafficMetrics.eventFrameReceived()
             if (terminated.isCompleted) return
+            if (text.startsWith("[\"AUTH\"")) requests.keepOrigin()
             if (text.length > MAX_RELAY_MESSAGE_CHARS) {
                 Log.w(TAG, "Dropping oversized relay frame from $url (${text.length} chars)")
                 webSocket.close(1009, "Message too large")
@@ -268,9 +308,14 @@ class RelayConnection(
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val wasPending = pendingUpgrade.compareAndSet(this, null)
             val alreadyClosed = terminated.isCompleted
+            if (!alreadyClosed && dialUrl != url) {
+                val status = response?.code
+                onionUpgradeRefused = refusedOnionUpgrade(status)
+                rejectOnion(transient = !onionUpgradeRefused)
+            }
             if (!alreadyClosed) Log.w(TAG, "Failure on $url: ${t.message}")
             // A callback after local termination adds no new evidence about the destination.
-            capabilitiesStore?.recordSocketOutcome(
+            if (dialUrl == url) capabilitiesStore?.recordSocketOutcome(
                 url, webSocket, t, response, trackTorHandshake = wasPending && !alreadyClosed,
             )
             _state.value = RelayState.FAILED
@@ -279,6 +324,8 @@ class RelayConnection(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            // An orderly close ends this session. It says nothing about the advertisement.
+            if (!terminated.isCompleted && dialUrl != url && code !in 1000..1001) rejectOnion(transient = true)
             Log.w(TAG, "WS closed by remote: url=$url code=$code reason='$reason' (was state=${_state.value})")
             _state.value = RelayState.DISCONNECTED
             connected.set(false)

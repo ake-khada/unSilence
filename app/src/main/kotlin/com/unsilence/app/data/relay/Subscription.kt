@@ -243,7 +243,7 @@ class Subscription @Inject constructor(
                     handleRelayEose(subId, url, RelayCompletionReason.Skipped)
                     continue
                 }
-                if (!transport.sendToRelay(url, req)) {
+                if (!sendRead(url, req, replayable)) {
                     failedUrls.add(url)
                 } else if (!replayable) {
                     catchUpRequestCount.incrementAndGet()
@@ -270,7 +270,7 @@ class Subscription @Inject constructor(
                         if (relayCapabilitiesStore.shouldSkipRequest(url, requestClass)) {
                             iter.remove()
                             handleRelayEose(subId, url, RelayCompletionReason.Skipped)
-                        } else if (transport.sendToRelay(url, req)) {
+                        } else if (sendRead(url, req, replayable)) {
                             iter.remove()
                         }
                     }
@@ -352,7 +352,7 @@ class Subscription @Inject constructor(
             state.isPaused = false
             for (url in state.urls) {
                 if (!relayCapabilitiesStore.shouldSkipRequest(url, state.requestClass)) {
-                    if (transport.sendToRelay(url, replayPayload(subId, state, url))) trafficMetrics.replayReqAccepted()
+                    if (sendRead(url, replayPayload(subId, state, url), state.replayable)) trafficMetrics.replayReqAccepted()
                 } else {
                     handleRelayEose(subId, url, RelayCompletionReason.Skipped)
                 }
@@ -410,7 +410,7 @@ class Subscription @Inject constructor(
             state.eosedRelays.remove(normalized)
             state.closedRelays.remove(normalized)
             state.pages.remove(normalized)
-            if (transport.sendToRelay(normalized, replayPayload(subId, state, normalized))) {
+            if (sendRead(normalized, replayPayload(subId, state, normalized), state.replayable)) {
                 trafficMetrics.replayReqAccepted()
                 startRelayEoseWatchdog(subId, normalized)
                 count++
@@ -456,6 +456,17 @@ class Subscription @Inject constructor(
     }
 
     /** Resolve only an actual replay attempt; initial dispatch and retries keep reqPayload. */
+    private fun handoffState(url: String, subId: String) = subs[subId]?.takeIf {
+        it.replayable && !it.isPaused && url in it.urls
+    }
+
+    override fun ownsReplayableRead(url: String, subId: String) = handoffState(url, subId) != null
+
+    override fun readForHandoff(url: String, subId: String): String? {
+        val state = handoffState(url, subId) ?: return null
+        return if (url in state.eosedRelays) replayPayload(subId, state, url) else state.reqPayload
+    }
+
     private fun replayPayload(subId: String, state: SubState, url: String): String {
         val provider = state.replayFilterProvider ?: return state.reqPayload
         return try {
@@ -607,6 +618,9 @@ class Subscription @Inject constructor(
             add(JsonPrimitive(subId))
             add(filter.toWireJsonObject())
         }.toString()
+
+    private fun sendRead(url: String, req: String, replayable: Boolean): Boolean =
+        if (replayable && transport is RelayLiveReadTransport) transport.sendLiveRead(url, req) else transport.sendToRelay(url, req)
 
     private fun buildCloseJson(subId: String): String =
         buildJsonArray {

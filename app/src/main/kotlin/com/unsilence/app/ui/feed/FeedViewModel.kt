@@ -133,24 +133,15 @@ sealed class FeedType {
     data object Global    : FeedType()
     data object Following : FeedType()
     data class  RelaySet(val dTag: String, val name: String) : FeedType()
-    class SingleRelay private constructor(val url: String, val label: String) : FeedType() {
-        val displayLabel: String get() = label
+    class SingleRelay private constructor(val url: String) : FeedType() {
+        val displayLabel = url.removePrefix("wss://").removePrefix("ws://").removeSuffix("/")
 
-        override fun equals(other: Any?): Boolean =
-            other is SingleRelay && url == other.url && label == other.label
-
-        override fun hashCode(): Int = 31 * url.hashCode() + label.hashCode()
-
-        override fun toString(): String = "SingleRelay(url=$url, label=$label)"
+        override fun equals(other: Any?) = other is SingleRelay && url == other.url
+        override fun hashCode() = url.hashCode()
+        override fun toString() = "SingleRelay(url=$url)"
 
         companion object {
-            // Single choke point: every SingleRelay url is canonicalized (normalizeRelayEndpoint strips
-            // the trailing slash + scheme). Without this, a favorited relay (MES-normalized, no
-            // slash) and the same relay from Browse (wss://nos.lol/) compare unequal — breaking
-            // source selection and transient-browse dedup. Normalize once,
-            // here, not in scattered comparisons.
-            operator fun invoke(url: String, label: String): SingleRelay =
-                SingleRelay(normalizeRelayEndpoint(url) ?: url, label)
+            fun from(url: String): SingleRelay = SingleRelay(normalizeRelayEndpoint(url) ?: url)
         }
     }
 }
@@ -664,15 +655,14 @@ class FeedViewModel @Inject constructor(
                 .map { favs ->
                     favs.mapNotNull { it.url }
                         .filterNot(::isLegacyPopularRelay)
-                        .map { url -> FeedType.SingleRelay(url, feedRelayLabel(url)) }
+                        .map(FeedType.SingleRelay::from)
                 }
                 // Eagerly (see userSetsFlow): never lapse, so the end-of-restore config-signal
                 // bump isn't lost during cold-start.
                 .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
         } ?: MutableStateFlow(emptyList())
 
-    private fun feedRelayLabel(url: String): String =
-        url.removePrefix("wss://").removePrefix("ws://").removeSuffix("/")
+    internal fun readingViaOnion(url: String) = relayPool.readingViaOnion(url)
 
     // -- Carousel navigation ---------------------------------------------------
 

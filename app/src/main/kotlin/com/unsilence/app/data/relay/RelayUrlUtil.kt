@@ -24,7 +24,7 @@ fun normalizeRelayUrl(raw: String): String? = normalizeRelayUrl(raw, allowOnion 
 internal fun normalizeRelayEndpoint(raw: String): String? = normalizeRelayUrl(raw, allowOnion = true)
 
 // 35 bytes encoded as base32, ending in the v3 version byte. Arti verifies the checksum.
-private val V3_ONION_HOST = Regex("[a-z2-7]{54}[aiqy]d\\.onion", RegexOption.IGNORE_CASE)
+internal val V3_ONION_HOST = Regex("[a-z2-7]{54}[aiqy]d\\.onion", RegexOption.IGNORE_CASE)
 
 internal fun isOnionRelay(url: String): Boolean =
     url.contains("onion", ignoreCase = true) && runCatching { URI(url).host?.isOnion() == true }.getOrDefault(false)

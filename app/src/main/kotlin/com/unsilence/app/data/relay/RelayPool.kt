@@ -51,6 +51,8 @@ import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.TransportClients
 import com.unsilence.app.data.memory.MAX_FUTURE_DRIFT_SECONDS
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.memory.PaginatedFetchResult
@@ -462,6 +464,8 @@ internal fun canMaterializeEmptyContactList(
  *  Consulted by the pool sweep to avoid force-closing connections with
  *  live subscriptions. Implemented by [Subscription]. */
 interface ActiveSubsSource {
+    fun ownsReplayableRead(url: String, subId: String): Boolean = false
+    fun readForHandoff(url: String, subId: String): String? = null
     fun activeRelayUrls(): Set<String>
     fun activeSubIds(): Set<String>
 
@@ -488,7 +492,7 @@ class RelayPool @Inject constructor(
     private val activeSubsSource: dagger.Lazy<ActiveSubsSource>,
     private val networkMonitor: NetworkMonitor,
     private val nip11Fetcher: Nip11Fetcher,
-) : RelayTransport, ReconnectSource {
+) : RelayTransport, RelayLiveReadTransport, ReconnectSource {
     // WebSocket consume loops MUST not be starved by snapshot restore or
     // other heavy IO. limitedParallelism(8) reserves dedicated threads for
     // inbound message processing.
@@ -497,8 +501,99 @@ class RelayPool @Inject constructor(
     private val socketLifecycleLock = Any()
     private val connectionRegistry = RelayConnectionRegistry(
         lifecycleLock = socketLifecycleLock,
-        createConnection = relayConnectionFactory::create,
+        createConnection = ::newPooledConnection,
     )
+    private val onionReads: RelayOnionReads = RelayOnionReads(
+        socketLifecycleLock, scope, { raw, conn -> processor.parseAndVerify(raw, conn) != null },
+        ::trialAllowed, relayCapabilitiesStore.onionDiscovery,
+        isSelected = { it == activeSingleRelayFeedUrl },
+        canTryVerified = ::canPrepareSelectedHandoff,
+        hasOutstandingReads = ::hasOutstandingFiniteReads,
+        resumeQueued = { url -> connections[url]?.let(::flushRelayQueue) },
+        promote = ::promoteSelectedOnion,
+    )
+
+    private fun onionEligible(url: String): Boolean =
+        url in integralRelayUrls || url == activeSingleRelayFeedUrl
+
+    private fun trialAllowed(origin: RelayConnection, alias: String): Boolean =
+        connections[origin.url] === origin && !socketTransportSuspended.get() &&
+            origin.url !in blockedUrls && alias !in blockedUrls &&
+            relayCapabilitiesStore.torContentFor(origin.routedSocket) != null
+
+    private fun hasOutstandingFiniteReads(origin: RelayConnection): Boolean =
+        (relayOneShotCount[origin.url]?.get() ?: 0) > 0 || origin.requests.hasPendingCount()
+
+    // These two pool-owned streams already restore themselves on a new socket. Capture
+    // ownership before locking request admission, since inbox dispatch acquires both locks.
+    private fun restoredOnConnect(origin: RelayConnection): (String) -> Boolean {
+        val ownsInbox = notificationInbox.owns(origin.url, origin)
+        val ownsMutes = liveMuteSubReq != null && origin.url in liveMuteSubRelays
+        return { id -> (id == "own-notif-live" && ownsInbox) || (id == "own-mute-live" && ownsMutes) }
+    }
+
+    private fun replayMuteSubscription(conn: RelayConnection) {
+        if (conn.url in liveMuteSubRelays) liveMuteSubReq?.let { conn.send(it) }
+    }
+
+    private fun canPrepareSelectedHandoff(origin: RelayConnection): Boolean {
+        val url = origin.url
+        val restored = restoredOnConnect(origin)
+        return url == activeSingleRelayFeedUrl && url !in authInFlight && !pendingChallenges.containsKey(url) &&
+            origin.requests.canReplayAll(waitForCount = true) { id ->
+                restored(id) || activeSubsSource.get().ownsReplayableRead(url, id) || relayOneShotOwners[RelayOneShotOwnerKey(id, url)] === origin
+            }
+    }
+
+    private fun promoteSelectedOnion(origin: RelayConnection, onion: RelayConnection): Boolean {
+        val url = origin.url
+        if (url != activeSingleRelayFeedUrl || url in authInFlight || pendingChallenges.containsKey(url) ||
+            (relayOneShotCount[url]?.get() ?: 0) > 0 || !trialAllowed(origin, onion.dialUrl) || !onion.exactTorUpgrade
+        ) return false
+        if (!connectionRegistry.promote(origin, onion, restoredOnConnect(origin)) { activeSubsSource.get().readForHandoff(origin.url, it) }) return false
+        idRequestBackoff.forgetOwner(origin)
+        relayQueueWakes.remove(url)?.job?.cancel()
+        replayMuteSubscription(onion)
+        scope.launch { listenForEvents(onion) }
+        flushRelayQueue(onion)
+        return true
+    }
+
+    private fun preferVerifiedOnion(origin: RelayConnection): Boolean {
+        val url = origin.url
+        if (origin.dialUrl != url || !origin.isConnected || !onionEligible(url) ||
+            !origin.requests.canRetire() || (relayOneShotCount[url]?.get() ?: 0) > 0 ||
+            !relayReqQueue[url].isNullOrEmpty() || url in authInFlight || pendingChallenges.containsKey(url)
+        ) return false
+        val alias = relayCapabilitiesStore.onionDiscovery.verified(url) ?: return false
+        return origin.selectedDial?.mayStartNewProof(alias) != false && trialAllowed(origin, alias)
+    }
+
+    private fun newPooledConnection(url: String): RelayConnection {
+        if (onionEligible(url)) {
+            val clients = relayCapabilitiesStore.readyTorContent()
+            val alias = clients?.let { relayCapabilitiesStore.onionDiscovery.verified(url) }
+            if (alias != null && alias !in blockedUrls) {
+                if (url == activeSingleRelayFeedUrl) return relayConnectionFactory.selected(url, alias, clients, scope) {
+                    activeSingleRelayFeedUrl == url && clients.lane?.activeRoute == NetworkRoute.Tor &&
+                        !socketTransportSuspended.get() && url !in blockedUrls && alias !in blockedUrls
+                }
+                return relayConnectionFactory.onion(url, alias, clients)
+            }
+        }
+        return relayConnectionFactory.create(url).also { conn ->
+            if (onionEligible(url)) conn.onFirstRead = { first ->
+                relayCapabilitiesStore.torContentFor(first.routedSocket)?.let { discoverOnion(url, it) }
+            }
+        }
+    }
+
+    private fun discoverOnion(url: String, clients: TransportClients, learned: ((String) -> Unit)? = null): String? =
+        relayCapabilitiesStore.onionDiscovery.endpoint(url, clients.onionDiscovery, learned, eligible = { onionEligible(url) }) {
+            clients.lane?.activeRoute == NetworkRoute.Tor && !socketTransportSuspended.get() &&
+                url !in blockedUrls
+        }
+
     private val connections get() = connectionRegistry.connections
     private val socketTransportSuspended = AtomicBoolean(false)
 
@@ -545,6 +640,20 @@ class RelayPool @Inject constructor(
      * funneling concern doesn't apply.
      */
     @Volatile var activeSingleRelayFeedUrl: String? = null
+        set(value) {
+            synchronized(socketLifecycleLock) {
+                val previous = field
+                if (previous == value) return
+                field = value
+                if (previous != null) {
+                    onionReads.cancel(previous)
+                    val old = connections[previous]
+                    if (old?.selectedDial != null) {
+                        if (old.state.value == RelayState.CONNECTING) old.close() else old.selectedDial.leaveSelection()
+                    }
+                }
+            }
+        }
 
     @Volatile private var activeFeedRelayHintsSnapshot: List<String> = emptyList()
 
@@ -620,7 +729,10 @@ class RelayPool @Inject constructor(
             relayQueueWakes.clear()
             pooled = connections.values.toList()
             ephemeral = activeEphemeralConnections.toList()
-            pooled.forEach { it.close() }
+            pooled.forEach {
+                onionReads.cancel(it.url)
+                it.close()
+            }
             ephemeral.forEach { it.close() }
         }
         Log.d(TAG, "Background socket suspend: pooled=${pooled.size} ephemeral=${ephemeral.size}")
@@ -905,6 +1017,7 @@ class RelayPool @Inject constructor(
 
     /** One-shot state is owned by the current WebSocket instance, never by a URL forever. */
     private fun resetConnectionScopedState(url: String) {
+        onionReads.cancel(url)
         relayQueueWakes.remove(url)?.job?.cancel()
         resetRelayOneShotOwners(url, relayOneShotOwners)
         resetRelayOneShotBookkeeping(url, relayOneShotCount, relayReqQueue)
@@ -932,6 +1045,7 @@ class RelayPool @Inject constructor(
         canCreateNew = {
             bypassPoolCap || ensurePoolSlot(forceEvict)
         },
+        preferReplacement = ::preferVerifiedOnion,
         beforeInstall = { installedUrl, replaced ->
             // Applies to both first install and replacement. If any stale
             // URL-scoped state survived an older removal path, it cannot leak
@@ -1077,7 +1191,7 @@ class RelayPool @Inject constructor(
             val isPrefetch = req.contains("\"prefetch-")
             val effectiveCap = if (isPrefetch) MAX_CONCURRENT_REQS_PER_RELAY - 2 else MAX_CONCURRENT_REQS_PER_RELAY
             // Queue when at sub cap OR rate-limited (don't drop — flush will retry later)
-            if (relayReqQueue[current.url]?.isNotEmpty() == true ||
+            if (onionReads.holdsNewOneShots(current) || relayReqQueue[current.url]?.isNotEmpty() == true ||
                 count.get() >= effectiveCap || !canSendToRelay(current.url)
             ) {
                 val queue = relayReqQueue.computeIfAbsent(current.url) { java.util.concurrent.ConcurrentLinkedQueue() }
@@ -1155,6 +1269,11 @@ class RelayPool @Inject constructor(
     private fun flushRelayQueue(conn: RelayConnection) {
         synchronized(socketLifecycleLock) {
             if (connections[conn.url] !== conn || socketTransportSuspended.get()) return@synchronized
+            onionReads.reconsider(conn)
+            if (onionReads.holdsNewOneShots(conn)) {
+                if (!hasOutstandingFiniteReads(conn)) onionReads.drained(conn)
+                return@synchronized
+            }
             val count = relayOneShotCount[conn.url] ?: return@synchronized
             val queue = relayReqQueue[conn.url] ?: return@synchronized
             val nowNanos = System.nanoTime()
@@ -1478,6 +1597,11 @@ class RelayPool @Inject constructor(
                 }
             }
         }
+    }
+
+    internal fun readingViaOnion(url: String): Flow<Boolean> {
+        val normalized = normalizeRelayEndpoint(url) ?: return kotlinx.coroutines.flow.flowOf(false)
+        return connectionRegistry.readingViaOnion(normalized)
     }
 
     val connectionStates: Flow<Map<String, RelayState>> get() = connectionRegistry.connectionStates
@@ -2052,7 +2176,14 @@ class RelayPool @Inject constructor(
      * blocked relays with a proper WebSocket close handshake.
      */
     fun onBlockedRelaysChanged(newBlockedUrls: Set<String>) {
-        blockedUrls = newBlockedUrls
+        synchronized(socketLifecycleLock) {
+            blockedUrls = newBlockedUrls
+            onionReads.blocked(newBlockedUrls)
+            for (conn in connections.values) {
+                conn.selectedDial?.blocked(newBlockedUrls)
+                if (conn.dialUrl != conn.url && conn.dialUrl in newBlockedUrls) conn.close()
+            }
+        }
         for (url in newBlockedUrls) {
             removePooledConnection(url, clearPurposes = true)?.let { conn ->
                 conn.close()
@@ -2109,6 +2240,11 @@ class RelayPool @Inject constructor(
                 // For non-EVENT, EventProcessor fires taps then returns early.
                 // For EVENT, it also handles dedup + MES routing.
                 if (connections[conn.url] !== conn) return@consumeEach
+                if (conn.dialUrl != conn.url && requiresOriginAuth(raw)) {
+                    conn.rejectOnion()
+                    conn.close()
+                    return@consumeEach
+                }
                 if (!processor.process(raw, conn)) return@consumeEach
                 if (raw.startsWith("[\"EOSE\"")) {
                     val eoseSubId = extractEoseSubId(raw)
@@ -2242,6 +2378,7 @@ class RelayPool @Inject constructor(
                             releaseOneShotForRelay(closedSubId, conn.url, conn)
                             recordOneShotRelayCoverage(closedSubId, conn.url, OneShotOutcome.CLOSED)
                         }
+                        onionReads.ownerFinished(conn)
                     } catch (e: Exception) {
                         Log.w(TAG, "Failed to parse CLOSED message: ${e.message}")
                     }
@@ -2484,14 +2621,13 @@ class RelayPool @Inject constructor(
                 return@withContext null
             }
             val subId = "count-${System.nanoTime()}"
+            val conn = connections[relayUrl] ?: return@withContext null
             try {
                 val countRequest = buildJsonArray {
                     add(JsonPrimitive("COUNT"))
                     add(JsonPrimitive(subId))
                     add(filter)
                 }.toString()
-
-                val conn = connections[relayUrl] ?: return@withContext null
 
                 val deferred = CompletableDeferred<Nip45CountResult?>()
                 countCallbacks[subId] = deferred
@@ -2505,6 +2641,11 @@ class RelayPool @Inject constructor(
                 null
             } finally {
                 countCallbacks.remove(subId)
+                synchronized(socketLifecycleLock) {
+                    conn.requests.finishCount(subId)
+                    onionReads.reconsider(conn)
+                    if (onionReads.holdsNewOneShots(conn)) flushRelayQueue(conn)
+                }
             }
         }
 
@@ -3223,7 +3364,7 @@ class RelayPool @Inject constructor(
      * When another client (Amethyst, etc.) publishes an updated mute list, the
      * relay pushes it to us in real time via this subscription.
      */
-    fun subscribeOwnMuteList(pubkeyHex: String) {
+    fun subscribeOwnMuteList(pubkeyHex: String): Unit = synchronized(socketLifecycleLock) {
         val writeRelayUrls = memoryEventStore.get().writeRelaysFor(pubkeyHex)
             .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { connections.containsKey(it) }
@@ -3245,7 +3386,7 @@ class RelayPool @Inject constructor(
     }
 
     /** Close the persistent own-mute-list subscription (teardown). */
-    fun closeLiveMuteSub() {
+    fun closeLiveMuteSub(): Unit = synchronized(socketLifecycleLock) {
         val urls = liveMuteSubRelays.toList()
         liveMuteSubReq = null
         liveMuteSubRelays.clear()
@@ -3481,6 +3622,7 @@ class RelayPool @Inject constructor(
                     add(JsonPrimitive("CLOSE"))
                     add(JsonPrimitive(subId))
                 }.toString())
+                onionReads.ownerFinished(conn)
             }
 
             totalEvents += pageCount
@@ -4808,6 +4950,7 @@ class RelayPool @Inject constructor(
             if (conn.isConnected) {
                 conn.send(closeProfile)
                 conn.send(closeNotes)
+                onionReads.ownerFinished(conn)
                 relayCount++
             }
         }
@@ -5859,9 +6002,7 @@ class RelayPool @Inject constructor(
                         reconnectAttempts[url] = (attempt + 1).coerceAtMost(8)
                         _onRelayReconnected.tryEmit(url)
                         // Resend persistent own-mute-live subscription if this relay carries it
-                        if (url in liveMuteSubRelays) {
-                            liveMuteSubReq?.let { conn.send(it) }
-                        }
+                        replayMuteSubscription(conn)
                         // The pooled listener restores notifications from current inbox membership.
                         scope.launch { listenForEvents(conn) }
                         scope.launch {
@@ -6057,6 +6198,7 @@ class RelayPool @Inject constructor(
 
             if (arr.size == 4 && arr[1].jsonPrimitive.isString && !arr[2].jsonPrimitive.isString && arr[3].jsonPrimitive.isString) {
                 conn.recordPublishReply(eventId, success)
+                onionReads.ownerFinished(conn)
             }
 
             // Notify publish tracker if registered
@@ -6102,10 +6244,64 @@ class RelayPool @Inject constructor(
     )
     override val onRelayReconnected: SharedFlow<String> = _onRelayReconnected.asSharedFlow()
 
+    private fun trySelectedOnion(origin: RelayConnection, alias: String, msg: String, contract: RelayRequestAdmission.Request) {
+        val url = origin.url
+        val clients = relayCapabilitiesStore.torContentFor(origin.routedSocket) ?: return
+        if (!onionEligible(url) || !origin.requests.isCurrent(contract)) return
+        onionReads.start(origin, alias, msg) {
+            val dial = origin.selectedDial
+            if (dial == null || dial.mayStartNewProof(alias)) relayConnectionFactory.onion(url, alias, clients, trial = true)
+            else dial.takeOnion()?.let { relayConnectionFactory.trial(url, alias, it) }
+        }
+    }
+
+    override fun sendLiveRead(url: String, msg: String): Boolean {
+        if (!onionEligible(url) || !msg.startsWith("[\"REQ\"")) return sendToRelay(url, msg)
+        val origin = connections[url] ?: return false
+        if (socketTransportSuspended.get() || url in blockedUrls) return false
+        if (isOnionRelay(origin.dialUrl)) {
+            val sent = origin.send(msg, liveRead = true)
+            val dial = origin.selectedDial
+            if (sent && dial != null) {
+                val id = extractSubscriptionIdFromRaw(msg) ?: return sent
+                val contract = origin.requests.request(id) ?: return sent
+                dial.whenPublicOpens {
+                    synchronized(socketLifecycleLock) {
+                        relayCapabilitiesStore.onionDiscovery.verified(url)?.let { trySelectedOnion(origin, it, msg, contract) }
+                    }
+                }
+            }
+            return sent
+        }
+        val clients = relayCapabilitiesStore.torContentFor(origin.routedSocket) ?: return sendToRelay(url, msg)
+        return synchronized(socketLifecycleLock) {
+            if (socketTransportSuspended.get() || url in blockedUrls) return@synchronized false
+            if (connections[url] !== origin) return@synchronized connections[url]?.send(msg, liveRead = true) == true
+            val selected = url == activeSingleRelayFeedUrl
+            if (!selected && relayCapabilitiesStore.onionDiscovery.verified(url) != null) return@synchronized origin.send(msg)
+            var admitted: RelayRequestAdmission.Request? = null
+            val alias = discoverOnion(url, clients) { learned ->
+                synchronized(socketLifecycleLock) { admitted?.let { trySelectedOnion(origin, learned, msg, it) } }
+            }
+            val sent = origin.send(msg)
+            if (sent) {
+                admitted = extractSubscriptionIdFromRaw(msg)?.let(origin.requests::request)
+                if (alias != null) admitted?.let { trySelectedOnion(origin, alias, msg, it) }
+            }
+            sent
+        }
+    }
+
     /** Send a message to a specific relay by URL. Returns false if the connection doesn't exist. */
     override fun sendToRelay(url: String, msg: String): Boolean {
         if (socketTransportSuspended.get()) return false
         val normalized = normalizeRelayEndpoint(url) ?: return false
+        if (msg.startsWith("[\"CLOSE\"")) synchronized(socketLifecycleLock) {
+            val id = extractSubscriptionIdFromRaw(msg)
+            if (id != null) onionReads.cancel(normalized, id)
+            val conn = connections[normalized] ?: return false
+            return conn.send(msg).also { onionReads.reconsider(conn) }
+        }
         return connections[normalized]?.send(msg) == true
     }
 
@@ -6139,6 +6335,7 @@ class RelayPool @Inject constructor(
             relayListRefreshJob = null
             relayListRefresh.clear()
             val pooled = connectionRegistry.clear()
+            pooled.forEach { onionReads.cancel(it.url) }
             val ephemeral = ArrayList(activeEphemeralConnections)
             pendingReconnect.clear()
             reconnecting.clear()

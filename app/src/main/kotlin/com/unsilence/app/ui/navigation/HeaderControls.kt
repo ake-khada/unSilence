@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.navigation
 
+import androidx.compose.ui.res.painterResource
+import com.unsilence.app.R
 import com.unsilence.app.ui.theme.AppColors
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.Background
@@ -138,6 +140,7 @@ internal fun FeedSourcePill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     lens: GlobalFeedLens? = null,
+    onion: Boolean? = null,
     expanded: Boolean = false,
     motionEnabled: Boolean = false,
 ) {
@@ -155,7 +158,11 @@ internal fun FeedSourcePill(
     )
     HeaderControl(
         description = "Feed source",
-        selection = lens?.let { "$label, ${globalLensDescription(it)}" } ?: label,
+        selection = when {
+            onion == true -> "$label, Onion service"
+            lens != null -> "$label, ${globalLensDescription(lens)}"
+            else -> label
+        },
         actionLabel = "Choose feed or relay",
         onClick = onClick,
         modifier = modifier,
@@ -169,6 +176,7 @@ internal fun FeedSourcePill(
                 null -> null
             },
             accent = shieldColor,
+            onion = onion,
             maxLines = 2,
             expanded = expanded,
             motionEnabled = motionEnabled,
@@ -313,6 +321,7 @@ private fun HeaderContents(
     expanded: Boolean = false,
     motionEnabled: Boolean = false,
     fillWidth: Boolean = false,
+    onion: Boolean? = null,
 ) {
     Layout(
         modifier = modifier,
@@ -321,11 +330,17 @@ private fun HeaderContents(
                 horizontalArrangement = Arrangement.spacedBy(Spacing.micro),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (leadingIcon != null) {
-                    // Shield path x=4..20 in a 24-unit viewport; reserve only ink width.
-                    Box(Modifier.size(width = (17f * 2f / 3f).dp, height = 17.dp), contentAlignment = Alignment.Center) {
-                        Icon(leadingIcon, contentDescription = null, tint = accent ?: TextSecondary,
-                            modifier = Modifier.requiredSize(17.dp))
+                if (leadingIcon != null || onion != null) {
+                    // Both glyphs occupy x=4..20 of the viewport. Keep the name steady as the route changes.
+                    val size = Sizing.actionIcon * 0.85f
+                    Box(Modifier.size(width = size * (2f / 3f), height = size), contentAlignment = Alignment.Center) {
+                        if (leadingIcon != null) {
+                            Icon(leadingIcon, contentDescription = null, tint = accent ?: TextSecondary,
+                                modifier = Modifier.requiredSize(size))
+                        } else if (onion == true) {
+                            Icon(painterResource(R.drawable.ic_relay_onion), contentDescription = null,
+                                tint = TextSecondary, modifier = Modifier.requiredSize(size))
+                        }
                     }
                 }
                 Text(

@@ -23,6 +23,19 @@ class RelayRouteHistoryTest {
         assertEquals("Untested through Tor", history.snapshot().status(url))
     }
 
+    @Test fun changingReadPathWithinTheSameMinuteUpdatesTheDetail() {
+        var time = 0L
+        val history = RelayRouteHistory(NetworkRoute.Tor) { time }
+        val exit = history.record(url, publish = false)
+        time++
+        val onion = history.record(url, publish = false, viaOnion = true)
+        assertTrue(exit != onion && history.snapshot().entries.getValue(url).readViaOnion)
+        assertEquals(onion, history.record(url, publish = true))
+        time++
+        assertTrue(onion != history.record(url, publish = false))
+        assertEquals(RelayActivity(2L, 1L), history.snapshot().entries[url])
+    }
+
     @Test fun activeRelaysSurviveBoundedEviction() {
         var now = 0L
         val history = RelayRouteHistory(NetworkRoute.Direct) { now }

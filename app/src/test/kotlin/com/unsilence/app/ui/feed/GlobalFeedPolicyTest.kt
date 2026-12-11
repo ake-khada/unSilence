@@ -86,7 +86,7 @@ class GlobalFeedPolicyTest {
         assertEquals(FeedPolicyMode.NONE, feedPolicyMode(FeedType.Following, GlobalFeedLens.TRUSTED))
         assertEquals(
             FeedPolicyMode.HEURISTICS,
-            feedPolicyMode(FeedType.SingleRelay("wss://nos.lol", "nos.lol"), GlobalFeedLens.RAW),
+            feedPolicyMode(FeedType.SingleRelay.from("wss://nos.lol"), GlobalFeedLens.RAW),
         )
         assertEquals(
             FeedPolicyMode.HEURISTICS,
@@ -159,10 +159,10 @@ class GlobalFeedPolicyTest {
     fun `legacy Popular selection restores to Global without affecting relay browse`() {
         assertSame(
             FeedType.Global,
-            restoreFeedTypeOrGlobal(FeedType.SingleRelay("wss://antiprimal.net/hot/", "Popular")),
+            restoreFeedTypeOrGlobal(FeedType.SingleRelay.from("wss://antiprimal.net/hot/")),
         )
 
-        val browse = FeedType.SingleRelay("wss://nos.lol", "nos.lol")
+        val browse = FeedType.SingleRelay.from("wss://nos.lol")
         assertEquals(browse, restoreFeedTypeOrGlobal(browse))
     }
 

@@ -111,7 +111,7 @@ fun RelayDetailScreen(
     onDismiss: () -> Unit,
     navigationOwnsBack: Boolean = false,
     onOpenProfile: (pubkeyHex: String) -> Unit = {},
-    onBrowse: (url: String, label: String) -> Unit = { _, _ -> },
+    onBrowse: (url: String) -> Unit = {},
     viewModel: RelayManagementViewModel = hiltViewModel(
         key = "relay-management-${LocalAppSessionKey.current}",
     ),
@@ -140,7 +140,6 @@ fun RelayDetailScreen(
     val isBlocked = blockedRelays.any { normalizeRelayEndpoint(it) == norm }
     var showBlockConfirm by remember { mutableStateOf(false) }
     var showRemoveConfirm by remember { mutableStateOf(false) }
-    val label = entry?.name?.takeIf { it.isNotBlank() } ?: relayHost(relayUrl)
 
     Box(modifier = Modifier.fillMaxSize().background(Background)) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -190,11 +189,11 @@ fun RelayDetailScreen(
             }
 
             RelayDetailFooter(
-                relayLabel = label,
+                relayLabel = relayHost(norm),
                 memberConfig = memberConfig,
                 isFavorite = isFavorite,
                 isBlocked = isBlocked,
-                onBrowse = { onBrowse(relayUrl, label) },
+                onBrowse = { onBrowse(norm) },
                 onAdd = { viewModel.addReadWriteRelay(relayUrl) },
                 onSetMarker = { m -> memberConfig?.let { viewModel.setRelayMarker(it, m) } },
                 onRemoveMember = { showRemoveConfirm = true },
@@ -281,7 +280,7 @@ internal fun ReachabilityRow(url: String, activity: RelayActivitySnapshot, entry
     ) {
         Text(activity.status(url, entry?.reachability), color = color, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
         if (activity.route == NetworkRoute.Tor) {
-            val path = if (isOnionRelay(url)) "Onion service" else "Tor exit to the public address"
+            val path = if (result?.readViaOnion == true || isOnionRelay(url)) "Onion service" else "Tor exit to the public address"
             Text(path, color = TextSecondary, style = AppTextStyles.footnote)
         }
         if (entry?.monitorPubkeys?.isNotEmpty() == true) {

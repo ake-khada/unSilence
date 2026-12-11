@@ -6,11 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FeedSavedStateTest {
+    @Test fun `discovery and favorites restore the same endpoint and visible name`() {
+        val discovery = SavedFeedSource("relay", "wss://relay.example:7443/news/", "Example Relay").restore()
+        val favorite = SavedFeedSource("relay", "wss://relay.example:7443/news", "relay.example:7443/news").restore()
+        assertEquals(favorite, discovery)
+        assertEquals("relay.example:7443/news", (discovery as FeedType.SingleRelay).displayLabel)
+    }
+
     @Test fun `all feed sources survive activity recreation`() {
         val sources = listOf(
             FeedType.Following, FeedType.Global,
             FeedType.RelaySet("friends", "Friends"),
-            FeedType.SingleRelay("wss://nos.lol/", "My relay"),
+            FeedType.SingleRelay.from("wss://nos.lol/"),
         )
         sources.forEach { source ->
             val saved = SavedFeedSession("owner", source.savedSource())

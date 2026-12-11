@@ -1,6 +1,10 @@
 package com.unsilence.app.ui.navigation
 
 import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.network.transport.RoutePhase
+import androidx.compose.runtime.key
+import androidx.lifecycle.Lifecycle
 import com.unsilence.app.ui.settings.ConnectionSettingsScreen
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.OnAccent
@@ -256,8 +260,8 @@ internal fun AppNavigation(
     val feedViewModel: FeedViewModel = hiltViewModel(key = "feed-$sessionKey")
     // Browse a relay's feed (§05 detail footer): make it active WITHOUT pinning it.
     // The source pill names this transient relay until the user switches away.
-    val onBrowseRelayFeed: (String, String) -> Unit = { url, lbl ->
-        feedViewModel.setFeedType(FeedType.SingleRelay(url, lbl))
+    val onBrowseRelayFeed: (String) -> Unit = { url ->
+        feedViewModel.setFeedType(FeedType.SingleRelay.from(url))
         navigator.popToTabs()
         selectedTab = 0
     }
@@ -520,8 +524,19 @@ internal fun AppNavigation(
                                 minimumScore = notifications.wotScoreFilter.collectAsStateWithLifecycle().value?.takeIf { it.enabled }?.minimum,
                             )
                         } else {
+                            val singleRelay = feedType as? FeedType.SingleRelay
+                            val onion = singleRelay?.let { source ->
+                                topBarShown && selectedTab == 0 && key(source.url, sessionKey) {
+                                    val route by routes.state.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.RESUMED)
+                                    route.route == NetworkRoute.Tor && route.phase == RoutePhase.Ready && key(route.generation) {
+                                        remember(source.url, feedViewModel) { feedViewModel.readingViaOnion(source.url) }
+                                            .collectAsStateWithLifecycle(false, minActiveState = Lifecycle.State.RESUMED).value
+                                    }
+                                }
+                            }
                             UnifiedFeedHeader(
                                 feedType = feedType,
+                                onion = onion,
                                 lens = globalFeedLens,
                                 filter = currentFilter,
                                 pullFraction = pullRefreshFraction,
@@ -915,6 +930,7 @@ internal fun AppNavigation(
 @Composable
 private fun UnifiedFeedHeader(
     feedType: FeedType,
+    onion: Boolean?,
     lens: GlobalFeedLens,
     filter: FeedFilter,
     pullFraction: State<Float>,
@@ -958,6 +974,7 @@ private fun UnifiedFeedHeader(
                 label = elements.sourceLabel,
                 onClick = onSourceClick,
                 lens = elements.lens,
+                onion = onion,
                 expanded = sourceExpanded,
                 motionEnabled = motionEnabled,
             )

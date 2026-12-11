@@ -133,6 +133,12 @@ internal class NetworkRouteOwner(
         return traffic.lane.clients(tor, cache).also { traffic.clients = it }
     }
 
+    @Synchronized fun readyTorContent(): TransportClients? =
+        if (session.content.lane.activeRoute == NetworkRoute.Tor) clients(false) else null
+
+    @Synchronized fun torContentFor(lane: RouteLane?): TransportClients? =
+        if (lane === session.content.lane && lane.activeRoute == NetworkRoute.Tor) clients(false) else null
+
     @Synchronized fun historyFor(lane: RouteLane?): RelayRouteHistory? {
         if (lane !== session.content.lane || lane.activeRoute == null) return null
         return history.value
