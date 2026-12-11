@@ -35,8 +35,8 @@ internal fun oneShotRelayTargets(
     activeSingleRelayFeedUrl: String?,
     includeActiveFeedRelay: Boolean,
 ): List<String> {
-    val activeFeedRelay = activeSingleRelayFeedUrl?.let(::normalizeRelayUrl)
-    return normalizedRelayTargets(relayUrls).filter { relayUrl ->
+    val activeFeedRelay = activeSingleRelayFeedUrl?.let(::normalizeRelayEndpoint)
+    return relayUrls.mapNotNull(::normalizeRelayEndpoint).distinct().filter { relayUrl ->
         includeActiveFeedRelay || relayUrl != activeFeedRelay
     }
 }

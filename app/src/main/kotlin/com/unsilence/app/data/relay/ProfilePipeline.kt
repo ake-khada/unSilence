@@ -618,7 +618,7 @@ class ProfilePipeline @Inject constructor(
         // A hydration batch uses one snapshot of each author's current write relays.
         val writeRelays = linkedSetOf<String>()
         for (author in refAuthorPubkeys) {
-            memoryEventStore.lookupWriteRelaysFor(author).mapNotNullTo(writeRelays, ::normalizeRelayUrl)
+            memoryEventStore.lookupWriteRelaysFor(author).mapNotNullTo(writeRelays, ::normalizeRelayEndpoint)
         }
         if (writeRelays.isEmpty()) return emptyMap()
 

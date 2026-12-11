@@ -92,7 +92,7 @@ class OutboxRelayResolver @Inject constructor(
         val relayCoverage = HashMap<String, MutableSet<String>>()
         for (author in sortedAuthors) {
             val authorRelays = metadata.writeRelaysFor(author)
-                .mapNotNull { normalizeRelayUrl(it) }
+                .mapNotNull { normalizeRelayEndpoint(it) }
                 .filter { it !in blockedRelays }
                 .distinct()
                 .sortedWith(relayQuality)
@@ -104,7 +104,7 @@ class OutboxRelayResolver @Inject constructor(
 
         // Fallback URLs can also be declared writes; keep one request per URL.
         val baseUrlSet = fallbackRelays
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in blockedRelays }
             .distinct()
             .toSet()
@@ -146,7 +146,7 @@ class OutboxRelayResolver @Inject constructor(
 
         val subRequests = mutableListOf<SubRequest>()
 
-        val healthy = healthyRelayUrls.mapNotNull(::normalizeRelayUrl).toSet()
+        val healthy = healthyRelayUrls.mapNotNull(::normalizeRelayEndpoint).toSet()
         val covered = (selectedWriteRelays + baseUrlSet)
             .asSequence()
             .filter { it in healthy }
@@ -211,10 +211,10 @@ class OutboxRelayResolver @Inject constructor(
         blockedRelays: Set<String>,
     ): FollowingHistoryRouting {
         val writes = authors.sorted().associateWith { author ->
-            metadata.writeRelaysFor(author).mapNotNull(::normalizeRelayUrl).distinct().sorted()
+            metadata.writeRelaysFor(author).mapNotNull(::normalizeRelayEndpoint).distinct().sorted()
         }
-        val liveUrls = liveRequests.flatMap { it.urls }.mapNotNull(::normalizeRelayUrl).toSet()
-        val blocked = blockedRelays.mapNotNull(::normalizeRelayUrl).toSet()
+        val liveUrls = liveRequests.flatMap { it.urls }.mapNotNull(::normalizeRelayEndpoint).toSet()
+        val blocked = blockedRelays.mapNotNull(::normalizeRelayEndpoint).toSet()
         val quality = relayLatencyOrder()
         val candidates = writes.mapNotNull { (author, urls) ->
             if (urls.any { it in liveUrls }) null else {
@@ -237,7 +237,7 @@ class OutboxRelayResolver @Inject constructor(
         config: Config,
     ): List<SubRequest> {
         val urls = (readRelays.takeIf { it.isNotEmpty() } ?: fallbackRelays)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in blockedRelays }
         if (urls.isEmpty()) return emptyList()
         return listOf(
@@ -260,7 +260,7 @@ class OutboxRelayResolver @Inject constructor(
         url: String,
         config: Config,
     ): List<SubRequest> {
-        val normalized = normalizeRelayUrl(url) ?: return emptyList()
+        val normalized = normalizeRelayEndpoint(url) ?: return emptyList()
         return listOf(
             SubRequest(
                 urls = listOf(normalized),
@@ -296,7 +296,7 @@ class OutboxRelayResolver @Inject constructor(
         includeAuthorInbox: Boolean = true,
     ): List<String> {
         val authorWrite = metadata.writeRelaysFor(authorPubkey)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in blockedRelays }
 
         val byQuality = relayLatencyOrder()
@@ -307,7 +307,7 @@ class OutboxRelayResolver @Inject constructor(
             .take(MAX_AUTHOR_WRITE_RELAYS_FOR_ENGAGEMENT)
 
         val rankedOwnRead = ownReadRelays
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in blockedRelays }
             .distinct()
             .sortedWith(byQuality)
@@ -315,7 +315,7 @@ class OutboxRelayResolver @Inject constructor(
 
         val authorInbox = if (includeAuthorInbox) {
             metadata.readRelaysFor(authorPubkey)
-                .mapNotNull(::normalizeRelayUrl)
+                .mapNotNull(::normalizeRelayEndpoint)
                 .filter { it !in blockedRelays }
                 .distinct()
                 .sortedWith(byQuality)
@@ -338,8 +338,8 @@ class OutboxRelayResolver @Inject constructor(
         hints: List<String>,
         blockedRelays: Set<String> = emptySet(),
     ): List<String> {
-        val blocked = blockedRelays.mapNotNull(::normalizeRelayUrl).toSet()
-        fun eligible(urls: List<String>) = urls.mapNotNull(::normalizeRelayUrl)
+        val blocked = blockedRelays.mapNotNull(::normalizeRelayEndpoint).toSet()
+        fun eligible(urls: List<String>, allowOnion: Boolean = true) = urls.mapNotNull { normalizeRelayUrl(it, allowOnion) }
             .filter { it !in blocked }.distinct()
         val quality = relayLatencyOrder()
         val authors = (listOfNotNull(rootAuthor) + relatedAuthors).distinct().take(3)
@@ -358,7 +358,7 @@ class OutboxRelayResolver @Inject constructor(
             eligible(ownReadRelays).sortedWith(quality).take(MAX_OWN_READ_RELAYS_FOR_ENGAGEMENT)
                 .ifEmpty { eligible(GLOBAL_RELAY_URLS) }
         }
-        return (selected + eligible(hints).take(MAX_SEEN_RELAY_HINTS) + compatibility.take(6)).distinct()
+        return (selected + eligible(hints, allowOnion = false).take(MAX_SEEN_RELAY_HINTS) + compatibility.take(6)).distinct()
     }
 
     /**
@@ -387,7 +387,7 @@ class OutboxRelayResolver @Inject constructor(
         val relayCoverage = HashMap<String, MutableSet<String>>()
         for (author in follows) {
             val authorRelays = metadata.writeRelaysFor(author)
-                .mapNotNull { normalizeRelayUrl(it) }
+                .mapNotNull { normalizeRelayEndpoint(it) }
                 .filter { it !in blockedRelays }
                 .distinct()
                 .take(MAX_WRITE_RELAYS_PER_AUTHOR)

@@ -1,7 +1,7 @@
 package com.unsilence.app.ui.relays
 
 import com.unsilence.app.data.memory.RelaySet
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import java.util.Locale
 
 private val MODELED_RELAY_SET_TAGS = setOf("d", "title", "description", "image", "relay")
@@ -95,4 +95,4 @@ internal fun buildRelaySetPublishPayload(
     )
 }
 
-private fun relayMemberIdentity(url: String): String = normalizeRelayUrl(url) ?: url.trim()
+private fun relayMemberIdentity(url: String): String = normalizeRelayEndpoint(url) ?: url.trim()

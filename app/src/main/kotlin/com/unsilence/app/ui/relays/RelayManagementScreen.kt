@@ -97,7 +97,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.memory.RelayHealthInfo
 import com.unsilence.app.data.memory.FavoriteEntry
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.memory.RelayConfig
 import com.unsilence.app.data.memory.RelaySet
 import com.unsilence.app.ui.common.LocalAppSessionKey
@@ -459,7 +459,6 @@ fun RelayManagementScreen(
 @Composable
 private fun AddRelayInput(placeholder: String, onAdd: (String) -> Unit) {
     var input by remember { mutableStateOf("") }
-    val hint = placeholder.substringAfter("://", placeholder)   // wss:// is a fixed prefix now
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -471,7 +470,6 @@ private fun AddRelayInput(placeholder: String, onAdd: (String) -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("wss://", color = Text4, style = AppTextStyles.caption, fontFamily = FontFamily.Monospace)
         BasicTextField(
             value         = input,
             onValueChange = { input = it },
@@ -482,7 +480,7 @@ private fun AddRelayInput(placeholder: String, onAdd: (String) -> Unit) {
                 // CenterStart + matching font/size = cursor sits on the placeholder baseline.
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (input.isEmpty()) {
-                        Text(hint, color = Text3, style = AppTextStyles.footnote, fontFamily = FontFamily.Monospace, maxLines = 1)
+                        Text(placeholder, color = Text3, style = AppTextStyles.footnote, fontFamily = FontFamily.Monospace, maxLines = 1)
                     }
                     inner()
                 }
@@ -495,7 +493,10 @@ private fun AddRelayInput(placeholder: String, onAdd: (String) -> Unit) {
                 .clip(RoundedCornerShape(8.dp))
                 .background(BrandSoft)
                 .clickable {
-                    if (input.isNotBlank()) { onAdd(input.trim()); input = "" }
+                    normalizeRelayEndpoint(input)?.let {
+                        onAdd(it)
+                        input = ""
+                    }
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -610,7 +611,7 @@ private fun DiscoverEmptyCta(onOpenDiscovery: () -> Unit) {
 
 /** Look up health info, trying both raw and normalized URL forms. */
 private fun Map<String, RelayHealthInfo>.lookup(url: String): RelayHealthInfo? =
-    this[url] ?: normalizeRelayUrl(url)?.let { this[it] }
+    this[url] ?: normalizeRelayEndpoint(url)?.let { this[it] }
 
 @Composable
 private fun SimpleRelayRow(

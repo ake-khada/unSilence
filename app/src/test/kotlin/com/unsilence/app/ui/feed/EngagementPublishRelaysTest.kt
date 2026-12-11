@@ -9,6 +9,12 @@ class EngagementPublishRelaysTest {
 
     private fun n(u: String) = normalizeRelayUrl(u)!!
 
+    @Test fun `own onion write relay receives the reaction and a foreign onion cannot add a target`() {
+        val own = "ws://" + "a".repeat(54) + "ad.onion"
+        val foreign = own.replaceFirst("aaa", "bbb")
+        assertEquals(listOf(own), engagementPublishRelays(listOf(own), listOf(foreign), emptySet()))
+    }
+
     @Test
     fun `keeps both intentional buckets without speculative tail`() {
         val r = engagementPublishRelays(

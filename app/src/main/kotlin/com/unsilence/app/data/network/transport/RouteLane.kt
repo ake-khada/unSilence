@@ -175,7 +175,9 @@ internal class RouteLane(
             .connectTimeout(if (torTimeouts) 30 else 10, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).pingInterval(25, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                awaitPath(chain.call())
+                if (awaitPath(chain.call()) == NetworkRoute.Direct && chain.request().url.host.isOnion()) {
+                    throw RouteUnavailableException("This address requires Tor")
+                }
                 try {
                     val response = chain.proceed(chain.request())
                     if (!enabled) {

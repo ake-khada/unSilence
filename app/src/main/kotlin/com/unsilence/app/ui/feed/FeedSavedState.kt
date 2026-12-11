@@ -1,6 +1,6 @@
 package com.unsilence.app.ui.feed
 
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.domain.model.FeedFilter
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -20,7 +20,7 @@ internal data class SavedFeedSource(
         "following" -> FeedType.Following
         "global" -> FeedType.Global
         "relay-set" -> FeedType.RelaySet(id, label)
-        "relay" -> normalizeRelayUrl(id)?.let { FeedType.SingleRelay(it, label) }
+        "relay" -> normalizeRelayEndpoint(id)?.let { FeedType.SingleRelay(it, label) }
         else -> null
     }?.let(::restoreFeedTypeOrGlobal)
 }

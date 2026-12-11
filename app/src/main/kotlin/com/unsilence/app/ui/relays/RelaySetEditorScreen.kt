@@ -58,7 +58,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.memory.RelaySet
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.shared.EditorImageResult
@@ -326,9 +326,9 @@ fun RelaySetEditorScreen(
                         Spacer(Modifier.width(Spacing.small))
                         IconButton(
                             onClick = {
-                                val normalized = normalizeRelayUrl(newRelayUrl)
+                                val normalized = normalizeRelayEndpoint(newRelayUrl)
                                 if (normalized != null && relayUrls.none {
-                                        normalizeRelayUrl(it) == normalized
+                                        normalizeRelayEndpoint(it) == normalized
                                     }
                                 ) {
                                     relayUrls.add(normalized)

@@ -12,8 +12,8 @@ internal fun recipientPublishRelays(
     cachedReadRelays: (String) -> List<String>,
     blocked: Set<String>,
 ): List<String> {
-    val blockedUrls = blocked.mapNotNull(::normalizeRelayUrl).toSet()
-    val targets = ownTargets.mapNotNull(::normalizeRelayUrl).filter { it !in blockedUrls }.toMutableSet()
+    val blockedUrls = blocked.mapNotNull(::normalizeRelayEndpoint).toSet()
+    val targets = ownTargets.mapNotNull(::normalizeRelayEndpoint).filter { it !in blockedUrls }.toMutableSet()
     val ownCount = targets.size
     val author = signedAuthor
     val recipients = signedTags.asSequence()

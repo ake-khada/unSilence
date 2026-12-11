@@ -6,13 +6,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.unsilence.app.data.network.transport.NetworkRoute
-import com.unsilence.app.data.network.transport.isOnion
+import com.unsilence.app.data.relay.isOnionRelay
 import com.unsilence.app.data.relay.Reachability
 import com.unsilence.app.data.relay.RelayActivitySnapshot
 import com.unsilence.app.data.relay.RelayRouteHistory
-import java.net.URI
-
-internal fun isOnionRelay(url: String): Boolean = runCatching { URI(url).host?.isOnion() == true }.getOrDefault(false)
 
 internal val NetworkRoute?.readLabel: String
     get() = if (this == NetworkRoute.Tor) "Read through Tor" else "Read directly"

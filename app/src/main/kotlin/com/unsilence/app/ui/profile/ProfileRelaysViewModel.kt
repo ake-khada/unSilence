@@ -6,7 +6,7 @@ import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.ProfileRelayFacts
 import com.unsilence.app.data.relay.ProfilePipeline
 import com.unsilence.app.data.relay.Nip11Fetcher
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.relayIdentityPrefetchUrls
 import com.unsilence.app.data.relay.shouldRefreshRelayIdentity
 import com.unsilence.app.ui.shared.resolveRelayIconUrls
@@ -89,7 +89,7 @@ class ProfileRelaysViewModel @Inject constructor(
 
     /** Hydrate bounded list prefetches and any rows Compose reaches beyond that cap. */
     fun requestVisibleRelayIdentity(url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         val fetchedAt = memoryEventStore.getRelayIdentity(normalized)?.fetchedAt
         if (!shouldRefreshRelayIdentity(fetchedAt, System.currentTimeMillis())) return
         if (!identityFetchesInFlight.add(normalized)) return

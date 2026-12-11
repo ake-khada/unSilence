@@ -49,7 +49,7 @@ import com.unsilence.app.data.relay.TimelineMerge
 import com.unsilence.app.data.relay.TimelineRef
 import com.unsilence.app.data.relay.TimelineService
 import com.unsilence.app.data.relay.WotHydrationCoalescer
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.wotLookupSnapshot
 import com.unsilence.app.data.relay.wotSubjectsForFeedRows
 import com.unsilence.app.data.model.ReportType
@@ -144,13 +144,13 @@ sealed class FeedType {
         override fun toString(): String = "SingleRelay(url=$url, label=$label)"
 
         companion object {
-            // Single choke point: every SingleRelay url is canonicalized (normalizeRelayUrl strips
+            // Single choke point: every SingleRelay url is canonicalized (normalizeRelayEndpoint strips
             // the trailing slash + scheme). Without this, a favorited relay (MES-normalized, no
             // slash) and the same relay from Browse (wss://nos.lol/) compare unequal — breaking
             // source selection and transient-browse dedup. Normalize once,
             // here, not in scattered comparisons.
             operator fun invoke(url: String, label: String): SingleRelay =
-                SingleRelay(normalizeRelayUrl(url) ?: url, label)
+                SingleRelay(normalizeRelayEndpoint(url) ?: url, label)
         }
     }
 }
@@ -819,7 +819,7 @@ class FeedViewModel @Inject constructor(
         lastFeedType = key.type
 
         // Manage FEED_SUB tag: remove from previous, add to new.
-        val newSingleRelayUrl = (key.type as? FeedType.SingleRelay)?.url?.let { normalizeRelayUrl(it) }
+        val newSingleRelayUrl = (key.type as? FeedType.SingleRelay)?.url?.let { normalizeRelayEndpoint(it) }
         val prev = feedSubPersistentUrl
         if (prev != null && prev != newSingleRelayUrl) {
             relayPool.removePurpose(prev, ConnectionPurpose.FEED_SUB)
@@ -1150,7 +1150,7 @@ class FeedViewModel @Inject constructor(
             relayPool.relayAuthUnavailable.collect { unavailableUrl ->
                 val current = _feedType.value
                 if (current is FeedType.SingleRelay &&
-                    normalizeRelayUrl(current.url) == normalizeRelayUrl(unavailableUrl)) {
+                    normalizeRelayEndpoint(current.url) == normalizeRelayEndpoint(unavailableUrl)) {
                     _authUnavailableRelay.value = unavailableUrl
                 }
             }
@@ -1325,7 +1325,7 @@ class FeedViewModel @Inject constructor(
                 is FeedType.RelaySet -> {
                     val urls = keyManager.getPublicKeyHex()
                         ?.let { memoryEventStore.getSetMembers(it, type.dTag) }.orEmpty()
-                        .mapNotNull(::normalizeRelayUrl).toSet()
+                        .mapNotNull(::normalizeRelayEndpoint).toSet()
                     if (urls.isEmpty()) return emptyList()
                     FeedQuery(kinds = kinds, relayUrls = urls)
                 }
@@ -1359,7 +1359,7 @@ class FeedViewModel @Inject constructor(
                 val members = keyManager.getPublicKeyHex()
                     ?.let { memoryEventStore.getSetMembers(it, type.dTag) }
                     ?: emptySet()
-                val urls = members.mapNotNull { normalizeRelayUrl(it) }
+                val urls = members.mapNotNull { normalizeRelayEndpoint(it) }
                 if (urls.isEmpty()) emptyList()
                 else {
                     urls.flatMap { memoryEventStore.eventsByRelay(it, kinds, 100) }
@@ -1428,7 +1428,7 @@ class FeedViewModel @Inject constructor(
                 val members = ownPubkey
                     ?.let { memoryEventStore.getSetMembers(it, type.dTag) }
                     ?: emptySet()
-                val setUrls = members.mapNotNull { normalizeRelayUrl(it) }
+                val setUrls = members.mapNotNull { normalizeRelayEndpoint(it) }
                     .filter { it !in blockedRelays }
                     .ifEmpty { readRelays.ifEmpty { GLOBAL_RELAY_URLS } }
                 outboxResolver.resolveGlobal(
@@ -1446,7 +1446,7 @@ class FeedViewModel @Inject constructor(
         is FeedType.RelaySet -> keyManager.getPublicKeyHex()
             ?.let { memoryEventStore.getSetMembers(it, type.dTag) }
             .orEmpty()
-            .mapNotNull(::normalizeRelayUrl)
+            .mapNotNull(::normalizeRelayEndpoint)
         is FeedType.Following,
         is FeedType.Global,
         -> emptyList()

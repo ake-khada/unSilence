@@ -424,7 +424,7 @@ class TimelineService @Inject constructor(
         // The subScope is owned by the TimelineHandle; close() cancels it.
         val subScope = CoroutineScope(SupervisorJob() + subscribeDispatcher)
         val catchUps = subRequests.map { request ->
-            val normalized = request.copy(urls = request.urls.mapNotNull(::normalizeRelayUrl).distinct())
+            val normalized = request.copy(urls = request.urls.mapNotNull(::normalizeRelayEndpoint).distinct())
             val key = generateTimelineKey(request.urls, request.filter)
             perSubKeys.add(key)
             CatchUpSession(key, normalized, subScope, seedHead) { history ->
@@ -986,7 +986,7 @@ class TimelineService @Inject constructor(
                 Log.w(TAG, "timeline key mismatch persisted=${key.take(8)} recomputed=${recomputed.take(8)} — skipping")
                 continue
             }
-            val urls = timeline.urls.mapNotNull(::normalizeRelayUrl).distinct()
+            val urls = timeline.urls.mapNotNull(::normalizeRelayEndpoint).distinct()
             val coverage = if (timeline.coverage.keys.all { it in urls }) timeline.coverage else emptyMap()
             putTimeline(recomputed, timeline.copy(urls = urls, coverage = coverage))
         }
@@ -1024,7 +1024,7 @@ class TimelineService @Inject constructor(
     }
 
     internal fun generateTimelineKey(urls: List<String>, filter: NostrFilter): String {
-        val payload = urls.mapNotNull(::normalizeRelayUrl).distinct().sorted().joinToString(",") + "|" + filter.toJsonObject().toString()
+        val payload = urls.mapNotNull(::normalizeRelayEndpoint).distinct().sorted().joinToString(",") + "|" + filter.toJsonObject().toString()
         return sha256(payload).take(16)
     }
 

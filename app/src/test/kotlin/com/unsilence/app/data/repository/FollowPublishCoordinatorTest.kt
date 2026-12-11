@@ -9,6 +9,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FollowPublishCoordinatorTest {
+    @Test fun `a matched OK from the only onion target confirms a list update`() = runTest {
+        val relay = "ws://" + "a".repeat(54) + "ad.onion"
+        lateinit var reply: (String, Boolean, String) -> Unit
+        assertTrue(awaitRelayAcceptance(setOf(relay), 1_000L,
+            register = { reply = it }, unregister = {},
+            dispatch = { reply("$relay/", true, "saved") },
+        ))
+    }
+
     @Test fun `stale Follow intent keeps already-followed target without signing`() = runTest {
         val original = FollowsSnapshot(setOf(TARGET, "alice"), createdAt = 10L)
         val harness = Harness(original)

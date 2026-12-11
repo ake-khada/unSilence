@@ -43,7 +43,7 @@ import com.unsilence.app.data.relay.GLOBAL_RELAY_URLS
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.WotHydrationCoalescer
 import com.unsilence.app.data.relay.recipientPublishRelays
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.sortMentionsByWotRank
 import com.unsilence.app.data.relay.toEventJson
 import com.unsilence.app.data.relay.wotLookupSnapshot
@@ -1403,7 +1403,7 @@ class ComposeViewModel @Inject constructor(
     private fun pollResponseRelays(): List<String> {
         val ownPk = pubkeyHex.orEmpty()
         return memoryEventStore.writeRelaysFor(ownPk)
-            .mapNotNull { com.unsilence.app.data.relay.normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .distinct()
             .take(6)
             .ifEmpty { com.unsilence.app.data.relay.GLOBAL_RELAY_URLS.take(6) }
@@ -1462,7 +1462,7 @@ class ComposeViewModel @Inject constructor(
         val relayListSettled = initGate.relaysReady
         val publishRelays = resolveComposePublishRelays(
             configuredWriteRelays = memoryEventStore.writeRelaysFor(ownPk)
-                .mapNotNull(::normalizeRelayUrl),
+                .mapNotNull(::normalizeRelayEndpoint),
             relayListSettled = relayListSettled,
             fallbackRelays = GLOBAL_RELAY_URLS,
             signedAuthor = ownPk,

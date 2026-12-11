@@ -35,7 +35,7 @@ internal fun configuredAuthRelayUrls(
         ownReadRelayUrls,
         ownWriteRelayUrls,
         ownSearchRelayUrls,
-    ).flatten().mapNotNull(::normalizeRelayUrl).forEach(::add)
+    ).flatten().mapNotNull(::normalizeRelayEndpoint).forEach(::add)
 }
 
 /**

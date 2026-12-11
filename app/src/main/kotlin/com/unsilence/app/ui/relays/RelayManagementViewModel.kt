@@ -21,7 +21,8 @@ import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.relay.RelayCapabilitiesStore
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.RelayPreferencesStore
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.isOnionRelay
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.toEventJson
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -71,7 +72,7 @@ class RelayManagementViewModel @Inject internal constructor(
 
     /** §05 detail page: device NIP-11 overlay + live RTT + reachability for one relay. */
     suspend fun loadRelayDetail(url: String): RelayDirectoryEntry? {
-        val key = normalizeRelayUrl(url) ?: return null
+        val key = normalizeRelayEndpoint(url) ?: return null
         if (relayHistory.value.route != NetworkRoute.Tor && isOnionRelay(key)) {
             return relayDirectory.value[key]?.copy(ourRttMs = null) ?: RelayDirectoryEntry(key)
         }
@@ -153,7 +154,7 @@ class RelayManagementViewModel @Inject internal constructor(
     // ── Kind 10002: Read/Write relays ─────────────────────────────────────────
 
     fun addReadWriteRelay(url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         val pk = ownerPubkey ?: return
         pendingEdits.launch(Dispatchers.IO) {
             relayCapabilitiesStore.clearCooldownForRelay(normalized)
@@ -197,7 +198,7 @@ class RelayManagementViewModel @Inject internal constructor(
     // ── Kind 10006: Blocked relays ────────────────────────────────────────────
 
     fun addBlockedRelay(url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         val pk = ownerPubkey ?: return
         pendingEdits.launch(Dispatchers.IO) {
             memoryEventStore.addBlockedRelay(pk, normalized)
@@ -218,7 +219,7 @@ class RelayManagementViewModel @Inject internal constructor(
     // ── Kind 10007: Search relays ─────────────────────────────────────────────
 
     fun addSearchRelay(url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         val pk = ownerPubkey ?: return
         pendingEdits.launch(Dispatchers.IO) {
             relayCapabilitiesStore.clearCooldownForRelay(normalized)
@@ -238,7 +239,7 @@ class RelayManagementViewModel @Inject internal constructor(
     // ── Kind 10012: Favorite relays ────────────────────────────────────────────
 
     fun addFavoriteRelay(url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         val pk = ownerPubkey ?: return
         pendingEdits.launch(Dispatchers.IO) {
             relayCapabilitiesStore.clearCooldownForRelay(normalized)
@@ -274,7 +275,7 @@ class RelayManagementViewModel @Inject internal constructor(
     // ── Kind 99: Indexer relays (local-only, never published) ───────────────
 
     fun addIndexerRelay(url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         pendingEdits.launch(Dispatchers.IO) {
             relayCapabilitiesStore.clearCooldownForRelay(normalized)
             relayPreferencesStore.addIndexerUrl(normalized)
@@ -354,7 +355,7 @@ class RelayManagementViewModel @Inject internal constructor(
     }
 
     fun addRelayToSet(dTag: String, url: String) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         val pk = ownerPubkey ?: return
         pendingEdits.launch(Dispatchers.IO) {
             memoryEventStore.addRelayToSet(pk, dTag, normalized)

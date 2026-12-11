@@ -132,7 +132,7 @@ import com.unsilence.app.ui.common.rememberAvatarAnimationTransform
 import com.unsilence.app.ui.common.rememberPowerSaveMode
 import com.unsilence.app.data.memory.RelaySet
 import com.unsilence.app.data.memory.RelayHealthInfo
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.GraphLanding
 import com.unsilence.app.domain.model.FeedFilter
 import com.unsilence.app.ui.compose.ComposeScreen
@@ -1222,7 +1222,7 @@ private fun FeedSelectorSheet(
                 SectionLabel("Favorites")
                 for (relay in visiblePinned) {
                     val selected = isSelected(relay)
-                    val latencyMs = (relayHealth[relay.url] ?: normalizeRelayUrl(relay.url)?.let { relayHealth[it] })?.ping
+                    val latencyMs = (relayHealth[relay.url] ?: normalizeRelayEndpoint(relay.url)?.let { relayHealth[it] })?.ping
                     FavoriteFeedSelectorRow(
                         label = relay.displayLabel,
                         selected = selected,

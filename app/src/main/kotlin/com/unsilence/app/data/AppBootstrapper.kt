@@ -30,7 +30,7 @@ import com.unsilence.app.data.relay.RelayTapMessage
 import com.unsilence.app.data.relay.TrendingClient
 import com.unsilence.app.data.relay.WotProviderSource
 import com.unsilence.app.data.relay.canMaterializeEmptyContactList
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.shouldSkipBootstrapWotFetch
 import com.unsilence.app.data.relay.wotProviderDescriptorFromPrefs
 import com.unsilence.app.data.relay.refreshFollowScores
@@ -363,7 +363,7 @@ class AppBootstrapper @Inject constructor(
         // Phase 3 replaces this with the full read/write/search/indexer union.
         relayPool.setIntegralRelays(indexerUrls)
         for (rawUrl in indexerUrls) {
-            normalizeRelayUrl(rawUrl)?.let { relayPool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
+            normalizeRelayEndpoint(rawUrl)?.let { relayPool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
         }
 
         // Register/connect pooled indexers before restore can trigger requests,
@@ -418,7 +418,7 @@ class AppBootstrapper @Inject constructor(
             restoreSnapshot = restoreSnapshot,
             prepareDiscovery = {
                 coldFallbackUrls.forEach { rawUrl ->
-                    normalizeRelayUrl(rawUrl)?.let { relayPool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
+                    normalizeRelayEndpoint(rawUrl)?.let { relayPool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
                 }
                 relayPool.connect(coldFallbackUrls)
             },
@@ -457,14 +457,14 @@ class AppBootstrapper @Inject constructor(
             .take(8)
         val globalUrls = readRelays.ifEmpty { GLOBAL_RELAY_URLS }
         coldFallbackUrls
-            .filterNot { candidate -> globalUrls.any { normalizeRelayUrl(it) == normalizeRelayUrl(candidate) } }
+            .filterNot { candidate -> globalUrls.any { normalizeRelayEndpoint(it) == normalizeRelayEndpoint(candidate) } }
             .forEach { candidate ->
-                normalizeRelayUrl(candidate)?.let {
+                normalizeRelayEndpoint(candidate)?.let {
                     relayPool.removePurpose(it, ConnectionPurpose.PERSISTENT)
                 }
             }
         for (url in globalUrls) {
-            normalizeRelayUrl(url)?.let { relayPool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
+            normalizeRelayEndpoint(url)?.let { relayPool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
         }
         relayPool.connectAndAwait(globalUrls, timeoutMs = 5_000)
         initGate.signalFeedConnectionsReady(initSession)
@@ -543,7 +543,7 @@ class AppBootstrapper @Inject constructor(
         // silently skipped and Amethyst-side mute updates published only to those
         // relays never reach us.
         val ownWriteUrls = memoryEventStore.writeRelaysFor(pubkeyHex)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
         if (ownWriteUrls.isNotEmpty()) {
             for (url in ownWriteUrls) {
                 relayPool.addPurpose(url, ConnectionPurpose.PERSISTENT)
@@ -644,7 +644,7 @@ class AppBootstrapper @Inject constructor(
             addAll(memoryEventStore.getFavoriteRelayConfigs(pubkeyHex).mapNotNull { it.url })
             addAll(relayPreferencesStore.indexerRelayUrlsSnapshot())
             addAll(GLOBAL_RELAY_URLS)
-        }.mapNotNull(::normalizeRelayUrl).toSet()
+        }.mapNotNull(::normalizeRelayEndpoint).toSet()
         Log.d(TAG, "Phase3: fetching relay health for ${userRelayUrls.size} configured relays")
 
         // Wire the integral relay set for half-open circuit breaker recovery.
@@ -924,7 +924,7 @@ class AppBootstrapper @Inject constructor(
     ) {
         accountMetadataRecoveryJob?.cancel()
         accountMetadataRecoveryJob = scope.launch {
-            val recoveryRelays = indexerUrls.mapNotNull(::normalizeRelayUrl).toSet()
+            val recoveryRelays = indexerUrls.mapNotNull(::normalizeRelayEndpoint).toSet()
             if (recoveryRelays.isEmpty()) return@launch
             var attempt = 0
             while (true) {
@@ -932,12 +932,12 @@ class AppBootstrapper @Inject constructor(
                 val trigger = if (timedDelay != null) {
                     withTimeoutOrNull(timedDelay) {
                         relayPool.onRelayReconnected.first { relay ->
-                            normalizeRelayUrl(relay) in recoveryRelays
+                            normalizeRelayEndpoint(relay) in recoveryRelays
                         }
                     } ?: "backoff"
                 } else {
                     relayPool.onRelayReconnected.first { relay ->
-                        normalizeRelayUrl(relay) in recoveryRelays
+                        normalizeRelayEndpoint(relay) in recoveryRelays
                     }
                 }
                 if (sessionGen.get() != myGen ||

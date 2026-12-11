@@ -61,14 +61,14 @@ internal class RelayIdRequestBackoff(
     /** Selection/dispatch denials, not a count of wire requests saved. */
     @Synchronized
     fun shouldSkip(url: String): Boolean {
-        val normalized = normalizeRelayUrl(url) ?: return false
+        val normalized = normalizeRelayEndpoint(url) ?: return false
         val blocked = failureAt(normalized, nowMs())?.until?.let { it != 0L } == true
         if (blocked) skipped++
         return blocked
     }
 
     fun shouldSkip(url: String, req: String): Boolean {
-        val normalized = normalizeRelayUrl(url) ?: return false
+        val normalized = normalizeRelayEndpoint(url) ?: return false
         // Most relays have no ID failure history. Avoid decoding their REQs at
         // preflight checks; the final send classifies once for response ownership.
         synchronized(this) {
@@ -81,7 +81,7 @@ internal class RelayIdRequestBackoff(
     fun send(owner: Any, url: String, req: String, wireSend: () -> Boolean): OneShotOutcome? {
         val subId = idLookupSubId(req)
         if (subId == null) return if (wireSend()) null else OneShotOutcome.FAILED
-        val normalized = normalizeRelayUrl(url) ?: return OneShotOutcome.SKIPPED
+        val normalized = normalizeRelayEndpoint(url) ?: return OneShotOutcome.SKIPPED
         val key = Key(owner, subId)
         synchronized(this) {
             if (shouldSkip(normalized)) return OneShotOutcome.SKIPPED

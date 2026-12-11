@@ -67,7 +67,7 @@ internal class OneShotOutcomes {
         admissionTimeoutMs: Long = timeoutMs,
         onOutcome: (relay: String, outcome: OneShotOutcome) -> Unit = { _, _ -> },
     ): Map<String, OneShotOutcome> {
-        val targets = relays.mapNotNull(::normalizeRelayUrl).toSet()
+        val targets = relays.mapNotNull(::normalizeRelayEndpoint).toSet()
         if (targets.isEmpty()) return emptyMap()
         val ticket = Ticket(targets, currentCoroutineContext()[Job])
         synchronized(this) {

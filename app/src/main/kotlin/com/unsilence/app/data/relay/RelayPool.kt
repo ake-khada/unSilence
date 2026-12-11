@@ -194,8 +194,8 @@ internal fun followRefreshRelayTargets(
     limit: Int,
 ): List<String> {
     if (limit <= 0) return emptyList()
-    val writes = writeRelayUrls.mapNotNull(::normalizeRelayUrl).distinct()
-    val indexes = indexRelayUrls.mapNotNull(::normalizeRelayUrl).distinct()
+    val writes = writeRelayUrls.mapNotNull(::normalizeRelayEndpoint).distinct()
+    val indexes = indexRelayUrls.mapNotNull(::normalizeRelayEndpoint).distinct()
     val selected = linkedSetOf<String>()
 
     writes.take(minOf(2, limit)).forEach(selected::add)
@@ -213,7 +213,7 @@ internal fun availableFollowRefreshIndexRelays(
     indexRelayUrls: Collection<String>,
     shouldSkip: (String) -> Boolean,
 ): List<String> {
-    val indexes = indexRelayUrls.mapNotNull(::normalizeRelayUrl).distinct()
+    val indexes = indexRelayUrls.mapNotNull(::normalizeRelayEndpoint).distinct()
     return indexes.filterNot(shouldSkip).ifEmpty { indexes }
 }
 
@@ -438,7 +438,7 @@ internal data class AccountMetadataFetchResult(
     ): Boolean {
         if (kind in receivedKinds) return false
         val admittedEose = eoseRelays.intersect(queriedRelays)
-        val authoritative = authoritativeRelays.mapNotNull(::normalizeRelayUrl).toSet()
+        val authoritative = authoritativeRelays.mapNotNull(::normalizeRelayEndpoint).toSet()
         return if (authoritative.isNotEmpty()) {
             admittedEose.containsAll(authoritative)
         } else {
@@ -521,7 +521,7 @@ class RelayPool @Inject constructor(
     @Volatile private var integralRelayUrls: Set<String> = emptySet()
 
     fun setIntegralRelays(urls: Collection<String>) {
-        integralRelayUrls = urls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        integralRelayUrls = urls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
     }
 
     /** Update the coverage-ranked outbox allowlist. Ephemeral connections to relays
@@ -580,7 +580,7 @@ class RelayPool @Inject constructor(
      */
     private fun connectIfTransportActive(connection: RelayConnection): Boolean =
         synchronized(socketLifecycleLock) {
-            if (socketTransportSuspended.get()) {
+            if (socketTransportSuspended.get() || relayCapabilitiesStore.requiresTor(connection.url)) {
                 false
             } else {
                 connection.connect()
@@ -589,6 +589,7 @@ class RelayPool @Inject constructor(
         }
 
     private suspend fun connectTrackedEphemeral(connection: RelayConnection): Boolean {
+        if (relayCapabilitiesStore.requiresTor(connection.url)) return false
         ephemeralSemaphore.acquire()
         activeEphemeralConnections.add(connection)
         if (connectIfTransportActive(connection)) return true
@@ -927,7 +928,7 @@ class RelayPool @Inject constructor(
         resetAuth: Boolean = false,
     ): RelayConnectionClaim? = connectionRegistry.acquire(
         url = url,
-        transportAllowed = { !socketTransportSuspended.get() },
+        transportAllowed = { !socketTransportSuspended.get() && !relayCapabilitiesStore.requiresTor(url) },
         canCreateNew = {
             bypassPoolCap || ensurePoolSlot(forceEvict)
         },
@@ -984,12 +985,12 @@ class RelayPool @Inject constructor(
     }
 
     override fun isRateLimited(url: String): Boolean {
-        val normalized = normalizeRelayUrl(url) ?: return false
+        val normalized = normalizeRelayEndpoint(url) ?: return false
         return !isRelayOutOfCooldown(normalized)
     }
 
     override fun rateLimitRemainingMs(url: String): Long {
-        val normalized = normalizeRelayUrl(url) ?: return 0L
+        val normalized = normalizeRelayEndpoint(url) ?: return 0L
         val until = rateLimiters[normalized]?.cooldownUntil?.get() ?: return 0L
         val now = relayRateLimitNowMs()
         return if (until > now) until - now else 0L
@@ -1115,7 +1116,7 @@ class RelayPool @Inject constructor(
     ) {
         // Belt-and-suspenders: callers normalize, but guard here so a malformed URL
         // never reaches openEphemeral → RelayConnection.connect → okhttp crash.
-        val clean = normalizeRelayUrl(url) ?: run {
+        val clean = normalizeRelayEndpoint(url) ?: run {
             Log.w(TAG, "sendOneShotPooledOrEphemeral: skipping invalid relay url: ${url.take(80)}")
             return
         }
@@ -1418,6 +1419,7 @@ class RelayPool @Inject constructor(
                 }
                 // Drain deferred reconnects. Spread with jitter to avoid spiking the resolver.
                 if (pendingReconnect.isNotEmpty()) {
+                    pendingReconnect.removeAll(relayCapabilitiesStore::requiresTor)
                     if (!relayCapabilitiesStore.isNetworkDown) {
                         // Recovered — drain everything.
                         // DNS-dead state is cleared by the networkChanged collector (H18.4b);
@@ -1449,7 +1451,7 @@ class RelayPool @Inject constructor(
                                 val ready = connectAndAwait(listOf(url), timeoutMs = 3_000)
                                 if (ready > 0) {
                                     Log.w(TAG, "DNS-degraded probe connected: $url — latch cleared via heal path")
-                                } else {
+                                } else if (!relayCapabilitiesStore.requiresTor(url)) {
                                     pendingReconnect.add(url)  // still unreachable — requeue for next sweep
                                 }
                             }
@@ -1519,7 +1521,7 @@ class RelayPool @Inject constructor(
      */
     /** True when a relay has been marked auth-unavailable this session. */
     override fun isAuthUnavailable(url: String): Boolean =
-        normalizeRelayUrl(url)?.let { it in authUnavailableRelays } ?: false
+        normalizeRelayEndpoint(url)?.let { it in authUnavailableRelays } ?: false
 
     /** Clear transient caches. Called on logout. */
     fun clearCaches() {
@@ -1545,7 +1547,7 @@ class RelayPool @Inject constructor(
         if (socketTransportSuspended.get()) return 0
         val newConns = mutableListOf<RelayConnection>()
         for (rawUrl in relayUrls) {
-            val url = normalizeRelayUrl(rawUrl) ?: continue
+            val url = normalizeRelayEndpoint(rawUrl) ?: continue
             if (url in blockedUrls) {
                 Log.d(TAG, "Blocked relay — skipping $url")
                 continue
@@ -1574,8 +1576,8 @@ class RelayPool @Inject constructor(
             // connect() (non-suspending) creates connection entries that may still
             // be handshaking. Return early only if at least one is ready; otherwise
             // poll just like we do for newly-created connections.
-            val existingConns = relayUrls.mapNotNull { normalizeRelayUrl(it) }
-                .filter { it !in blockedUrls }
+            val existingConns = relayUrls.mapNotNull { normalizeRelayEndpoint(it) }
+                .filter { it !in blockedUrls && !relayCapabilitiesStore.requiresTor(it) }
                 .mapNotNull { connections[it] }
             if (existingConns.isEmpty()) return 0
             val alreadyReady = existingConns.count { it.isConnected }
@@ -1649,8 +1651,8 @@ class RelayPool @Inject constructor(
             }
             return emptySet()
         }
-        val activeFeedRelay = activeSingleRelayFeedUrl?.let(::normalizeRelayUrl)
-        val bypassRelays = capabilityBypassRelays.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        val activeFeedRelay = activeSingleRelayFeedUrl?.let(::normalizeRelayEndpoint)
+        val bypassRelays = capabilityBypassRelays.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         val logBypass = bypassRelays.isNotEmpty()
         val onlyIdLookups = reqs.isNotEmpty() && reqs.all { idLookupSubId(it) != null }
         val normalized = oneShotRelayTargets(
@@ -1673,7 +1675,7 @@ class RelayPool @Inject constructor(
             subIds.forEach { subId -> oneShotEoseCallbacks[subId]?.complete(Unit) }
             if (!includeActiveFeedRelay &&
                 activeFeedRelay != null &&
-                urls.any { normalizeRelayUrl(it) == activeFeedRelay }
+                urls.any { normalizeRelayEndpoint(it) == activeFeedRelay }
             ) {
                 Log.d(TAG, "one-shot skipped: only feedRelay in target set")
             }
@@ -1800,7 +1802,7 @@ class RelayPool @Inject constructor(
     /** One bounded page, owned by the caller's Following lifecycle. No new sockets
      * outside the existing shared temporary budget, AUTH rules or admission path. */
     internal suspend fun fetchFollowingHistoryPage(url: String, filter: NostrFilter): FollowingHistoryPage {
-        val normalized = normalizeRelayUrl(url) ?: return FollowingHistoryPage()
+        val normalized = normalizeRelayEndpoint(url) ?: return FollowingHistoryPage()
         if (socketTransportSuspended.get()) return FollowingHistoryPage(deferred = true)
         if (normalized in blockedUrls || isAuthUnavailable(normalized) || isRateLimited(normalized) ||
             relayCapabilitiesStore.shouldSkipRequest(normalized, RelayRequestClass.GENERAL)
@@ -2061,7 +2063,7 @@ class RelayPool @Inject constructor(
 
     fun connect(relayUrls: List<String>) {
         if (socketTransportSuspended.get()) return
-        val normalizedUrls = relayUrls.mapNotNull { normalizeRelayUrl(it) }
+        val normalizedUrls = relayUrls.mapNotNull { normalizeRelayEndpoint(it) }
         for (url in normalizedUrls) {
             if (url in blockedUrls) {
                 Log.d(TAG, "Blocked relay — skipping $url")
@@ -2748,7 +2750,7 @@ class RelayPool @Inject constructor(
         kinds: Collection<Int>,
         subIdPrefix: String,
     ): AccountMetadataFetchResult {
-        val relayUrls = rawRelayUrls.mapNotNull(::normalizeRelayUrl).distinct()
+        val relayUrls = rawRelayUrls.mapNotNull(::normalizeRelayEndpoint).distinct()
         if (relayUrls.isEmpty() || kinds.isEmpty()) return AccountMetadataFetchResult()
 
         val subId = "$subIdPrefix-${System.nanoTime()}"
@@ -2868,14 +2870,14 @@ class RelayPool @Inject constructor(
     /** Fetch one profile's published relay facts without opening a live subscription. */
     suspend fun fetchProfileRelayFacts(pubkey: String): Boolean {
         val indexers = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
-            .mapNotNull(::normalizeRelayUrl)
+            .mapNotNull(::normalizeRelayEndpoint)
             .distinct()
             .take(PROFILE_RELAY_FACTS_INDEXER_LIMIT)
         // NIP-51 lists are frequently published only to the author's outbox. Keep this
         // fallback narrow; indexers remain the primary lookup path requested by the UI.
         val mes = memoryEventStore.get()
         val authorWriteRelays = mes.lookupWriteRelaysFor(pubkey)
-            .mapNotNull(::normalizeRelayUrl)
+            .mapNotNull(::normalizeRelayEndpoint)
             .filter { it !in indexers }
             .distinct()
             .take(PROFILE_RELAY_FACTS_AUTHOR_RELAY_LIMIT)
@@ -2947,7 +2949,7 @@ class RelayPool @Inject constructor(
      * replaceable events, so we only need the latest for the logged-in user.
      */
     fun fetchRelayEcosystem(pubkeyHex: String, rawIndexerRelayUrls: List<String>) {
-        val indexerRelayUrls = rawIndexerRelayUrls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        val indexerRelayUrls = rawIndexerRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         val subId = "relay-ecosystem-${System.nanoTime()}"
         _activeOneShotSubs.add(subId)
         val req = buildJsonArray {
@@ -2969,7 +2971,7 @@ class RelayPool @Inject constructor(
         // Indexers (purplepag.es etc.) focus on kind 0/3/10002 and may not store
         // kinds 10006/10007/10012/30002.
         val writeRelayUrls = memoryEventStore.get().writeRelaysFor(pubkeyHex)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in indexerRelayUrls && connections.containsKey(it) }
         val allTargets = indexerRelayUrls + writeRelayUrls
         for (url in allTargets) {
@@ -2987,7 +2989,7 @@ class RelayPool @Inject constructor(
         pubkeyHex: String,
         rawIndexerRelayUrls: List<String>,
     ): MuteListFetchResult {
-        val indexerRelayUrls = rawIndexerRelayUrls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        val indexerRelayUrls = rawIndexerRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         val subId = "mute-${System.nanoTime()}"
         val req = buildJsonArray {
             add(JsonPrimitive("REQ"))
@@ -2999,11 +3001,11 @@ class RelayPool @Inject constructor(
             })
         }.toString()
         val writeRelayUrls = memoryEventStore.get().writeRelaysFor(pubkeyHex)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in indexerRelayUrls }
             .toSet()
         val fallbackRelayUrls = if (writeRelayUrls.isEmpty()) {
-            GLOBAL_RELAY_URLS.mapNotNull(::normalizeRelayUrl).toSet()
+            GLOBAL_RELAY_URLS.mapNotNull(::normalizeRelayEndpoint).toSet()
         } else {
             emptySet()
         }
@@ -3101,7 +3103,7 @@ class RelayPool @Inject constructor(
      * Sent to indexer + connected write relays, same pattern as fetchMuteList.
      */
     fun fetchUserEmojiList(pubkeyHex: String, rawIndexerRelayUrls: List<String>) {
-        val indexerRelayUrls = rawIndexerRelayUrls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        val indexerRelayUrls = rawIndexerRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         val subId = "emoji-list-${System.nanoTime()}"
         _activeOneShotSubs.add(subId)
         val req = buildJsonArray {
@@ -3114,7 +3116,7 @@ class RelayPool @Inject constructor(
             })
         }.toString()
         val writeRelayUrls = memoryEventStore.get().writeRelaysFor(pubkeyHex)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in indexerRelayUrls && connections.containsKey(it) }
         val allTargets = indexerRelayUrls + writeRelayUrls
         for (url in allTargets) {
@@ -3144,7 +3146,7 @@ class RelayPool @Inject constructor(
                     .mapNotNull { normalizeRelayUrl(it) }
                     .filter { it !in blockedUrls }
             val writeUrls = memoryEventStore.get().writeRelaysFor(author)
-                .mapNotNull { normalizeRelayUrl(it) }
+                .mapNotNull { normalizeRelayEndpoint(it) }
                 .filter { it !in blockedUrls }
             val allTargets = (indexerUrls + writeUrls + hintUrls).distinct()
             if (allTargets.isEmpty()) continue
@@ -3223,7 +3225,7 @@ class RelayPool @Inject constructor(
      */
     fun subscribeOwnMuteList(pubkeyHex: String) {
         val writeRelayUrls = memoryEventStore.get().writeRelaysFor(pubkeyHex)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .filter { connections.containsKey(it) }
         if (writeRelayUrls.isEmpty()) return
         val req = buildJsonArray {
@@ -3527,7 +3529,7 @@ class RelayPool @Inject constructor(
         timeoutMs: Long = 30_000,
         onPage: (pageNum: Int, eventCount: Int) -> Unit = { _, _ -> },
     ): List<PaginatedFetchResult> {
-        val normalized = urls.mapNotNull { normalizeRelayUrl(it) }.distinct().filter { it !in blockedUrls }
+        val normalized = urls.mapNotNull { normalizeRelayEndpoint(it) }.distinct().filter { it !in blockedUrls }
         val eligible = normalized.filter(::canRequestPage)
         if (eligible.isEmpty()) return emptyList()
         val perRelayTimeout = (timeoutMs / normalized.size).coerceIn(minOf(10_000L, timeoutMs), timeoutMs)
@@ -3604,9 +3606,9 @@ class RelayPool @Inject constructor(
             !isRateLimited(url) && !relayCapabilitiesStore.shouldSkipRequest(url, RelayRequestClass.GENERAL)
 
         val open = healthyReadRelayUrls()
-        val readers = relayUrls.mapNotNull(::normalizeRelayUrl).distinct().filter(::eligible)
+        val readers = relayUrls.mapNotNull(::normalizeRelayEndpoint).distinct().filter(::eligible)
         val ready = readers.filter(open::contains)
-        val targets = (ready + readers + indexers.mapNotNull(::normalizeRelayUrl).filter(::eligible))
+        val targets = (ready + readers + indexers.mapNotNull(::normalizeRelayEndpoint).filter(::eligible))
             .distinct().take(FOLLOW_PACK_RELAY_LIMIT)
         val firstCount = if (ready.isEmpty()) targets.size else minOf(ready.size, 3)
         val waves = listOf(targets.take(firstCount), targets.drop(firstCount)).filter { it.isNotEmpty() }
@@ -3992,7 +3994,7 @@ class RelayPool @Inject constructor(
      *  ~30 sockets (indexers/search/monitor/warmed globals), so a "N online" badge must mean
      *  the user's own relays, not the whole pool. Reused by Settings + the relay health bar. */
     fun connectedCountOf(urls: Collection<String>): Int {
-        val normalized = urls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        val normalized = urls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         return normalized.count { connections[it]?.isConnected == true }
     }
 
@@ -4001,8 +4003,8 @@ class RelayPool @Inject constructor(
      *  NO persisted history — lean, on-demand only. Returns connect latency in ms, or null if
      *  unreachable within the timeout. */
     suspend fun measureRtt(url: String): Int? {
-        val u = normalizeRelayUrl(url) ?: return null
-        if (u in blockedUrls) return null
+        val u = normalizeRelayEndpoint(url) ?: return null
+        if (u in blockedUrls || relayCapabilitiesStore.requiresTor(u)) return null
         val conn = relayConnectionFactory.create(u)
         val start = System.nanoTime()
         return try {
@@ -4053,10 +4055,10 @@ class RelayPool @Inject constructor(
                 addAll(mes.getSearchRelayUrls(ownPk))
                 mes.getFavoriteRelayConfigs(ownPk).forEach { it.url?.let(::add) }
                 mes.getAllRelaySets(ownPk).forEach { addAll(it.members) }
-            }.mapNotNull { normalizeRelayUrl(it) } else emptyList()
+            }.mapNotNull { normalizeRelayEndpoint(it) } else emptyList()
             // Bound never evicts the user's own r/w relays.
             val ownRelays = if (ownPk != null) {
-                (mes.writeRelaysFor(ownPk) + mes.readRelaysFor(ownPk)).mapNotNull { normalizeRelayUrl(it) }.toSet()
+                (mes.writeRelaysFor(ownPk) + mes.readRelaysFor(ownPk)).mapNotNull { normalizeRelayEndpoint(it) }.toSet()
             } else emptySet()
 
             val perUrl = HashMap<String, MutableList<RelayDirectoryEntry>>()
@@ -4196,7 +4198,7 @@ class RelayPool @Inject constructor(
      * ourRttMs=null, which the detail page renders as an honest "untested/blocked" verdict.
      */
     suspend fun buildRelayDetail(url: String): RelayDirectoryEntry? {
-        val u = normalizeRelayUrl(url) ?: return null
+        val u = normalizeRelayEndpoint(url) ?: return null
         val mes = memoryEventStore.get()
         val base = relayDirectory[u]
             ?: RelayDirectoryEntry(url = u, popularity = computeDirectoryPopularity(mes)[u] ?: 0)
@@ -4247,7 +4249,7 @@ class RelayPool @Inject constructor(
      *  author-allowlisted (relays can return anything) before it's returned. Returns
      *  (verified events, verification-failure count). Never touches the connections map. */
     private suspend fun collectDirectory30166(transport: String): Pair<List<NostrEvent>, Int> {
-        val url = normalizeRelayUrl(transport) ?: return emptyList<NostrEvent>() to 0
+        val url = normalizeRelayEndpoint(transport) ?: return emptyList<NostrEvent>() to 0
         val collected = mutableListOf<NostrEvent>()
         var verifyFailed = 0
         val conn = relayConnectionFactory.create(url)
@@ -4335,7 +4337,7 @@ class RelayPool @Inject constructor(
         url: String,
         requestClass: RelayRequestClass = RelayRequestClass.GENERAL,
     ): RelayConnection? {
-        val normalized = normalizeRelayUrl(url) ?: return null
+        val normalized = normalizeRelayEndpoint(url) ?: return null
         if (normalized in blockedUrls ||
             relayCapabilitiesStore.shouldSkipRequest(normalized, requestClass)
         ) {
@@ -4428,7 +4430,7 @@ class RelayPool @Inject constructor(
         val hintedUrls = openedProfileRelays?.toSet() ?: hintGroups.keys.flatten().toSet()
         val indexerBudget = maxRelays - openedProfileRelays.orEmpty().size
         val indexerUrls = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
-            .mapNotNull(::normalizeRelayUrl)
+            .mapNotNull(::normalizeRelayEndpoint)
             .filterNot(hintedUrls::contains)
         val minTargets = minOf(indexerBudget, 3)
         val indexerTargets = indexerUrls.take(indexerBudget).let { indexers ->
@@ -4735,7 +4737,7 @@ class RelayPool @Inject constructor(
      */
     fun searchNotes(rawSearchRelayUrls: List<String>, query: String, token: Long) {
         if (query.isBlank()) return
-        val searchRelayUrls = rawSearchRelayUrls.mapNotNull { normalizeRelayUrl(it) }
+        val searchRelayUrls = rawSearchRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }
 
         val profileSubId = "search-profiles-$token"
         val notesSubId = "search-notes-$token"
@@ -4819,7 +4821,7 @@ class RelayPool @Inject constructor(
      */
     fun searchHashtag(rawSearchRelayUrls: List<String>, tag: String, token: Long) {
         if (tag.isBlank()) return
-        val searchRelayUrls = rawSearchRelayUrls.mapNotNull { normalizeRelayUrl(it) }
+        val searchRelayUrls = rawSearchRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }
 
         val notesSubId = "search-notes-$token"
         _activeOneShotSubs.add(notesSubId)
@@ -4882,7 +4884,7 @@ class RelayPool @Inject constructor(
         // skip indexers (no general timeline content) and cap fan-out at 6.
         val targets = if (relayUrls.isEmpty()) {
             val indexerUrls = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
-                .mapNotNull { normalizeRelayUrl(it) }.toSet()
+                .mapNotNull { normalizeRelayEndpoint(it) }.toSet()
             connections.values.filter { it.url !in indexerUrls }.take(6)
         } else relayUrls.mapNotNull { connections[it] }
         targets.forEach { sendOneShotToRelay(it, req) }
@@ -4933,7 +4935,7 @@ class RelayPool @Inject constructor(
         // never overlap the feed filter. The target event may live only on the feed relay
         // (bridged reposts). See fetchEventById for the same rationale.
         val indexerUrls = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
-            .mapNotNull { normalizeRelayUrl(it) }.toSet()
+            .mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         val nonIndexer = connections.values.filter {
             it.url !in indexerUrls && !relayCapabilitiesStore.shouldSkip(it.url) &&
                 !idRequestBackoff.shouldSkip(it.url)
@@ -4970,7 +4972,7 @@ class RelayPool @Inject constructor(
         relayUrls: List<String>,
         until: Long? = null,
     ) {
-        val targets = relayUrls.mapNotNull { normalizeRelayUrl(it) }
+        val targets = relayUrls.mapNotNull { normalizeRelayEndpoint(it) }
             .filter { it !in blockedUrls && !relayCapabilitiesStore.shouldSkip(it) }
             .distinct()
             .take(6)
@@ -5023,7 +5025,7 @@ class RelayPool @Inject constructor(
         bypassDedup: Boolean = false,
     ) {
         if (eventIds.isEmpty()) return
-        val normalized = normalizeRelayUrl(relayUrl) ?: return
+        val normalized = normalizeRelayEndpoint(relayUrl) ?: return
         if (normalized in blockedUrls) return
         if (relayCapabilitiesStore.shouldSkip(normalized)) return
         if (idRequestBackoff.shouldSkip(normalized)) return
@@ -5174,7 +5176,7 @@ class RelayPool @Inject constructor(
 
     private fun referenceFallbackTargets(excluded: Set<String>): List<String> {
         val indexerUrls = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
-            .mapNotNull(::normalizeRelayUrl).toSet()
+            .mapNotNull(::normalizeRelayEndpoint).toSet()
         val eligible = connections.values.filter {
             it.url !in excluded && !relayCapabilitiesStore.shouldSkip(it.url) && !idRequestBackoff.shouldSkip(it.url)
         }
@@ -5280,7 +5282,7 @@ class RelayPool @Inject constructor(
         val subId = "hint-batch-${System.nanoTime()}"
         _activeOneShotSubs.add(subId)
         val req = eventReferenceRequest(subId, novel)
-        val excluded = excludedRelayUrls.mapNotNull(::normalizeRelayUrl).toSet()
+        val excluded = excludedRelayUrls.mapNotNull(::normalizeRelayEndpoint).toSet()
         val targetUrls = referenceHintTargets(relayHints, excluded, capToHintBudget)
         val resolvedTargets = targetUrls.ifEmpty { referenceFallbackTargets(excluded) }
 
@@ -5394,7 +5396,7 @@ class RelayPool @Inject constructor(
         targetRelays: List<String>,
         canSend: () -> Boolean = { true },
     ): Set<String> {
-        val targets = targetRelays.mapNotNull { normalizeRelayUrl(it) }.distinct()
+        val targets = targetRelays.mapNotNull { normalizeRelayEndpoint(it) }.distinct()
         if (targets.isEmpty()) {
             Log.w(TAG, "PUBLISH dispatch: no target relays — nothing sent")
             return emptySet()
@@ -5454,7 +5456,7 @@ class RelayPool @Inject constructor(
      * Used for replaceable events (kind 0, 3, 10002) that target write + indexer relays.
      */
     fun publishToRelays(eventJson: String, rawRelayUrls: List<String>) {
-        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayUrl(it) }
+        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }
         val cmd = buildJsonArray {
             add(JsonPrimitive("EVENT"))
             add(NostrJson.parseToJsonElement(eventJson))
@@ -5494,7 +5496,7 @@ class RelayPool @Inject constructor(
     ) {
         val hintUrls = memoryEventStore.get().relayHintsForEvent(eventId)
             .mapNotNull { normalizeRelayUrl(it) }
-        val relayUrls = (rawRelayUrls.mapNotNull { normalizeRelayUrl(it) }.toSet() + hintUrls).toList()
+        val relayUrls = (rawRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.toSet() + hintUrls).toList()
         fetchThreadRequests(
             eventId, java.util.UUID.randomUUID().toString(), relayUrls, completed,
             fetch = { subId, pending, req, onEose ->
@@ -5503,7 +5505,7 @@ class RelayPool @Inject constructor(
                     includeActiveFeedRelay = replies, onEose = onEose)
             },
             onCompleted = onCompleted,
-            replyRelays = (replyRelayUrls ?: relayUrls).mapNotNull(::normalizeRelayUrl)
+            replyRelays = (replyRelayUrls ?: relayUrls).mapNotNull(::normalizeRelayEndpoint)
                 .filter { it !in blockedUrls }.distinct().take(MAX_THREAD_REPLY_RELAYS),
         )
     }
@@ -5551,7 +5553,7 @@ class RelayPool @Inject constructor(
     suspend fun fetchArticleComments(rawRelayUrls: List<String>, coord: String): Boolean {
         if (coord.isBlank()) return false
         val hintUrls = memoryEventStore.get().relayHintsForEvent(coord).mapNotNull { normalizeRelayUrl(it) }
-        val relayUrls = (rawRelayUrls.mapNotNull { normalizeRelayUrl(it) }.toSet() + hintUrls).toList()
+        val relayUrls = (rawRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.toSet() + hintUrls).toList()
         if (relayUrls.isEmpty()) return false
         val subId = "article-comments-${java.util.UUID.randomUUID()}"
         val req = buildJsonArray {
@@ -5589,7 +5591,7 @@ class RelayPool @Inject constructor(
         dTag: String,
     ) {
         if (author.isBlank()) return
-        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayUrl(it) }.distinct()
+        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.distinct()
         if (relayUrls.isEmpty()) return
         val subId = "address-${System.currentTimeMillis()}"
         val req = buildJsonArray {
@@ -5625,7 +5627,7 @@ class RelayPool @Inject constructor(
      */
     suspend fun fetchCommentReplies(rawRelayUrls: List<String>, parentIds: List<String>): Boolean {
         if (parentIds.isEmpty()) return false
-        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayUrl(it) }.distinct()
+        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.distinct()
         if (relayUrls.isEmpty()) return false
         val subId = "comment-replies-${java.util.UUID.randomUUID()}"
         val req = buildJsonArray {
@@ -5647,7 +5649,7 @@ class RelayPool @Inject constructor(
      */
     suspend fun fetchCommentParents(rawRelayUrls: List<String>, parentIds: List<String>): Boolean {
         if (parentIds.isEmpty()) return false
-        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayUrl(it) }.distinct()
+        val relayUrls = rawRelayUrls.mapNotNull { normalizeRelayEndpoint(it) }.distinct()
         if (relayUrls.isEmpty()) return false
         val subId = "comment-parents-${java.util.UUID.randomUUID()}"
         val req = buildCommentParentsReq(subId, parentIds)
@@ -5701,7 +5703,7 @@ class RelayPool @Inject constructor(
 
         val reqs = listOf(postsReq, longformReq, engagementReq)
         val targetUrls = if (relayUrls.isNotEmpty()) {
-            relayUrls.mapNotNull { normalizeRelayUrl(it) }
+            relayUrls.mapNotNull { normalizeRelayEndpoint(it) }
         } else {
             connections.keys.toList()
         }
@@ -5730,7 +5732,7 @@ class RelayPool @Inject constructor(
             })
         }.toString()
         val targetUrls = if (relayUrls.isNotEmpty()) {
-            relayUrls.mapNotNull { normalizeRelayUrl(it) }
+            relayUrls.mapNotNull { normalizeRelayEndpoint(it) }
         } else {
             connections.keys.toList()
         }
@@ -5746,6 +5748,7 @@ class RelayPool @Inject constructor(
     fun reconnectAll() {
         if (socketTransportSuspended.get()) return
         val dropped = connectionRegistry.reconnectUrls(pendingReconnect)
+            .filterNot(relayCapabilitiesStore::requiresTor)
             .sortedBy { url -> reconnectPriority(connectionPurposes[url].orEmpty()) }
         for ((index, url) in dropped.withIndex()) {
             scope.launch {
@@ -5765,6 +5768,7 @@ class RelayPool @Inject constructor(
      * Late cleanup must not release a newer attempt's ticket or retire its socket.
      */
     private fun reconnectWithBackoff(url: String, attempt: Int = reconnectAttempts[url] ?: 0) {
+        if (relayCapabilitiesStore.requiresTor(url)) return
         if (socketTransportSuspended.get()) {
             pendingReconnect.add(url)
             return
@@ -5798,6 +5802,7 @@ class RelayPool @Inject constructor(
                     delay(delayMs)
                 }
 
+                if (relayCapabilitiesStore.requiresTor(url)) return@launch
                 if (socketTransportSuspended.get()) {
                     pendingReconnect.add(url)
                     return@launch
@@ -5836,11 +5841,11 @@ class RelayPool @Inject constructor(
                 }
                 retry = connectionRegistry.completeReconnect(
                     connection = claim.connection,
-                    transportAllowed = { !socketTransportSuspended.get() },
+                    transportAllowed = { !socketTransportSuspended.get() && !relayCapabilitiesStore.requiresTor(url) },
                     onRetired = { retiredUrl ->
                         // The socket leaves the registry before retry backoff. Keep
                         // its URL discoverable if onStop/onStart lands in that gap.
-                        if (attempt < 8) pendingReconnect.add(retiredUrl)
+                        if (attempt < 8 && !relayCapabilitiesStore.requiresTor(retiredUrl)) pendingReconnect.add(retiredUrl)
                         resetConnectionScopedState(retiredUrl)
                         connectionLastActivity.remove(retiredUrl)
                     },
@@ -6100,7 +6105,7 @@ class RelayPool @Inject constructor(
     /** Send a message to a specific relay by URL. Returns false if the connection doesn't exist. */
     override fun sendToRelay(url: String, msg: String): Boolean {
         if (socketTransportSuspended.get()) return false
-        val normalized = normalizeRelayUrl(url) ?: return false
+        val normalized = normalizeRelayEndpoint(url) ?: return false
         return connections[normalized]?.send(msg) == true
     }
 

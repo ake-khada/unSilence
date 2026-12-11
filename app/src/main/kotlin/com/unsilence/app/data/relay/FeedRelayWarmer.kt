@@ -89,7 +89,7 @@ class FeedRelayWarmer @Inject constructor(
     private fun recompute(pk: String, pinnedUrls: List<String>) {
         val readRelays = memoryEventStore.readRelaysFor(pk)
         val candidates = (pinnedUrls + readRelays + GLOBAL_RELAY_URLS)
-            .mapNotNull { normalizeRelayUrl(it) }
+            .mapNotNull { normalizeRelayEndpoint(it) }
             .distinct()
             .filter { !relayCapabilitiesStore.shouldSkip(it) }
             .take(WARM_CAP)

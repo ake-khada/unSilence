@@ -88,7 +88,7 @@ enum class SkipReason {
     ERROR,
     // Transport-level (RelayConnection.onFailure) — new path via recordTransportFailure
     DNS_RESOLUTION,     // UnknownHostException — host doesn't resolve
-    CLEARTEXT_BLOCKED,  // Android NSP blocks ws:// (belt-and-suspenders after normalizeRelayUrl gate)
+    CLEARTEXT_BLOCKED,  // Android NSP blocks ws:// (belt-and-suspenders after normalizeRelayEndpoint gate)
     HTTP_UPGRADE_4XX,   // Relay refused upgrade with 4xx — auth/path/policy
     HTTP_UPGRADE_5XX,   // Relay returned 5xx — server down or broken
     SSL_ERROR,          // TLS handshake or read error
@@ -390,12 +390,12 @@ class RelayCapabilitiesStore internal constructor(
     }
 
     fun setIntegralRelays(urls: Collection<String>) {
-        integralUrls = urls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        integralUrls = urls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         Log.d(TAG, "Integral relay set updated: ${integralUrls.size} relays")
     }
 
     private fun isIntegral(url: String): Boolean {
-        val key = normalizeRelayUrl(url) ?: return false
+        val key = normalizeRelayEndpoint(url) ?: return false
         return key in integralUrls
     }
 
@@ -455,9 +455,12 @@ class RelayCapabilitiesStore internal constructor(
 
     /** Get capabilities for a relay; null when nothing learned yet. */
     fun get(relayUrl: String): RelayCapabilities? {
-        val key = normalizeRelayUrl(relayUrl) ?: return null
+        val key = normalizeRelayEndpoint(relayUrl) ?: return null
         return caps[key]
     }
+
+    internal fun requiresTor(url: String): Boolean =
+        routes?.relayHistory?.value?.route != NetworkRoute.Tor && isOnionRelay(url)
 
     /** True when transport or generic capability health suppresses every REQ class. */
     override fun shouldSkip(relayUrl: String): Boolean =
@@ -468,7 +471,8 @@ class RelayCapabilitiesStore internal constructor(
         requestClass: RelayRequestClass,
         bypassCooldown: Boolean,
     ): Boolean {
-        val key = normalizeRelayUrl(relayUrl) ?: return false
+        if (requiresTor(relayUrl)) return true
+        val key = normalizeRelayEndpoint(relayUrl) ?: return false
         val c = caps[key]
         if (c != null && !isRequestClassCompatible(c, requestClass)) {
             Log.d(TAG, "REQ-SKIP: $relayUrl is learned search-only")
@@ -556,7 +560,7 @@ class RelayCapabilitiesStore internal constructor(
     /** Cooldown before a struck relay becomes retry-eligible.
      *  Delegates to [computeRetryCooldownMs] — see companion for testable pure logic. */
     internal fun retryCooldownMs(url: String, strikes: Int): Long {
-        val key = normalizeRelayUrl(url) ?: url
+        val key = normalizeRelayEndpoint(url) ?: url
         val c = caps[key]
         return computeRetryCooldownMs(isIntegral(url), c?.lastReason, strikes, c?.consecutiveFailures ?: 0)
     }
@@ -581,7 +585,7 @@ class RelayCapabilitiesStore internal constructor(
         when (if (lane == null) NetworkRoute.Direct else lane.activeRoute) {
             NetworkRoute.Tor -> {
                 if (tor == null || !trackTorHandshake || networkMonitor.state.value == NetworkState.OFFLINE) return
-                val key = normalizeRelayUrl(url) ?: return
+                val key = normalizeRelayEndpoint(url) ?: return
                 if (failure == null) tor.clear(key) else tor.record(key, failure, response)
             }
             NetworkRoute.Direct -> {
@@ -599,7 +603,7 @@ class RelayCapabilitiesStore internal constructor(
      * Called from RelayConnection's onFailure handler.
      */
     fun recordTransportFailure(url: String, reason: SkipReason) {
-        val key = normalizeRelayUrl(url) ?: return
+        val key = normalizeRelayEndpoint(url) ?: return
 
         // DNS failures feed the degraded-detection heuristic BEFORE the gate check.
         if (reason == SkipReason.DNS_RESOLUTION) {
@@ -678,7 +682,7 @@ class RelayCapabilitiesStore internal constructor(
      */
     fun learnFromClosed(relayUrl: String, reason: String) {
         val rejection = classifyClosedRejection(reason) ?: return
-        val key = normalizeRelayUrl(relayUrl) ?: return
+        val key = normalizeRelayEndpoint(relayUrl) ?: return
         var updated = RelayCapabilities()
         caps.compute(key) { _, current ->
             applyCapabilityRejection(
@@ -713,8 +717,8 @@ class RelayCapabilitiesStore internal constructor(
      * with no half-open retry — a malformed URL cannot heal.
      */
     fun markStructurallyInvalid(url: String) {
-        // normalizeRelayUrl may itself reject url — use raw as key if so
-        val key = normalizeRelayUrl(url) ?: url.trim().take(200)
+        // normalizeRelayEndpoint may itself reject url — use raw as key if so
+        val key = normalizeRelayEndpoint(url) ?: url.trim().take(200)
         caps.compute(key) { _, current ->
             (current ?: RelayCapabilities()).copy(
                 restricted = true,
@@ -734,7 +738,7 @@ class RelayCapabilitiesStore internal constructor(
      * the network is back — clear all strikes from the degraded period.
      */
     fun clearTransportStrikes(url: String) {
-        val key = normalizeRelayUrl(url) ?: return
+        val key = normalizeRelayEndpoint(url) ?: return
         clearTransportStrikesInternal(key)
         // A successful connection means the network can resolve at least one host.
         // If we were DNS-degraded, this is the heal trigger.
@@ -742,7 +746,7 @@ class RelayCapabilitiesStore internal constructor(
     }
 
     override fun recordRequestSuccess(relayUrl: String) {
-        val key = normalizeRelayUrl(relayUrl) ?: return
+        val key = normalizeRelayEndpoint(relayUrl) ?: return
         clearCapabilityStrikesInternal(key)
     }
 
@@ -751,7 +755,7 @@ class RelayCapabilitiesStore internal constructor(
      * A manual add is an explicit "try this now" signal — clears everything.
      */
     fun clearCooldownForRelay(url: String) {
-        val key = normalizeRelayUrl(url) ?: return
+        val key = normalizeRelayEndpoint(url) ?: return
         torCooldowns()?.clear(key)
         var changed = false
         caps.computeIfPresent(key) { _, current ->
@@ -833,7 +837,7 @@ class RelayCapabilitiesStore internal constructor(
     }
 
     /** Current strike count for [url], or 0 if no entry. For diagnostics only. */
-    fun strikesFor(url: String): Int = caps[normalizeRelayUrl(url) ?: url]?.strikes ?: 0
+    fun strikesFor(url: String): Int = caps[normalizeRelayEndpoint(url) ?: url]?.strikes ?: 0
 
     fun dump(): String =
         caps.entries

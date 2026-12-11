@@ -37,7 +37,7 @@ internal suspend fun fetchThreadRequests(
         val subId = NostrJson.parseToJsonElement(req).jsonArray[1].jsonPrimitive.content
         val query = subId.removeSuffix("-$token")
         val targets = if (query == "thread-replies") replyRelays else relays
-        val pending = targets.mapNotNull(::normalizeRelayUrl).distinct()
+        val pending = targets.mapNotNull(::normalizeRelayEndpoint).distinct()
             .filter { (query to it) !in completed }
         if (pending.isNotEmpty()) launch {
             fetch(subId, pending, req) { relay -> onCompleted(query, relay) }

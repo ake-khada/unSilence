@@ -1,6 +1,6 @@
 package com.unsilence.app.ui.compose
 
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import java.util.concurrent.ConcurrentHashMap
 
 /** Tracks exactly the resolved dispatch targets, including recipient inboxes. */
@@ -13,7 +13,7 @@ internal class ComposePublishTracker(targets: List<String>) {
 
     /** Ignore OKs from unrelated sockets, preserving status coverage of the actual target set. */
     fun acknowledge(url: String, success: Boolean): Boolean {
-        val key = normalizeRelayUrl(url) ?: url
+        val key = normalizeRelayEndpoint(url) ?: url
         return statuses.replace(key, if (success) RelayPublishStatus.Accepted else RelayPublishStatus.Rejected) != null
     }
 

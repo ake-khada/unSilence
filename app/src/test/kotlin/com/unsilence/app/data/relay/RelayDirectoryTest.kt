@@ -19,6 +19,16 @@ import org.junit.Test
  */
 class RelayDirectoryTest {
 
+    @Test
+    fun `monitor supplied v3 onion retains its scheme port and path`() {
+        val url = "ws://" + "a".repeat(54) + "ad.onion:8080/relay"
+        val entry = RelayDirectory.parseMonitorEvent(
+            tags = listOf(listOf("d", url), listOf("n", "tor")),
+            content = "", monitorPubkey = "monitor", createdAt = 1L,
+        )
+        assertEquals(url, entry?.url)
+    }
+
     // ── Fixture loading ───────────────────────────────────────────────────────
 
     private fun fixtures(): List<JsonObject> =

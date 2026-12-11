@@ -9,6 +9,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RelayListReplacementTest {
+    @Test fun `only the owner can supply an onion through a signed relay list`() = runBlocking {
+        val crypto = ZapCryptoTestFixture()
+        val store = MemoryEventStore(object : MuteKeyProvider {}, stubTimelineServiceProvider())
+        store.ownPubkey = crypto.sender.pubkey
+        val onion = "ws://" + "a".repeat(54) + "ad.onion"
+        for (author in listOf(crypto.sender, crypto.recipient)) {
+            val event = crypto.signedEvent(author, 10002, listOf(listOf("r", onion), listOf("r", "wss://public.test")), "")
+            store.insert(event.toNostrEvent("wss://fixture.test"))
+        }
+        assertEquals(listOf(onion, "wss://public.test"), store.writeRelaysFor(crypto.sender.pubkey))
+        assertEquals(listOf("wss://public.test"), store.writeRelaysFor(crypto.recipient.pubkey))
+    }
+
     @Test fun `same timestamp signed lists choose lowest lexical id in either arrival order`() = runBlocking {
         val crypto = ZapCryptoTestFixture()
         for (kind in listOf(10002, 10006, 10007)) {

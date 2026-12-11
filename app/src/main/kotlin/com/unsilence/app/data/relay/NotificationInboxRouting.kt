@@ -29,7 +29,7 @@ internal class NotificationInboxRouting(
     fun subscribe(pubkey: String, request: String): Int {
         val declared = declaredTargets(pubkey)
         val fallback = if (declared.isEmpty()) {
-            connectedUrls().mapNotNull(::normalizeRelayUrl).distinct().take(4)
+            connectedUrls().mapNotNull(::normalizeRelayEndpoint).distinct().take(4)
         } else emptyList()
         val urls = declared.ifEmpty { fallback }
         val current = Live(pubkey, request, fallback.toSet())
@@ -71,8 +71,8 @@ internal class NotificationInboxRouting(
     /** Declared relays first; retain the existing connected non-indexer sweep. */
     suspend fun backfill(pubkey: String, fetchBatch: suspend (List<String>) -> Unit): Int {
         val declared = declaredTargets(pubkey)
-        val indexers = indexerUrls().mapNotNull(::normalizeRelayUrl).toSet()
-        val others = connectedUrls().mapNotNull(::normalizeRelayUrl).distinct()
+        val indexers = indexerUrls().mapNotNull(::normalizeRelayEndpoint).toSet()
+        val others = connectedUrls().mapNotNull(::normalizeRelayEndpoint).distinct()
             .filter { it !in indexers && it !in declared }
         val targets = declared + others
         for (batch in targets.chunked(6)) fetchBatch(batch)
@@ -82,4 +82,4 @@ internal class NotificationInboxRouting(
 
 /** Own NIP-65 inbox first, retaining own write relays for compatibility. */
 internal fun notificationInboxRelays(readRelays: List<String>, writeRelays: List<String>): List<String> =
-    (readRelays + writeRelays).mapNotNull(::normalizeRelayUrl).distinct()
+    (readRelays + writeRelays).mapNotNull(::normalizeRelayEndpoint).distinct()

@@ -14,6 +14,20 @@ class NormalizeRelayUrlTest {
     // ── Crash regression: embedded tab ────────────────────────────────
 
     @Test
+    fun `only an explicitly supplied v3 onion may use ws`() {
+        val label = "a".repeat(54) + "ad"
+        val host = "$label.onion"
+        org.junit.Assert.assertEquals("ws://$host:443/A?x=B", normalizeRelayEndpoint("WS://${host.uppercase()}:443/A?x=B"))
+        assertNull(normalizeRelayUrl("ws://$host"))
+        for (invalid in listOf(
+            "ws://relay.example", "ws://$host.example", "ws://relay.$host", "ws://short.onion",
+            "ws://$host:0", "ws://$host:65536", "ws://$host:", "ws://user@$host",
+            "ws://$host/#fragment", "ws://$host/%0a", "ws://${label.drop(1)}9.onion",
+            "ws://${label.dropLast(1)}a.onion", "https://ws://$host",
+        )) assertNull(invalid, normalizeRelayEndpoint(invalid))
+    }
+
+    @Test
     fun `rejects url with embedded tab - the crash input`() {
         assertNull(normalizeRelayUrl("wss://nostr.wine\twss"))
     }

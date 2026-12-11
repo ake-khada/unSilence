@@ -11,7 +11,7 @@ import com.unsilence.app.data.memory.PendingMuteJournalStore
 import com.unsilence.app.data.memory.SnapshotScheduler
 import com.unsilence.app.data.relay.GLOBAL_RELAY_URLS
 import com.unsilence.app.data.relay.RelayPool
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.toEventJson
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -284,19 +284,15 @@ class MuteListRepository @Inject constructor(
         if (!_publishSafe.value || !snapshotReady) return false
         val ownPubkey = signed.event.pubkey
         val configuredTargets = memoryEventStore.writeRelaysFor(ownPubkey)
-            .mapNotNull(::normalizeRelayUrl)
+            .mapNotNull(::normalizeRelayEndpoint)
         val targets = configuredTargets
-            .ifEmpty { GLOBAL_RELAY_URLS.mapNotNull(::normalizeRelayUrl) }
+            .ifEmpty { GLOBAL_RELAY_URLS.mapNotNull(::normalizeRelayEndpoint) }
             .toSet()
 
         return awaitRelayAcceptance(
             targetRelays = targets,
             timeoutMs = MUTE_PUBLISH_TIMEOUT_MS,
-            register = { callback ->
-                relayPool.registerPublishCallback(signed.eventId) { relayUrl, accepted, message ->
-                    normalizeRelayUrl(relayUrl)?.let { callback(it, accepted, message) }
-                }
-            },
+            register = { callback -> relayPool.registerPublishCallback(signed.eventId, callback) },
             unregister = { relayPool.unregisterPublishCallback(signed.eventId) },
             dispatch = {
                 withContext(Dispatchers.IO) {

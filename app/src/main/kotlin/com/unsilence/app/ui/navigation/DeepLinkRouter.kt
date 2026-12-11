@@ -1,6 +1,7 @@
 package com.unsilence.app.ui.navigation
 
 import androidx.compose.runtime.Immutable
+import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.vitorpamplona.quartz.nip19Bech32.Nip19Parser
 import com.vitorpamplona.quartz.nip19Bech32.entities.NAddress
 import com.vitorpamplona.quartz.nip19Bech32.entities.NEvent
@@ -66,18 +67,18 @@ private fun decodeNip19Payload(payload: String): DeepLinkTarget? {
         is NPub -> DeepLinkTarget.Profile(entity.hex)
         is NProfile -> DeepLinkTarget.Profile(
             pubkey = entity.hex,
-            relayHints = entity.relay.map { it.url }.distinct(),
+            relayHints = entity.relay.mapNotNull { normalizeRelayUrl(it.url) }.distinct(),
         )
         is NNote -> DeepLinkTarget.Note(entity.hex)
         is NEvent -> DeepLinkTarget.Note(
             eventId = entity.hex,
-            relayHints = entity.relay.map { it.url }.distinct(),
+            relayHints = entity.relay.mapNotNull { normalizeRelayUrl(it.url) }.distinct(),
         )
         is NAddress -> DeepLinkTarget.Address(
             kind = entity.kind,
             pubkey = entity.author,
             dTag = entity.dTag,
-            relayHints = entity.relay.map { it.url }.distinct(),
+            relayHints = entity.relay.mapNotNull { normalizeRelayUrl(it.url) }.distinct(),
         )
         else -> null
     }

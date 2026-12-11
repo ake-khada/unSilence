@@ -7,7 +7,6 @@ import com.unsilence.app.data.memory.SnapshotScheduler
 import com.unsilence.app.data.relay.EventDto
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.RelayPreferencesStore
-import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.relay.toEventJson
 import com.unsilence.app.data.relay.toNostrEvent
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -53,11 +52,7 @@ class ProfileMetadataPublisher @Inject constructor(
         return awaitRelayAcceptance(
             targetRelays = targets,
             timeoutMs = PROFILE_PUBLISH_TIMEOUT_MS,
-            register = { callback ->
-                relayPool.registerPublishCallback(signed.eventId) { relayUrl, accepted, message ->
-                    normalizeRelayUrl(relayUrl)?.let { callback(it, accepted, message) }
-                }
-            },
+            register = { callback -> relayPool.registerPublishCallback(signed.eventId, callback) },
             unregister = { relayPool.unregisterPublishCallback(signed.eventId) },
             dispatch = {
                 withContext(Dispatchers.IO) {

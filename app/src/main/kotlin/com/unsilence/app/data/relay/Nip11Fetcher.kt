@@ -110,10 +110,17 @@ private fun isHttpUrl(value: String): Boolean =
  * keyed by normalized relay url. Malformed/missing docs resolve to null, never throw.
  */
 @Singleton
-class Nip11Fetcher @Inject constructor(
-    @param:ForNetwork(Purpose.Nip11) private val client: Call.Factory,
+class Nip11Fetcher internal constructor(
+    private val client: Call.Factory,
     private val memoryEventStore: Lazy<MemoryEventStore>,
+    private val requiresTor: (String) -> Boolean = ::isOnionRelay,
 ) {
+    @Inject internal constructor(
+        @ForNetwork(Purpose.Nip11) client: Call.Factory,
+        memoryEventStore: Lazy<MemoryEventStore>,
+        capabilities: RelayCapabilitiesStore,
+    ) : this(client, memoryEventStore, capabilities::requiresTor)
+
 
     private data class Cached(val doc: DeviceNip11Doc?, val at: Long)
     private val cache = ConcurrentHashMap<String, Cached>()
@@ -127,11 +134,12 @@ class Nip11Fetcher @Inject constructor(
      * DNS-blocked / untested verdict rather than pretending the monitor's view is ours.
      */
     suspend fun fetch(relayUrl: String, force: Boolean = false): DeviceNip11Doc? {
-        val norm = normalizeRelayUrl(relayUrl) ?: return null
+        val norm = normalizeRelayEndpoint(relayUrl) ?: return null
         freshCache(norm, force)?.let { cached ->
             cached.doc?.let { persistIdentity(norm, it, cached.at) }
             return cached.doc
         }
+        if (requiresTor(norm)) return null
         return fetchLocks.computeIfAbsent(norm) { Mutex() }.withLock {
             freshCache(norm, force)?.let { cached ->
                 cached.doc?.let { persistIdentity(norm, it, cached.at) }
@@ -153,9 +161,7 @@ class Nip11Fetcher @Inject constructor(
     }
 
     private suspend fun fetchFromNetwork(norm: String): DeviceNip11Doc? {
-        val httpUrl = norm
-            .replaceFirst("wss://", "https://")
-            .replaceFirst("ws://", "http://")
+        val httpUrl = "http" + norm.removePrefix("ws")
 
         val doc = networkPermits.withPermit {
             withContext(Dispatchers.IO) {

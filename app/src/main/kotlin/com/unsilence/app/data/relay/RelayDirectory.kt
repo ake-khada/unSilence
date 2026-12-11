@@ -25,7 +25,7 @@ enum class Nip11Source { MONITOR, DEVICE }
 enum class RelayNetwork { CLEARNET, TOR, UNKNOWN }
 
 data class RelayDirectoryEntry(
-    val url: String,                                 // normalized via normalizeRelayUrl — single source of truth
+    val url: String,                                 // normalized via normalizeRelayEndpoint — single source of truth
     val name: String? = null,
     val description: String? = null,
     val icon: String? = null,
@@ -111,7 +111,7 @@ object RelayDirectory {
             tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)
 
         val rawUrl = firstTag("d") ?: return null
-        val url = normalizeRelayUrl(rawUrl) ?: return null
+        val url = normalizeRelayEndpoint(rawUrl) ?: return null
 
         // RTT: rtt-write is rare, rtt-read sometimes absent, light monitor has none. Take
         // the first present in open→read→write order (open is the connect-latency signal).

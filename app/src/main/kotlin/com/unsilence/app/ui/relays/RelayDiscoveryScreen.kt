@@ -69,7 +69,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.unsilence.app.data.relay.RelayActivitySnapshot
 import com.unsilence.app.data.relay.RelayDirectory
 import com.unsilence.app.data.relay.RelayDirectoryEntry
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.BrandSoft
@@ -129,10 +129,10 @@ fun RelayDiscoveryScreen(
     val indexerRelays by viewModel.indexerRelays.collectAsStateWithLifecycle(initialValue = emptyList())
     val addedUrls = remember(readWriteRelays, searchRelays, favoriteRelays, indexerRelays) {
         buildSet {
-            readWriteRelays.forEach { normalizeRelayUrl(it.url)?.let(::add) }
-            searchRelays.forEach { normalizeRelayUrl(it)?.let(::add) }
-            favoriteRelays.forEach { fav -> fav.url?.let { normalizeRelayUrl(it)?.let(::add) } }
-            indexerRelays.forEach { normalizeRelayUrl(it)?.let(::add) }
+            readWriteRelays.forEach { normalizeRelayEndpoint(it.url)?.let(::add) }
+            searchRelays.forEach { normalizeRelayEndpoint(it)?.let(::add) }
+            favoriteRelays.forEach { fav -> fav.url?.let { normalizeRelayEndpoint(it)?.let(::add) } }
+            indexerRelays.forEach { normalizeRelayEndpoint(it)?.let(::add) }
         }
     }
     var addSheetUrl by remember { mutableStateOf<String?>(null) }
@@ -211,7 +211,7 @@ private fun LazyListScope.relaySection(
         )
     }
     items(list, key = { "${label}:${it.url}" }) {
-        DiscoveryCard(it, activity, isAdded = normalizeRelayUrl(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
+        DiscoveryCard(it, activity, isAdded = normalizeRelayEndpoint(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
     }
 }
 
@@ -401,7 +401,7 @@ internal fun DiscoveryList(
                 item { NoMatches(if (searching) "No relays match your search." else "No ${facet.label} relays found.") }
             } else {
                 items(ranked, key = { it.url }) {
-                    DiscoveryCard(it, activity, isAdded = normalizeRelayUrl(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
+                    DiscoveryCard(it, activity, isAdded = normalizeRelayEndpoint(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
                 }
             }
         } else {

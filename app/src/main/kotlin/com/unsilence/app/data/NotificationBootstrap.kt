@@ -2,7 +2,7 @@ package com.unsilence.app.data
 
 import com.unsilence.app.data.memory.RelayList
 import com.unsilence.app.data.relay.ConnectionPurpose
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -16,7 +16,7 @@ internal suspend fun bootstrapNotificationInbox(
 ) {
     currentCoroutineContext().ensureActive()
     if (!isCurrent()) return
-    val readUrls = relayList?.read.orEmpty().mapNotNull(::normalizeRelayUrl).distinct()
+    val readUrls = relayList?.read.orEmpty().mapNotNull(::normalizeRelayEndpoint).distinct()
     if (readUrls.isNotEmpty()) {
         readUrls.forEach { addPurpose(it, ConnectionPurpose.PERSISTENT) }
         // Existing transport gates and capability/blocked-relay policies apply.

@@ -27,6 +27,11 @@ class OutboxRelayResolverTest {
 
     // ── resolveFollowing ─────────────────────────────────────────────────
 
+    @Test fun `a selected onion gets exactly one single relay subscription`() {
+        val url = "ws://" + "a".repeat(54) + "ad.onion"
+        assertEquals(listOf(url), resolver.resolveSingleRelay(url, defaultConfig).single().urls)
+    }
+
     @Test
     fun `resolveFollowing returns empty for empty authors`() {
         val result = resolver.resolveFollowing(

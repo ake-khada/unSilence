@@ -22,6 +22,7 @@ import com.unsilence.app.data.relay.GLOBAL_RELAY_URLS
 import com.unsilence.app.data.relay.CardHydrator
 import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.recipientPublishRelays
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.relay.OgFetcher
 import com.unsilence.app.data.relay.toEventJson
@@ -268,7 +269,7 @@ class NoteActionsViewModel @Inject constructor(
         publishEngagement(pollId, pollAuthorPubkey, pendingVoteChoices, choices, EngagementChange.Vote,
             resolveTargets = {
                 responseRelays.asSequence().mapNotNull(::normalizeRelayUrl).distinct().take(6).toSet()
-                    .ifEmpty { engagementTargets(pollAuthorPubkey).mapNotNull(::normalizeRelayUrl).toSet() }
+                    .ifEmpty { engagementTargets(pollAuthorPubkey).mapNotNull(::normalizeRelayEndpoint).toSet() }
             },
         ) { _, _ ->
             EventTemplate<Event>(createdAt = nowSeconds, kind = 1018, tags = tags, content = "")
@@ -626,7 +627,7 @@ class NoteActionsViewModel @Inject constructor(
         pendingValue: T,
         addition: EngagementChange,
         removal: () -> EngagementChange? = { null },
-        resolveTargets: () -> Set<String> = { engagementTargets(eventPubkey).mapNotNull(::normalizeRelayUrl).toSet() },
+        resolveTargets: () -> Set<String> = { engagementTargets(eventPubkey).mapNotNull(::normalizeRelayEndpoint).toSet() },
         prepare: (String, EngagementChange) -> EventTemplate<out Event>?,
     ) {
         val owner = pubkeyHex ?: return
@@ -656,7 +657,7 @@ class NoteActionsViewModel @Inject constructor(
                     return@launch
                 }
                 if (!canSend()) return@launch
-                val blocked = memoryEventStore.getBlockedRelayUrls(owner).mapNotNull(::normalizeRelayUrl).toSet()
+                val blocked = memoryEventStore.getBlockedRelayUrls(owner).mapNotNull(::normalizeRelayEndpoint).toSet()
                 val targets = resolveTargets() - blocked
                 val outcome = awaitPublishOutcome(
                     targetRelays = targets,
@@ -1121,23 +1122,23 @@ internal fun engagementPublishRelays(
     maxRelays: Int = ENGAGEMENT_PUBLISH_MAX_RELAYS,
 ): List<String> {
     if (maxRelays <= 0) return emptyList()
-    val blockedNorm = blocked.mapNotNull { normalizeRelayUrl(it) }.toSet()
+    val blockedNorm = blocked.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
     val result = ArrayList<String>(maxRelays.coerceAtMost(8))
 
-    fun append(urls: Iterable<String>, maxFromBucket: Int) {
+    fun append(urls: Iterable<String>, maxFromBucket: Int, allowOnion: Boolean) {
         if (maxFromBucket <= 0 || result.size >= maxRelays) return
         var addedFromBucket = 0
         for (raw in urls) {
             if (addedFromBucket >= maxFromBucket || result.size >= maxRelays) break
-            val normalized = normalizeRelayUrl(raw) ?: continue
+            val normalized = normalizeRelayUrl(raw, allowOnion) ?: continue
             if (normalized in blockedNorm || normalized in result) continue
             result += normalized
             addedFromBucket++
         }
     }
 
-    append(ownWrite, maxOwnWrite)
-    append(targetAuthorRead, maxAuthorRead)
+    append(ownWrite, maxOwnWrite, allowOnion = true)
+    append(targetAuthorRead, maxAuthorRead, allowOnion = false)
     return result
 }
 
@@ -1147,10 +1148,10 @@ private fun normalizedPublishRelays(
     maxRelays: Int,
 ): List<String> {
     if (maxRelays <= 0) return emptyList()
-    val blockedNorm = blocked.mapNotNull { normalizeRelayUrl(it) }.toSet()
+    val blockedNorm = blocked.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
     val result = ArrayList<String>(maxRelays.coerceAtMost(8))
     for (raw in relayUrls) {
-        val normalized = normalizeRelayUrl(raw) ?: continue
+        val normalized = normalizeRelayEndpoint(raw) ?: continue
         if (normalized in blockedNorm || normalized in result) continue
         result += normalized
         if (result.size >= maxRelays) break
@@ -1183,16 +1184,16 @@ internal fun zapReceiptRelays(
     maxSourceRelays: Int = Int.MAX_VALUE,
     maxRelayHints: Int = Int.MAX_VALUE,
 ): List<String> {
-    val blockedNorm = blocked.mapNotNull { normalizeRelayUrl(it) }.toSet()
+    val blockedNorm = blocked.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
     if (maxRelays <= 0) return emptyList()
     val result = ArrayList<String>(maxRelays.coerceAtMost(8))
 
-    fun append(urls: Iterable<String>, maxFromBucket: Int) {
+    fun append(urls: Iterable<String>, maxFromBucket: Int, allowOnion: Boolean = false) {
         if (maxFromBucket <= 0 || result.size >= maxRelays) return
         var addedFromBucket = 0
         for (raw in urls) {
             if (addedFromBucket >= maxFromBucket || result.size >= maxRelays) break
-            val normalized = normalizeRelayUrl(raw) ?: continue
+            val normalized = normalizeRelayUrl(raw, allowOnion) ?: continue
             if (normalized in blockedNorm || normalized in result) continue
             result.add(normalized)
             addedFromBucket++
@@ -1200,7 +1201,7 @@ internal fun zapReceiptRelays(
     }
 
     append(targetAuthorWrite, maxAuthorWrite)
-    append(ownRead, maxOwnRead)
+    append(ownRead, maxOwnRead, allowOnion = true)
     append(eventSeen, maxSourceRelays)
     append(relayHints, maxRelayHints)
     fallbackHint?.takeIf { it.isNotBlank() }?.let { append(listOf(it), 1) }

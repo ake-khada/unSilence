@@ -25,11 +25,11 @@ private data class RelayAccess(
     val write: Boolean,
 )
 
-internal fun parseNip65RelayTags(tags: List<List<String>>): List<RelayConfig> {
+internal fun parseNip65RelayTags(tags: List<List<String>>, allowOnion: Boolean = false): List<RelayConfig> {
     val accessByUrl = linkedMapOf<String, RelayAccess>()
     tags.forEach { tag ->
         if (tag.size < 2 || tag[0] != "r") return@forEach
-        val url = normalizeRelayUrl(tag[1]) ?: return@forEach
+        val url = normalizeRelayUrl(tag[1], allowOnion) ?: return@forEach
         val incoming = when (tag.getOrNull(2)?.lowercase()) {
             "read" -> RelayAccess(read = true, write = false)
             "write" -> RelayAccess(read = false, write = true)
@@ -57,10 +57,10 @@ internal fun parseNip65RelayTags(tags: List<List<String>>): List<RelayConfig> {
     }
 }
 
-internal fun parseNip51RelayTags(tags: List<List<String>>): List<String> =
+internal fun parseNip51RelayTags(tags: List<List<String>>, allowOnion: Boolean = false): List<String> =
     tags.asSequence()
         .filter { it.size >= 2 && it[0] == "relay" }
-        .mapNotNull { normalizeRelayUrl(it[1]) }
+        .mapNotNull { normalizeRelayUrl(it[1], allowOnion) }
         .distinct()
         .toList()
 
@@ -76,7 +76,7 @@ internal fun deriveProfileRelayCount(
     relayListPublished: Boolean,
     relays: Collection<RelayConfig>,
 ): Int? = if (relayListPublished) {
-    relays.mapNotNull { normalizeRelayUrl(it.url) }.distinct().size
+    relays.mapNotNull { normalizeRelayEndpoint(it.url) }.distinct().size
 } else {
     null
 }
@@ -91,7 +91,7 @@ internal fun relayIdentityPrefetchUrls(facts: ProfileRelayFacts): List<String> =
         facts.searchRelays.forEach { yield(it) }
         facts.blockedRelays.forEach { yield(it) }
     }
-        .mapNotNull(::normalizeRelayUrl)
+        .mapNotNull(::normalizeRelayEndpoint)
         .distinct()
         .take(RELAY_IDENTITY_PREFETCH_CAP)
         .toList()
@@ -102,7 +102,7 @@ internal fun profileRelaySectionEntries(facts: ProfileRelayFacts): List<ProfileR
         val seen = mutableSetOf<Pair<ProfileRelaySection, String>>()
 
         fun append(section: ProfileRelaySection, url: String, marker: String? = null) {
-            val normalized = normalizeRelayUrl(url) ?: return
+            val normalized = normalizeRelayEndpoint(url) ?: return
             if (seen.add(section to normalized)) {
                 this@buildList.add(ProfileRelaySectionEntry(section, normalized, marker))
             }

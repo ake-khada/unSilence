@@ -1,6 +1,7 @@
 package com.unsilence.app.data.repository
 
 import com.unsilence.app.data.relay.GLOBAL_RELAY_URLS
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.channels.Channel
@@ -35,7 +36,8 @@ internal suspend fun awaitPublishOutcome(
     val replies = Channel<Pair<String, Boolean>>(targetRelays.size)
     val observed = ConcurrentHashMap.newKeySet<String>()
     register { relay, accepted, _ ->
-        if (relay in targetRelays && observed.add(relay)) replies.trySend(relay to accepted)
+        val target = if (relay in targetRelays) relay else normalizeRelayEndpoint(relay)
+        if (target != null && target in targetRelays && observed.add(target)) replies.trySend(target to accepted)
     }
     try {
         val pending = dispatch().intersect(targetRelays).toMutableSet()
@@ -62,7 +64,7 @@ internal fun publishTargetsWithGlobalFallback(
     writeRelays: Iterable<String>,
     additionalRelays: Iterable<String> = emptyList(),
 ): Set<String> {
-    val targets = writeRelays.mapNotNullTo(linkedSetOf(), ::normalizeRelayUrl)
+    val targets = writeRelays.mapNotNullTo(linkedSetOf(), ::normalizeRelayEndpoint)
     if (targets.isEmpty()) {
         GLOBAL_RELAY_URLS.mapNotNullTo(targets, ::normalizeRelayUrl)
     }

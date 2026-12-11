@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import android.util.Log
+import com.unsilence.app.data.network.transport.isOnion
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -16,13 +17,19 @@ private fun warnInvalidUrl(reason: String, url: String) {
     }
 }
 
-/**
- * Normalize a relay URL for consistent storage and comparison.
- * Rules: trim → strip http(s):// → reject ws:// (cleartext blocked by Android NSP) →
- * prepend wss:// if missing → validate domain has dot → strip trailing slash.
- * Returns null if the URL is blank, cleartext, or has no valid domain.
- */
-fun normalizeRelayUrl(raw: String): String? {
+/** Remote hints and other authors' lists never opt a device into onion circuits. */
+fun normalizeRelayUrl(raw: String): String? = normalizeRelayUrl(raw, allowOnion = false)
+
+/** For an explicitly supplied endpoint, or an endpoint already selected for transport. */
+internal fun normalizeRelayEndpoint(raw: String): String? = normalizeRelayUrl(raw, allowOnion = true)
+
+// 35 bytes encoded as base32, ending in the v3 version byte. Arti verifies the checksum.
+private val V3_ONION_HOST = Regex("[a-z2-7]{54}[aiqy]d\\.onion", RegexOption.IGNORE_CASE)
+
+internal fun isOnionRelay(url: String): Boolean =
+    url.contains("onion", ignoreCase = true) && runCatching { URI(url).host?.isOnion() == true }.getOrDefault(false)
+
+internal fun normalizeRelayUrl(raw: String, allowOnion: Boolean): String? {
     var url = raw.trim().removeSuffix("/")
     if (url.isBlank()) return null
     // Reject internal whitespace or control chars — "nostr.wine\twss" must never
@@ -31,16 +38,11 @@ fun normalizeRelayUrl(raw: String): String? {
         warnInvalidUrl("URL with internal whitespace/control chars", url)
         return null
     }
-    url = url.removePrefix("https://").removePrefix("http://")
-    // Reject cleartext WebSocket — Android Network Security Policy blocks ws://
-    // in release builds. No path to success; reject at the gate so the URL never
-    // reaches the connection layer, the pool, or RelayCapabilitiesStore.
-    if (url.startsWith("ws://")) {
-        warnInvalidUrl("cleartext URL (Android NSP blocks)", url)
-        return null
-    }
-    if (!url.startsWith("wss://")) {
-        url = "wss://$url"
+    val explicitWs = allowOnion && url.startsWith("ws://", ignoreCase = true)
+    if (!explicitWs) {
+        url = url.removePrefix("https://").removePrefix("http://")
+        if (url.startsWith("ws://", ignoreCase = true)) return null
+        if (!url.startsWith("wss://")) url = "wss://$url"
     }
     // URI parsers preserve encoded whitespace, so reject it explicitly before
     // structural validation. A polluted NIP-65 value such as
@@ -52,7 +54,14 @@ fun normalizeRelayUrl(raw: String): String? {
     }
     val parsed = runCatching { URI(url) }.getOrNull() ?: return null
     val host = parsed.host ?: return null
-    if (parsed.scheme != "wss" || parsed.rawUserInfo != null || parsed.rawFragment != null) return null
+    if (parsed.rawUserInfo != null || parsed.rawFragment != null) return null
+    if (explicitWs) {
+        if (!V3_ONION_HOST.matches(host) || parsed.rawAuthority.endsWith(':') ||
+            (parsed.port != -1 && parsed.port !in 1..65535)
+        ) return null
+        return "ws://" + host.lowercase() + url.substring(5 + host.length)
+    }
+    if (parsed.scheme != "wss") return null
     if (!host.contains(".") || host.startsWith(".") || host.endsWith(".")) return null
     return url
 }

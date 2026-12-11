@@ -56,6 +56,7 @@ import com.unsilence.app.data.relay.TimelineService
 import com.unsilence.app.data.relay.boundedSeenRelayHints
 import com.unsilence.app.data.relay.boundedIdentitySearchCandidates
 import com.unsilence.app.data.relay.deriveProfileRelayCount
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.relay.parseNip22Threading
 import com.unsilence.app.data.relay.parseNip51RelayTags
@@ -2878,7 +2879,7 @@ class MemoryEventStore @Inject constructor(
         val existingTs = relayKindCreatedAt[key]
         if (!shouldAcceptProfileRelayEvent(existingTs, event.createdAt, profileRelayEventIds[key], event.id)) return@synchronized
 
-        val configs = parseNip65RelayTags(event.tags)
+        val configs = parseNip65RelayTags(event.tags, allowOnion = event.pubkey == ownPubkey)
         val readRelays = configs.filter { it.marker != "write" }.map(RelayConfig::url)
         val writeRelays = configs.filter { it.marker != "read" }.map(RelayConfig::url)
 
@@ -2899,7 +2900,7 @@ class MemoryEventStore @Inject constructor(
         val existingTs = relayKindCreatedAt[key]
         if (!shouldAcceptProfileRelayEvent(existingTs, event.createdAt, profileRelayEventIds[key], event.id)) return@synchronized
 
-        val urls = parseNip51RelayTags(event.tags)
+        val urls = parseNip51RelayTags(event.tags, allowOnion = event.pubkey == ownPubkey)
 
         relayKindCreatedAt[key] = event.createdAt
         profileRelayEventIds[key] = event.id
@@ -2916,7 +2917,7 @@ class MemoryEventStore @Inject constructor(
         val existingTs = relayKindCreatedAt[key]
         if (!shouldAcceptProfileRelayEvent(existingTs, event.createdAt, profileRelayEventIds[key], event.id)) return@synchronized
 
-        val urls = parseNip51RelayTags(event.tags)
+        val urls = parseNip51RelayTags(event.tags, allowOnion = event.pubkey == ownPubkey)
 
         relayKindCreatedAt[key] = event.createdAt
         profileRelayEventIds[key] = event.id
@@ -2941,7 +2942,7 @@ class MemoryEventStore @Inject constructor(
             if (tag.size < 2) continue
             when (tag[0]) {
                 "relay" -> {
-                    val url = normalizeRelayUrl(tag[1]) ?: continue
+                    val url = normalizeRelayUrl(tag[1], allowOnion = event.pubkey == ownPubkey) ?: continue
                     if (seenRelayUrls.add(url)) {
                         entries.add(FavoriteEntry(url = url, setRef = null))
                     }
@@ -3267,7 +3268,7 @@ class MemoryEventStore @Inject constructor(
         }?.get(1)
 
         val rawUrl = tag("d") ?: return false
-        val relayUrl = normalizeRelayUrl(rawUrl) ?: return false
+        val relayUrl = normalizeRelayEndpoint(rawUrl) ?: return false
 
         val rttOpen = tag("rtt-open")?.toIntOrNull()
         val rttRead = tag("rtt-read")?.toIntOrNull()
@@ -5838,7 +5839,7 @@ class MemoryEventStore @Inject constructor(
             .flowOn(Dispatchers.Default)
 
     fun getRelayIdentity(url: String): RelayIdentityEntity? {
-        val normalized = normalizeRelayUrl(url) ?: return null
+        val normalized = normalizeRelayEndpoint(url) ?: return null
         return relayIdentitiesByUrl[normalized]
     }
 
@@ -5849,7 +5850,7 @@ class MemoryEventStore @Inject constructor(
         iconUrl: String?,
         fetchedAt: Long,
     ): Boolean {
-        val normalized = normalizeRelayUrl(url) ?: return false
+        val normalized = normalizeRelayEndpoint(url) ?: return false
         val incoming = RelayIdentityEntity(
             relayUrl = normalized,
             name = name?.trim()?.takeIf(String::isNotBlank),
@@ -5885,7 +5886,7 @@ class MemoryEventStore @Inject constructor(
      * normalized but health data keys are.
      */
     fun getRelayHealth(url: String): RelayHealthInfo? {
-        val normalized = normalizeRelayUrl(url) ?: return null
+        val normalized = normalizeRelayEndpoint(url) ?: return null
         val monitor = relayMonitorsByUrl[normalized]
         val identity = relayIdentitiesByUrl[normalized]
         if (monitor == null && identity == null) return null
@@ -7491,7 +7492,7 @@ class MemoryEventStore @Inject constructor(
                 throw IOException("Invalid relay identity count: $identityCount")
             }
             for (i in 0 until identityCount) {
-                val url = normalizeRelayUrl(input.readStr())
+                val url = normalizeRelayEndpoint(input.readStr())
                 val name = input.readStrOrNull()
                 val iconUrl = input.readStrOrNull()
                 val fetchedAt = input.readLong()

@@ -167,6 +167,26 @@ class RelayRequestPacingTest {
     private fun field(owner: Any, name: String): Any =
         owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)!!
 
+    @Test fun `Direct skips onion pool ephemeral and heal without an upgrade or health penalty`() = runBlocking {
+        Fixture().use { f ->
+            val relay = "ws://" + "a".repeat(54) + "ad.onion"
+            val urls = listOf(relay)
+            f.pool.connect(urls)
+            assertEquals(0, f.pool.connectAndAwait(urls))
+            assertNull(f.pool.measureRtt(relay))
+            val id = "refs-direct-onion"
+            assertEquals(OneShotOutcome.SKIPPED, f.pool.fetchOneShotOutcomes(
+                id, urls, """["REQ","$id",{"limit":0}]""", 1000,
+            )[relay])
+            f.pool.reconnectAll()
+            assertTrue(f.attempts.isEmpty())
+            assertEquals(0, f.pool.connectedCountOf(urls))
+            assertTrue((field(f.pool, "pendingReconnect") as Set<*>).isEmpty())
+            assertTrue((field(f.pool, "reconnecting") as Map<*, *>).isEmpty())
+            assertEquals(0, f.capabilities.strikesFor(relay))
+        }
+    }
+
     @Test fun `starter packs reuse the ready general relay socket`() = runBlocking {
         Fixture(tor = true).use { f ->
             val relay = "wss://packs.test"

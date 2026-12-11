@@ -190,7 +190,7 @@ class Subscription @Inject constructor(
     ): Handle {
         ensureTapRegistered()
 
-        val urlSet = urls.mapNotNull { normalizeRelayUrl(it) }.toSet()
+        val urlSet = urls.mapNotNull { normalizeRelayEndpoint(it) }.toSet()
         val subId = generateSubId(urls)
         val req = buildReqJson(subId, filter)
         val requestClass = if (filter.search.isNullOrBlank()) {
@@ -369,7 +369,7 @@ class Subscription @Inject constructor(
      * connection gets a clean cycle. Called from the [relayPool] reconnect flow.
      */
     fun resumeRelay(url: String, nowMs: Long = System.currentTimeMillis()) {
-        val normalized = normalizeRelayUrl(url) ?: return
+        val normalized = normalizeRelayEndpoint(url) ?: return
         if (transport.isAuthUnavailable(normalized)) return
         if (transport.isRateLimited(normalized)) {
             deferReplay(normalized)

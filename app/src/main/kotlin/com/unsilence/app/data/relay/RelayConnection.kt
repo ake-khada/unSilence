@@ -141,7 +141,7 @@ class RelayConnection(
 
     internal fun recordTorHandshakeTimeout(startedOn: TorRelayCooldowns) {
         if (activeTorCooldowns !== startedOn || terminated.isCompleted || pendingUpgrade.getAndSet(null) == null) return
-        val key = normalizeRelayUrl(url) ?: return
+        val key = normalizeRelayEndpoint(url) ?: return
         startedOn.recordHandshakeTimeout(key)
         Log.w(TAG, "Tor relay handshake timed out: $url")
     }

@@ -75,7 +75,8 @@ import com.unsilence.app.data.relay.EyesAlliance
 import com.unsilence.app.data.relay.CountryStatus
 import com.unsilence.app.data.relay.RelayDirectory
 import com.unsilence.app.data.relay.RelayDirectoryEntry
-import com.unsilence.app.data.relay.normalizeRelayUrl
+import com.unsilence.app.data.relay.isOnionRelay
+import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.ui.feed.AvatarImage
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.shared.NostrAddressDisplay
@@ -133,10 +134,10 @@ fun RelayDetailScreen(
     val readWriteRelays by viewModel.readWriteRelays.collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteRelays by viewModel.favoriteRelays.collectAsStateWithLifecycle(initialValue = emptyList())
     val blockedRelays by viewModel.blockedRelays.collectAsStateWithLifecycle(initialValue = emptyList())
-    val norm = remember(relayUrl) { normalizeRelayUrl(relayUrl) ?: relayUrl }
-    val memberConfig = readWriteRelays.firstOrNull { normalizeRelayUrl(it.url) == norm }
-    val isFavorite = favoriteRelays.any { it.url != null && normalizeRelayUrl(it.url!!) == norm }
-    val isBlocked = blockedRelays.any { normalizeRelayUrl(it) == norm }
+    val norm = remember(relayUrl) { normalizeRelayEndpoint(relayUrl) ?: relayUrl }
+    val memberConfig = readWriteRelays.firstOrNull { normalizeRelayEndpoint(it.url) == norm }
+    val isFavorite = favoriteRelays.any { it.url != null && normalizeRelayEndpoint(it.url!!) == norm }
+    val isBlocked = blockedRelays.any { normalizeRelayEndpoint(it) == norm }
     var showBlockConfirm by remember { mutableStateOf(false) }
     var showRemoveConfirm by remember { mutableStateOf(false) }
     val label = entry?.name?.takeIf { it.isNotBlank() } ?: relayHost(relayUrl)
