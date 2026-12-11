@@ -56,6 +56,7 @@ import com.unsilence.app.data.relay.TimelineService
 import com.unsilence.app.data.relay.boundedSeenRelayHints
 import com.unsilence.app.data.relay.boundedIdentitySearchCandidates
 import com.unsilence.app.data.relay.deriveProfileRelayCount
+import com.unsilence.app.data.relay.normalizeMonitoredRelayUrl
 import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.data.relay.parseNip22Threading
@@ -3268,7 +3269,7 @@ class MemoryEventStore @Inject constructor(
         }?.get(1)
 
         val rawUrl = tag("d") ?: return false
-        val relayUrl = normalizeRelayEndpoint(rawUrl) ?: return false
+        val relayUrl = normalizeMonitoredRelayUrl(rawUrl) ?: return false
 
         val rttOpen = tag("rtt-open")?.toIntOrNull()
         val rttRead = tag("rtt-read")?.toIntOrNull()
@@ -7410,7 +7411,7 @@ class MemoryEventStore @Inject constructor(
         val monitorN = input.readInt()
         if (monitorN < 0 || monitorN > 100_000) throw IOException("Invalid monitor count: $monitorN")
         for (i in 0 until monitorN) {
-            val url = input.readStr()
+            val url = normalizeMonitoredRelayUrl(input.readStr())
             val rttOpen = input.readIntOrNull()
             val rttRead = input.readIntOrNull()
             val rttWrite = input.readIntOrNull()
@@ -7423,6 +7424,7 @@ class MemoryEventStore @Inject constructor(
             if (nipsN < 0 || nipsN > 1_000) throw IOException("Invalid NIPs count: $nipsN")
             val nips = ArrayList<Int>(nipsN)
             for (j in 0 until nipsN) nips.add(input.readInt())
+            if (url == null) continue
             relayMonitorsByUrl[url] = RelayMonitorEntity(
                 relayUrl = url,
                 rttOpen = rttOpen, rttRead = rttRead, rttWrite = rttWrite,
@@ -8014,7 +8016,7 @@ class MemoryEventStore @Inject constructor(
             }
             "monitor" -> {
                 if (parts.size < 11) return
-                val url = parts[1]
+                val url = normalizeMonitoredRelayUrl(parts[1]) ?: return
                 relayMonitorsByUrl[url] = RelayMonitorEntity(
                     relayUrl = url,
                     rttOpen = parts[2].toIntOrNull(),

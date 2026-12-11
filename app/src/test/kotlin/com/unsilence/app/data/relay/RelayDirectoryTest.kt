@@ -20,6 +20,16 @@ import org.junit.Test
 class RelayDirectoryTest {
 
     @Test
+    fun `monitor entries exclude local endpoints while retaining public relays`() {
+        fun entry(url: String) = RelayDirectory.parseMonitorEvent(
+            tags = listOf(listOf("d", url)), content = "{}", monitorPubkey = "monitor", createdAt = 1L,
+        )
+        assertNull(entry("wss://relay.local"))
+        assertNull(entry("wss://100.64.0.2"))
+        assertTrue(entry("wss://relay.example") != null)
+    }
+
+    @Test
     fun `monitor supplied v3 onion retains its scheme port and path`() {
         val url = "ws://" + "a".repeat(54) + "ad.onion:8080/relay"
         val entry = RelayDirectory.parseMonitorEvent(

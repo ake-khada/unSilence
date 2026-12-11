@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import android.util.Log
+import com.unsilence.app.data.network.isPublicIpLiteral
 import com.unsilence.app.data.network.transport.isOnion
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
@@ -29,7 +30,14 @@ internal val V3_ONION_HOST = Regex("[a-z2-7]{54}[aiqy]d\\.onion", RegexOption.IG
 internal fun isOnionRelay(url: String): Boolean =
     url.contains("onion", ignoreCase = true) && runCatching { URI(url).host?.isOnion() == true }.getOrDefault(false)
 
-internal fun normalizeRelayUrl(raw: String, allowOnion: Boolean): String? {
+internal fun normalizeRelayUrl(raw: String, allowOnion: Boolean): String? =
+    parseRelayUrl(raw, allowOnion = allowOnion, allowPrivateHost = allowOnion)
+
+/** A monitor can list an onion service but cannot direct discovery to a local network. */
+internal fun normalizeMonitoredRelayUrl(raw: String): String? =
+    parseRelayUrl(raw, allowOnion = true, allowPrivateHost = false)
+
+private fun parseRelayUrl(raw: String, allowOnion: Boolean, allowPrivateHost: Boolean): String? {
     var url = raw.trim().removeSuffix("/")
     if (url.isBlank()) return null
     // Reject internal whitespace or control chars — "nostr.wine\twss" must never
@@ -63,7 +71,30 @@ internal fun normalizeRelayUrl(raw: String, allowOnion: Boolean): String? {
     }
     if (parsed.scheme != "wss") return null
     if (!host.contains(".") || host.startsWith(".") || host.endsWith(".")) return null
+    if (!allowPrivateHost && !isPublicRelayHost(host)) return null
     return url
+}
+
+/** Checks the literal host supplied by a remote event, without resolving a name. */
+private fun isPublicRelayHost(host: String): Boolean {
+    if (host.startsWith('[')) {
+        if ('%' in host) return false
+        // URI validated the bracketed IPv6 literal; this form cannot trigger a DNS lookup.
+        return isPublicIpLiteral(host.removeSurrounding("[", "]"))
+    }
+    // A numeric final label can denote a legacy IP spelling. Admit only dotted decimal.
+    if (host[host.lastIndexOf('.') + 1] in '0'..'9') {
+        val parts = host.split('.')
+        if (parts.size != 4) return false
+        for (part in parts) {
+            if (part.isEmpty() || part.length > 3 || !part.all { it in '0'..'9' }) return false
+            if (part.toInt() > 255 || (part.length > 1 && part.startsWith('0'))) return false
+        }
+        return isPublicIpLiteral(host)
+    }
+    return !(host.endsWith(".local", true) || host.endsWith(".localhost", true) ||
+        host.endsWith(".lan", true) || host.endsWith(".internal", true) ||
+        host.equals("home.arpa", true) || host.endsWith(".home.arpa", true))
 }
 
 /** Independent COUNT indexes. Results are approximate; callers take the maximum. */

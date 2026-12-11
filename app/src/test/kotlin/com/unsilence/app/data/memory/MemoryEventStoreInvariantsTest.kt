@@ -140,6 +140,23 @@ class MemoryEventStoreInvariantsTest {
     }
 
     @Test
+    fun `private monitor addresses are excluded from live and restored health records`() = runTest {
+        val privateUrl = "wss://printer.local"
+        val publicUrl = "wss://relay.example.com"
+        store.insert(event(id = "local-monitor", pubkey = "monitor", kind = 30166,
+            createdAt = 1000, tags = listOf(listOf("d", privateUrl))))
+        assertTrue(store.getRelayMonitors().isEmpty())
+        val snapshot = """
+            SNAPSHOT_V2
+            ---RELAY_HEALTH---
+            monitor|$privateUrl|1|||monitor|1000||||1
+            monitor|$publicUrl|2|||monitor|1001||||1
+        """.trimIndent()
+        store.restoreSnapshotFrom(StringReader(snapshot).buffered())
+        assertEquals(setOf(publicUrl), store.getRelayMonitors().keys)
+    }
+
+    @Test
     fun `snapshot restore migrates raw kind 30166 events to compact monitor state`() = runTest {
         val snapshot = """
             SNAPSHOT_V2

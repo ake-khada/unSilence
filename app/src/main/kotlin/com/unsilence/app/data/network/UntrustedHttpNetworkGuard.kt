@@ -72,6 +72,10 @@ internal fun InetAddress.isPublicInternetAddress(): Boolean {
     return true
 }
 
+/** The caller has already checked the spelling of the IP literal. */
+internal fun isPublicIpLiteral(host: String): Boolean =
+    host.toLiteralInetAddressOrNull()?.isPublicInternetAddress() == true
+
 private val IPV4_LITERAL = Regex("""\d{1,3}(?:\.\d{1,3}){3}""")
 
 /** [HttpUrl.host] strips IPv6 brackets. Calling InetAddress only for an

@@ -11,6 +11,25 @@ import org.junit.Test
  */
 class NormalizeRelayUrlTest {
 
+    @Test
+    fun `remote hints and other authors relay lists exclude local destinations`() {
+        val privateUrls = listOf(
+            "wss://node.LOCAL", "wss://node.localhost", "wss://node.internal",
+            "wss://node.lan", "wss://office.home.arpa", "wss://home.arpa",
+            "wss://127.1", "wss://0177.0.0.1", "wss://0x7f.1", "wss://127.0x0.1",
+            "wss://2130706433", "wss://0x7f.0.0.1", "wss://127.0.0.1", "wss://10.1.1.1", "wss://169.254.1.2",
+            "wss://100.64.0.2", "wss://192.168.10.2", "wss://[::ffff:127.0.0.1]",
+        )
+        val public = "wss://relay.example:443/room"
+        val hints = privateUrls + public
+        org.junit.Assert.assertEquals(listOf(public), normalizedRelayTargets(hints))
+        val tags = hints.map { listOf("r", it) }
+        org.junit.Assert.assertEquals(listOf(public), parseNip65RelayTags(tags).map { it.url })
+        assertNotNull(normalizeRelayEndpoint("wss://relay.lan"))
+        assertNotNull(normalizeRelayUrl("wss://8.8.8.8:443"))
+        assertNotNull(normalizeRelayUrl("wss://foo.internal.example"))
+    }
+
     // ── Crash regression: embedded tab ────────────────────────────────
 
     @Test
