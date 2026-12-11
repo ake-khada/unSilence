@@ -23,7 +23,7 @@ internal fun Throwable.routeInterruption(): RouteUnavailableException? {
     return null
 }
 
-private fun String.isOnion(): Boolean {
+internal fun String.isOnion(): Boolean {
     val host = trimEnd('.')
     return host.equals("onion", ignoreCase = true) || host.endsWith(".onion", ignoreCase = true)
 }

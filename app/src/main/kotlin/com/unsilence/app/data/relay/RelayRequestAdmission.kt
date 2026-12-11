@@ -15,6 +15,7 @@ import kotlinx.serialization.json.*
  */
 internal class RelayRequestAdmission(private val capacity: Int = 256) {
     private val active = HashMap<String, Request>()
+    private var publications: LinkedHashSet<String>? = null
     private var closed = false
 
     internal class Request(val subId: String, private val filters: List<EventFilter>) {
@@ -37,13 +38,24 @@ internal class RelayRequestAdmission(private val capacity: Int = 256) {
             // Local cancellation revokes admission even if the socket cannot send CLOSE.
             extractSubscriptionIdFromRaw(text)?.let(active::remove)
         }
+        if (text.startsWith("[\"EVENT\"")) {
+            if (!send()) return false
+            extractEventIdFromRaw(text)?.let { id ->
+                val sent = publications ?: LinkedHashSet<String>().also { publications = it }
+                sent.remove(id)
+                sent.add(id)
+                if (sent.size > 64) sent.remove(sent.first())
+            }
+            return true
+        }
         return send()
     }
 
     @Synchronized fun request(subId: String): Request? = active[subId]
     @Synchronized fun isCurrent(request: Request): Boolean = active[request.subId] === request
     @Synchronized fun close(request: Request) { active.remove(request.subId, request) }
-    @Synchronized fun clear() { closed = true; active.clear() }
+    @Synchronized fun consumePublication(id: String): Boolean = publications?.remove(id) == true
+    @Synchronized fun clear() { closed = true; active.clear(); publications = null }
 
     private fun parseRequest(text: String): Request? = try {
         val array = NostrJson.parseToJsonElement(text).jsonArray

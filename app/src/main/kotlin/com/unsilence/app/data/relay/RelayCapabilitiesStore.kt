@@ -272,13 +272,14 @@ interface RelaySkipCheck {
 class RelayCapabilitiesStore internal constructor(
     private val context: Context,
     private val networkMonitor: NetworkMonitor,
+    private val routes: NetworkRouteOwner? = null,
     private val torCooldowns: () -> TorRelayCooldowns? = { null },
 ) : RelaySkipCheck {
     @Inject internal constructor(
         @ApplicationContext context: Context,
         monitor: NetworkMonitor,
         routes: NetworkRouteOwner,
-    ) : this(context, monitor, { routes.torRelayCooldowns })
+    ) : this(context, monitor, routes, { routes.torRelayCooldowns })
 
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = MapSerializer(String.serializer(), RelayCapabilities.serializer())
@@ -559,6 +560,9 @@ class RelayCapabilitiesStore internal constructor(
         val c = caps[key]
         return computeRetryCooldownMs(isIntegral(url), c?.lastReason, strikes, c?.consecutiveFailures ?: 0)
     }
+
+    internal fun activeRelayHistory(socket: RoutedWebSocket?): RelayRouteHistory? =
+        routes?.historyFor(socket?.lane)
 
     internal fun activeTorCooldowns(socket: WebSocket?): TorRelayCooldowns? {
         val table = torCooldowns() ?: return null

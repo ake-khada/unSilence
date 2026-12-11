@@ -67,8 +67,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.unsilence.app.data.relay.Nip11Source
 import com.unsilence.app.data.relay.Reachability
+import com.unsilence.app.data.relay.RelayActivitySnapshot
+import com.unsilence.app.data.network.transport.NetworkRoute
 import com.unsilence.app.data.memory.RelayConfig
 import com.unsilence.app.data.relay.EyesAlliance
 import com.unsilence.app.data.relay.CountryStatus
@@ -118,9 +119,11 @@ fun RelayDetailScreen(
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
-    var entry by remember(relayUrl) { mutableStateOf<RelayDirectoryEntry?>(null) }
-    var loading by remember(relayUrl) { mutableStateOf(true) }
-    LaunchedEffect(relayUrl) {
+    val history by viewModel.relayHistory.collectAsStateWithLifecycle()
+    val activity = history.collectActivity()
+    var entry by remember(relayUrl, history) { mutableStateOf<RelayDirectoryEntry?>(null) }
+    var loading by remember(relayUrl, history) { mutableStateOf(true) }
+    LaunchedEffect(relayUrl, history) {
         loading = true
         entry = viewModel.loadRelayDetail(relayUrl)
         loading = false
@@ -162,10 +165,10 @@ fun RelayDetailScreen(
                     clipboard.setText(AnnotatedString(relayUrl))
                 }
 
+                ReachabilityRow(norm, activity, e)
                 if (loading && e == null) {
                     DetailSkeleton()
                 } else if (e != null) {
-                    ReachabilityRow(e)
                     StatsStrip(e)
                     if (!e.description.isNullOrBlank()) {
                         DetailSection("About") {
@@ -265,34 +268,33 @@ private fun RelayDetailHero(url: String, e: RelayDirectoryEntry?, loading: Boole
     }
 }
 
-/** Our differentiator — an honest verdict from THIS device's perspective (doc has no such row). */
 @Composable
-private fun ReachabilityRow(e: RelayDirectoryEntry) {
-    val rtt = e.ourRttMs ?: e.monitorRttMs
-    val (headline, detail, color) = when (e.reachability) {
-        Reachability.REACHABLE ->
-            if (e.ourRttMs != null) Triple("Healthy", "${e.ourRttMs}ms observed", latencyTier(e.ourRttMs))
-            else Triple("Reachable", if (rtt != null) "${rtt}ms (monitor)" else "latency untested", Mint)
-        Reachability.AUTH_WALL -> Triple("Requires auth", "this relay needs NIP-42 sign-in", Zap)
-        Reachability.DNS_BLOCKED -> Triple("DNS-blocked on your network", "couldn't resolve it from this device", Like)
-        Reachability.TIMEOUT_PRONE -> Triple("Slow / times out", "unreliable from your network", Zap)
-        Reachability.DEAD -> Triple("Unreachable", "no successful connection from here", Like)
-        Reachability.UNKNOWN -> Triple("Untested from your network", "no observation yet", Text3)
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = Spacing.medium)
-            .clip(RoundedCornerShape(10.dp))
-            .background(color.copy(alpha = 0.10f))
+internal fun ReachabilityRow(url: String, activity: RelayActivitySnapshot, entry: RelayDirectoryEntry? = null) {
+    val result = activity.entries[url]
+    val color = if (result != null) Mint else TextSecondary
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.medium)
+            .clip(RoundedCornerShape(10.dp)).background(color.copy(alpha = 0.10f))
             .padding(horizontal = Spacing.medium, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Box(modifier = Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(color))
-        Spacer(Modifier.width(10.dp))
-        Text(headline, color = color, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.width(6.dp))
-        Text("· $detail", color = TextSecondary, fontSize = 12.5f.appSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(activity.status(url, entry?.reachability), color = color, style = AppTextStyles.body, fontWeight = FontWeight.SemiBold)
+        if (activity.route == NetworkRoute.Tor) {
+            val path = if (isOnionRelay(url)) "Onion service" else "Tor exit to the public address"
+            Text(path, color = TextSecondary, style = AppTextStyles.footnote)
+        }
+        if (entry?.monitorPubkeys?.isNotEmpty() == true) {
+            Text("Seen by a relay monitor", color = TextSecondary, style = AppTextStyles.footnote)
+        }
+        if (entry?.reachability == Reachability.AUTH_WALL && !entry.auth) {
+            Text("Access restrictions reported", color = TextSecondary, style = AppTextStyles.footnote)
+        }
+        result?.readAt?.let {
+            Text("Last read ${activityAge(activity.now, it)}", color = TextSecondary, style = AppTextStyles.footnote)
+        }
+        result?.publishedAt?.let {
+            Text("Last publish accepted ${activityAge(activity.now, it)}", color = TextSecondary, style = AppTextStyles.footnote)
+        }
     }
 }
 
@@ -309,7 +311,7 @@ private fun StatsStrip(e: RelayDirectoryEntry) {
             .background(Surface1),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        StatCell(Modifier.weight(1f), if (rtt != null) "$rtt" else "—", "ms", "Latency", if (rtt != null) latencyTier(rtt) else Text3)
+        StatCell(Modifier.weight(1f), if (rtt != null) "$rtt" else "—", "ms", if (e.ourRttMs != null) "Device handshake" else "Monitor latency", if (rtt != null) latencyTier(rtt) else Text3)
         StatDivider()
         StatCell(Modifier.weight(1f), "${e.supportedNips.size}", null, "NIPs", TextPrimary)
         StatDivider()

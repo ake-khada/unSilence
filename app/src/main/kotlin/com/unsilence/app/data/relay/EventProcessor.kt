@@ -306,7 +306,10 @@ class EventProcessor @Inject constructor(
                 val request = requests.request(subId) ?: return false
                 // Remove before callbacks, which may issue a replacement REQ.
                 if (raw.startsWith("[\"CLOSED\"")) requests.close(request)
-                else connection.activeTorCooldowns?.clear(relayUrl)
+                else {
+                    connection.recordRead(eose = raw, subId = subId)
+                    connection.activeTorCooldowns?.clear(relayUrl)
+                }
             }
             dispatchToTaps(RelayTapMessage.Control(raw, relayUrl))
             return true
@@ -329,6 +332,7 @@ class EventProcessor @Inject constructor(
         // lifetime. Reuse it after small-cache eviction; a seen ID alone is not proof.
         (verifiedEvents[eventId] ?: pendingContent[eventId])?.let { cached ->
             if (!request.matches(cached) || !requests.isCurrent(request)) return false
+            connection.recordRead()
             val relayed = cached.forRelay(relayUrl)
             dispatchToTaps(RelayTapMessage.VerifiedEvent(subscriptionId, relayed))
             // WoT probes are read-only. Score batches commit once, behind the owner and route checks.
@@ -379,6 +383,8 @@ class EventProcessor @Inject constructor(
         val trustedEvent = event.withParsedRepostMetadata()
         // Verification can race cancellation/replay. Do not admit an obsolete request.
         if (!requests.isCurrent(request)) return false
+
+        connection.recordRead()
 
         // Deletions replay bounded tombstones; retaining their arbitrary payloads
         // here would undo MES's derived-only retention policy. Verify every arrival.
@@ -434,7 +440,9 @@ class EventProcessor @Inject constructor(
         if (!request.matches(event) || !connection.requests.isCurrent(request)) return null
         if (!verifySig(event)) return invalid()
         val trusted = event.withParsedRepostMetadata()
-        return trusted.takeIf { connection.requests.isCurrent(request) }
+        if (!connection.requests.isCurrent(request)) return null
+        connection.recordRead()
+        return trusted
     }
 
     // ── Dedup helpers ─────────────────────────────────────────────────────────

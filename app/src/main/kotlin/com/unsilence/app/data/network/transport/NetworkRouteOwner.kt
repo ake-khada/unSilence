@@ -1,6 +1,7 @@
 package com.unsilence.app.data.network.transport
 
 import android.util.Log
+import com.unsilence.app.data.relay.RelayRouteHistory
 import com.unsilence.app.data.relay.TorRelayCooldowns
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -54,6 +55,8 @@ internal class NetworkRouteOwner(
     val state = status.asStateFlow()
     @Volatile var torRelayCooldowns: TorRelayCooldowns? = null
         private set
+    private val history = MutableStateFlow(RelayRouteHistory(null))
+    val relayHistory = history.asStateFlow()
     private val restored = CompletableDeferred<Unit>()
     suspend fun awaitPolicy() = restored.await()
 
@@ -96,6 +99,7 @@ internal class NetworkRouteOwner(
                 synchronized(this) {
                     if (session !== first) return@post
                     if (selection == NetworkRoute.Tor) torRelayCooldowns = TorRelayCooldowns()
+                    history.value = RelayRouteHistory(selection)
                     first.route = selection
                     first.stored = true
                     restored.complete(Unit)
@@ -129,6 +133,11 @@ internal class NetworkRouteOwner(
         return traffic.lane.clients(tor, cache).also { traffic.clients = it }
     }
 
+    @Synchronized fun historyFor(lane: RouteLane?): RelayRouteHistory? {
+        if (lane !== session.content.lane || lane.activeRoute == null) return null
+        return history.value
+    }
+
     @Synchronized fun foreground() {
         inForeground = true
         demand(session)
@@ -156,7 +165,10 @@ internal class NetworkRouteOwner(
     private fun replace(route: NetworkRoute, persist: Boolean, demanded: Boolean, recovering: Boolean = false) {
         val old = session
         old.invalidate()
-        if (route != old.route) torRelayCooldowns = if (route == NetworkRoute.Tor) TorRelayCooldowns() else null
+        if (route != old.route) {
+            torRelayCooldowns = if (route == NetworkRoute.Tor) TorRelayCooldowns() else null
+            history.value = RelayRouteHistory(route)
+        }
         val next = Session(old.id + 1, route, recovering)
         next.demanded = demanded
         session = next
@@ -264,6 +276,7 @@ internal class NetworkRouteOwner(
         if (owner == pubkey) return
         owner = pubkey
         rotate(account = true)
+        history.value = RelayRouteHistory(session.route)
         if (session.route == NetworkRoute.Tor) torRelayCooldowns = TorRelayCooldowns()
     }
 

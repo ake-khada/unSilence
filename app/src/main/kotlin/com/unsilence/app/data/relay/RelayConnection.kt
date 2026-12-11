@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import android.os.SystemClock
 import android.util.Log
 import com.unsilence.app.data.network.transport.RoutedWebSocket
 import com.unsilence.app.data.network.transport.routeInterruption
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -24,6 +27,13 @@ import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "RelayConnection"
 private const val MAX_RELAY_MESSAGE_CHARS = 512 * 1024
+
+internal fun isCompleteEose(raw: String, subId: String?): Boolean = try {
+    val frame = NostrJson.parseToJsonElement(raw).jsonArray
+    subId != null && frame.size == 2 && frame[0] == JsonPrimitive("EOSE") && frame[1] == JsonPrimitive(subId)
+} catch (_: IllegalArgumentException) {
+    false
+}
 
 enum class RelayState { CONNECTING, CONNECTED, DISCONNECTED, FAILED }
 
@@ -103,6 +113,26 @@ class RelayConnection(
     val state: StateFlow<RelayState> get() = _state.asStateFlow()
 
     private var ws: WebSocket? = null
+    @Volatile private var observedSocket: RoutedWebSocket? = null
+    private var nextReadUpdate = 0L
+
+    /** Called after subscription admission, never from synthetic completion or a handshake. */
+    internal fun recordRead(eose: String? = null, subId: String? = null) {
+        val socket = observedSocket ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (now < nextReadUpdate) return
+        val history = capabilitiesStore?.activeRelayHistory(socket) ?: return
+        if (eose != null && !isCompleteEose(eose, subId)) return
+        history.record(url, publish = false)
+        nextReadUpdate = now + RelayRouteHistory.UPDATE_MS
+    }
+
+    internal fun recordPublishReply(id: String, accepted: Boolean) {
+        if (requests.consumePublication(id) && accepted) {
+            capabilitiesStore?.activeRelayHistory(observedSocket)?.record(url, publish = true)
+        }
+    }
+
     internal val usesTorTimeouts: Boolean get() = (ws as? RoutedWebSocket)?.usesTorTimeouts == true
     private val connected = AtomicBoolean(false)
     // The upgrade callback and the local deadline can race. Only the winner reports it.
@@ -205,6 +235,10 @@ class RelayConnection(
 
     private inner class Listener : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            // Attribute the route to this relay only when the upgrade ended at its requested address.
+            if (webSocket is RoutedWebSocket && response.request.url == webSocket.request().url) {
+                observedSocket = webSocket
+            }
             val wasPending = pendingUpgrade.compareAndSet(this, null)
             capabilitiesStore?.recordSocketOutcome(url, webSocket, null, response, trackTorHandshake = wasPending && !terminated.isCompleted)
             _state.value = RelayState.CONNECTED

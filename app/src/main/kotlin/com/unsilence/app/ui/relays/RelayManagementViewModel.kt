@@ -1,6 +1,9 @@
 package com.unsilence.app.ui.relays
 
 import android.net.Uri
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.unsilence.app.data.network.transport.NetworkRoute
+import com.unsilence.app.data.relay.RelayDirectoryEntry
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import com.unsilence.app.ui.shared.PendingEdits
@@ -48,7 +51,7 @@ sealed interface RelaySetSaveState {
 }
 
 @HiltViewModel
-class RelayManagementViewModel @Inject constructor(
+class RelayManagementViewModel @Inject internal constructor(
     private val memoryEventStore: MemoryEventStore,
     private val relayPreferencesStore: RelayPreferencesStore,
     private val relayPool: RelayPool,
@@ -56,8 +59,10 @@ class RelayManagementViewModel @Inject constructor(
     private val keyManager: KeyManager,
     private val signingManager: SigningManager,
     private val blossomImageUploader: BlossomImageUploader,
+    routes: NetworkRouteOwner,
     private val initGate: com.unsilence.app.data.init.InitGate,
 ) : ViewModel() {
+    internal val relayHistory = routes.relayHistory
     internal val pendingEdits = PendingEdits(viewModelScope)
 
 
@@ -65,8 +70,13 @@ class RelayManagementViewModel @Inject constructor(
     suspend fun measureRtt(url: String): Int? = relayPool.measureRtt(url)
 
     /** §05 detail page: device NIP-11 overlay + live RTT + reachability for one relay. */
-    suspend fun loadRelayDetail(url: String): com.unsilence.app.data.relay.RelayDirectoryEntry? =
-        relayPool.buildRelayDetail(url)
+    suspend fun loadRelayDetail(url: String): RelayDirectoryEntry? {
+        val key = normalizeRelayUrl(url) ?: return null
+        if (relayHistory.value.route != NetworkRoute.Tor && isOnionRelay(key)) {
+            return relayDirectory.value[key]?.copy(ourRttMs = null) ?: RelayDirectoryEntry(key)
+        }
+        return relayPool.buildRelayDetail(key)
+    }
 
     /** Reactive profile for the relay's operator (NIP-11 pubkey) — resolves the npub to a
      *  NIP-05 / display name once the kind-0 is in MES. */

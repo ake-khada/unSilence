@@ -4300,6 +4300,7 @@ class RelayPool @Inject constructor(
                             }
                         }
                         raw.startsWith("[\"EOSE\"") && extractEoseSubId(raw) == subId -> {
+                            if (conn.requests.request(subId) != null) conn.recordRead(eose = raw, subId = subId)
                             conn.send("""["CLOSE","$subId"]""")
                             page++
                             val done = pageCount == 0 ||
@@ -6048,6 +6049,10 @@ class RelayPool @Inject constructor(
             val eventId = arr[1].jsonPrimitive.content
             val success = arr[2].jsonPrimitive.boolean
             val message = arr.getOrNull(3)?.jsonPrimitive?.content ?: ""
+
+            if (arr.size == 4 && arr[1].jsonPrimitive.isString && !arr[2].jsonPrimitive.isString && arr[3].jsonPrimitive.isString) {
+                conn.recordPublishReply(eventId, success)
+            }
 
             // Notify publish tracker if registered
             publishOkCallbacks[eventId]?.invoke(conn.url, success, message)

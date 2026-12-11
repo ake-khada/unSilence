@@ -66,7 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.unsilence.app.data.relay.Reachability
+import com.unsilence.app.data.relay.RelayActivitySnapshot
 import com.unsilence.app.data.relay.RelayDirectory
 import com.unsilence.app.data.relay.RelayDirectoryEntry
 import com.unsilence.app.data.relay.normalizeRelayUrl
@@ -83,15 +83,10 @@ import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
 
-/**
- * §04 Relay Discovery — the directory's front door. Turns "paste a wss:// URL you already know"
- * into a browsable, health-ranked, social directory. The DEFAULT SORT is the product identity:
- * computeDirectoryScore is reachability-weighted, so "works from here" outranks "globally famous"
- * — and DNS-blocked/dead relays sort to the bottom but stay VISIBLE (honesty over polish). The
- * directory firehose fires HERE (on open) and nowhere else — it costs nothing until you discover.
- */
+/** On-demand relay directory. Local subscription outcomes determine the read section;
+ * ranking within each section retains the directory's existing health and popularity signals. */
 enum class DiscoveryFacet(val label: String) {
-    ALL("All"), FAST("Fast"), FREE("Free"), PAID("Paid"),
+    ALL("All"), FAST("Fast at monitor"), FREE("Free"), PAID("Paid"),
     SEARCH("Search"), MEDIA("Media"), OUTSIDE_14("Outside 14 Eyes")
 }
 
@@ -108,6 +103,8 @@ fun RelayDiscoveryScreen(
     LaunchedEffect(Unit) { viewModel.ensureDirectory() }   // firehose runs ONLY here
 
     val directory by viewModel.relayDirectory.collectAsStateWithLifecycle()
+    val history by viewModel.relayHistory.collectAsStateWithLifecycle()
+    val activity = history.collectActivity()
     val building by viewModel.directoryBuilding.collectAsStateWithLifecycle()
     // Before the build flag has flipped true at least once, assume we're loading — avoids a
     // one-frame "no relays" flash on first open while ensureDirectory() spins up.
@@ -173,10 +170,10 @@ fun RelayDiscoveryScreen(
                         directory.values.asSequence()
                             .filter { matchesQuery(it, query) }
                             .filter { matchesFacet(it, pageFacet, nowSeconds) }
-                            .sortedByDescending { score(it) }   // reachability-weighted: works-from-here wins
+                            .sortedByDescending { score(it) }
                             .toList()
                     }
-                    DiscoveryList(pageRanked, pageFacet, searching, addedUrls, onAdd = { addSheetUrl = it }, onOpenDetail = onOpenDetail)
+                    DiscoveryList(pageRanked, pageFacet, searching, activity, addedUrls, onAdd = { addSheetUrl = it }, onOpenDetail = onOpenDetail)
                 }
             }
         }
@@ -197,6 +194,7 @@ fun RelayDiscoveryScreen(
 private fun LazyListScope.relaySection(
     label: String,
     list: List<RelayDirectoryEntry>,
+    activity: RelayActivitySnapshot,
     addedUrls: Set<String>,
     onAdd: (String) -> Unit,
     onOpenDetail: (String) -> Unit,
@@ -213,15 +211,14 @@ private fun LazyListScope.relaySection(
         )
     }
     items(list, key = { "${label}:${it.url}" }) {
-        DiscoveryCard(it, isAdded = normalizeRelayUrl(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
+        DiscoveryCard(it, activity, isAdded = normalizeRelayUrl(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
     }
 }
 
 // ── Card ──────────────────────────────────────────────────────────────────────
 
 @Composable
-private fun DiscoveryCard(e: RelayDirectoryEntry, isAdded: Boolean, onAdd: () -> Unit, onClick: () -> Unit) {
-    val unreachable = e.reachability == Reachability.DNS_BLOCKED || e.reachability == Reachability.DEAD
+private fun DiscoveryCard(e: RelayDirectoryEntry, activity: RelayActivitySnapshot, isAdded: Boolean, onAdd: () -> Unit, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -246,18 +243,15 @@ private fun DiscoveryCard(e: RelayDirectoryEntry, isAdded: Boolean, onAdd: () ->
                 Text(e.description!!, color = TextSecondary, fontSize = 12.5f.appSp, lineHeight = 17.appSp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.height(8.dp))
+            val status = activity.status(e.url, e.reachability)
+            Text(status, style = AppTextStyles.footnote, color = if (activity.entries.containsKey(e.url)) Mint else TextSecondary)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (unreachable) {
-                    FootStat(dot = Like, text = "unreachable on your network", color = Like)
-                } else {
-                    val latency = e.ourRttMs ?: e.monitorRttMs
-                    latencyLabel(latency)?.let { FootStat(dot = latencyTier(latency), text = it, color = TextSecondary) }
-                }
+                e.monitorRttMs?.let { FootStat(dot = null, text = "Monitor ${it}ms", color = TextSecondary) }
                 if (e.followsUsing > 0) FootStat(dot = null, text = "${e.followsUsing} you follow", color = TextSecondary)
                 // Inline capability markers — same treatment as Search, color-coded.
                 // Paid renders after Search, or in its place when there's no Search.
-                if (e.supportedNips.contains(50) && !unreachable) Text("Search", color = Brand.copy(alpha = 0.7f), fontSize = 11.5f.appSp, fontWeight = FontWeight.Medium)
-                if (e.payment && !unreachable) Text("Paid", color = Zap.copy(alpha = 0.7f), fontSize = 11.5f.appSp, fontWeight = FontWeight.Medium)
+                if (e.supportedNips.contains(50)) Text("Search", color = Brand.copy(alpha = 0.7f), fontSize = 11.5f.appSp, fontWeight = FontWeight.Medium)
+                if (e.payment) Text("Paid", color = Zap.copy(alpha = 0.7f), fontSize = 11.5f.appSp, fontWeight = FontWeight.Medium)
             }
         }
         Spacer(Modifier.width(Spacing.medium))
@@ -392,10 +386,11 @@ private fun FacetChips(activeIndex: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun DiscoveryList(
+internal fun DiscoveryList(
     ranked: List<RelayDirectoryEntry>,
     facet: DiscoveryFacet,
     searching: Boolean,
+    activity: RelayActivitySnapshot,
     addedUrls: Set<String>,
     onAdd: (String) -> Unit,
     onOpenDetail: (String) -> Unit,
@@ -406,15 +401,21 @@ private fun DiscoveryList(
                 item { NoMatches(if (searching) "No relays match your search." else "No ${facet.label} relays found.") }
             } else {
                 items(ranked, key = { it.url }) {
-                    DiscoveryCard(it, isAdded = normalizeRelayUrl(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
+                    DiscoveryCard(it, activity, isAdded = normalizeRelayUrl(it.url) in addedUrls, onAdd = { onAdd(it.url) }) { onOpenDetail(it.url) }
                 }
             }
         } else {
-            // "All" page — sections. "Works on your network" leads (the identity statement),
-            // then the social killer module, then specialty.
-            relaySection("Works on your network", ranked.filter { it.reachability == Reachability.REACHABLE }.take(SECTION_CAP), addedUrls, onAdd, onOpenDetail)
-            relaySection("Used by people you follow", ranked.filter { it.followsUsing > 0 }.sortedByDescending { it.followsUsing }.take(SECTION_CAP), addedUrls, onAdd, onOpenDetail)
-            relaySection("Specialty & community", ranked.filter { it.restrictedWrites || it.auth }.take(SECTION_CAP), addedUrls, onAdd, onOpenDetail)
+            val read = ranked.filter { activity.entries[it.url]?.readAt != null }.take(SECTION_CAP)
+            val followed = ranked.filter { it.followsUsing > 0 }.sortedByDescending { it.followsUsing }.take(SECTION_CAP)
+            val monitored = ranked.filter { it.monitorPubkeys.isNotEmpty() && it !in read }.take(SECTION_CAP)
+            val specialty = ranked.filter { it.restrictedWrites || it.auth }.take(SECTION_CAP)
+            if (read.isEmpty() && followed.isEmpty() && monitored.isEmpty() && specialty.isEmpty()) {
+                relaySection("Known relays", ranked.take(SECTION_CAP), activity, addedUrls, onAdd, onOpenDetail)
+            }
+            relaySection(activity.route.readLabel, read, activity, addedUrls, onAdd, onOpenDetail)
+            relaySection("Used by people you follow", followed, activity, addedUrls, onAdd, onOpenDetail)
+            relaySection("Seen by a relay monitor", monitored, activity, addedUrls, onAdd, onOpenDetail)
+            relaySection("Specialty & community", specialty, activity, addedUrls, onAdd, onOpenDetail)
             item { Spacer(Modifier.height(32.dp)) }
         }
     }
@@ -460,20 +461,13 @@ private fun matchesQuery(e: RelayDirectoryEntry, query: String): Boolean {
 
 internal fun matchesFacet(e: RelayDirectoryEntry, facet: DiscoveryFacet, nowSeconds: Long): Boolean = when (facet) {
     DiscoveryFacet.ALL -> true
-    DiscoveryFacet.FAST -> (e.ourRttMs ?: e.monitorRttMs)?.let { it in 0..149 } == true
+    DiscoveryFacet.FAST -> e.monitorRttMs?.let { it in 0..149 } == true
     DiscoveryFacet.FREE -> !e.payment
     DiscoveryFacet.PAID -> e.payment
     DiscoveryFacet.SEARCH -> e.supportedNips.contains(50)
     DiscoveryFacet.MEDIA -> e.supportedNips.contains(96)
     // Only recent, sourced, unambiguous observations qualify. Never affects routing.
     DiscoveryFacet.OUTSIDE_14 -> RelayDirectory.isReportedOutsideFourteenEyes(e, nowSeconds)
-}
-
-private fun latencyLabel(ms: Int?): String? = when {
-    ms == null -> null
-    ms < 150 -> "fast · ${ms}ms"
-    ms <= 500 -> "ok · ${ms}ms"
-    else -> "slow · ${ms}ms"
 }
 
 private fun discoveryHost(url: String): String =
