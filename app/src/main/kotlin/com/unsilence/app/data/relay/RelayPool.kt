@@ -166,10 +166,10 @@ internal fun ensureRelayPoolCapacity(
     return forceEvict && evictMostIdle() && currentSize() < cap
 }
 
-internal fun <T> resetRelayOneShotBookkeeping(
+internal fun <Q : java.util.Queue<*>> resetRelayOneShotBookkeeping(
     url: String,
     counts: ConcurrentHashMap<String, AtomicInteger>,
-    queues: ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<T>>,
+    queues: ConcurrentHashMap<String, Q>,
 ) {
     counts.remove(url)
     queues.remove(url)
@@ -718,6 +718,23 @@ class RelayPool @Inject constructor(
         return false
     }
 
+    /** A private inbox socket has a neutral diagnostic label. Check its real target at every send. */
+    internal suspend fun <T> withInboxConnection(
+        connection: RelayConnection,
+        active: () -> Boolean,
+        action: suspend () -> T,
+    ): T? = try {
+        if (!active() || !connectTrackedEphemeral(connection)) null else {
+            connection.awaitConnected()
+            if (active()) action() else null
+        }
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        null
+    } finally {
+        closeTrackedEphemeral(connection)
+    }
+
     private fun closeTrackedEphemeral(connection: RelayConnection) {
         if (activeEphemeralConnections.remove(connection)) {
             ephemeralSemaphore.release()
@@ -1020,7 +1037,7 @@ class RelayPool @Inject constructor(
     private val relayQueueWakes = mutableMapOf<String, RelayQueueWake>()
 
     private val relayReqQueue =
-        ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedQueue<QueuedRelayReq>>()
+        ConcurrentHashMap<String, java.util.concurrent.ConcurrentLinkedDeque<QueuedRelayReq>>()
     /** Exact socket that owns each counted one-shot. A URL replacement must not
      *  let cleanup from the old socket decrement the new socket's counter. */
     private val relayOneShotOwners =
@@ -1205,8 +1222,12 @@ class RelayPool @Inject constructor(
             if (onionReads.holdsNewOneShots(current) || relayReqQueue[current.url]?.isNotEmpty() == true ||
                 count.get() >= effectiveCap || !canSendToRelay(current.url)
             ) {
-                val queue = relayReqQueue.computeIfAbsent(current.url) { java.util.concurrent.ConcurrentLinkedQueue() }
-                queue.add(QueuedRelayReq(req, requestClass, bypassCooldown, threadSubId))
+                val queue = relayReqQueue.computeIfAbsent(current.url) { java.util.concurrent.ConcurrentLinkedDeque() }
+                val pending = QueuedRelayReq(req, requestClass, bypassCooldown, threadSubId)
+                // A tap can otherwise time out behind the thread's own burst of requests.
+                // Keep the normal slot, cooldown and token checks in flushRelayQueue.
+                if (threadSubId?.startsWith(INBOX_SUB_PREFIX) == true) queue.addFirst(pending)
+                else queue.addLast(pending)
                 Log.d(TAG, "Queued REQ for ${current.url} (${count.get()}/$MAX_CONCURRENT_REQS_PER_RELAY active)")
                 flushRelayQueue(current)
                 return@synchronized

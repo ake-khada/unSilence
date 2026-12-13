@@ -1,0 +1,153 @@
+package com.unsilence.app.data.relay
+
+import com.unsilence.app.data.memory.MAX_FUTURE_DRIFT_SECONDS
+import com.unsilence.app.data.memory.MemoryEventStore
+import com.unsilence.app.data.memory.NostrEvent
+import com.unsilence.app.data.network.transport.NetworkRouteOwner
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import java.util.UUID
+import javax.inject.Inject
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+
+internal const val INBOX_SUB_PREFIX = "thread-list-"
+
+internal fun threadRequest(id: String, filter: NostrFilter) = buildJsonArray {
+    add(JsonPrimitive("REQ"))
+    add(JsonPrimitive(id))
+    add(filter.toWireJsonObject())
+}.toString()
+
+/** One signed NIP-17 declaration, held only for this action. Never substitute public read relays. */
+internal class InboxList(private val author: String) {
+    private var newest: NostrEvent? = null
+
+    @Synchronized
+    fun accept(event: NostrEvent) {
+        if (event.pubkey != author || event.kind != 10050 ||
+            event.createdAt > System.currentTimeMillis() / 1000L + MAX_FUTURE_DRIFT_SECONDS
+        ) return
+        val old = newest
+        if (shouldAcceptProfileRelayEvent(old?.createdAt, event.createdAt, old?.id, event.id)) newest = event
+    }
+
+    @Synchronized
+    fun addresses(blocked: Set<String>): List<String> =
+        parseNip51RelayTags(newest?.tags.orEmpty()).filterNot(blocked::contains).take(3)
+}
+
+/** Retained by the active editor for manual retry only. Never serialize this object. */
+internal class PendingCopies(
+    val owner: String,
+    val packets: ThreadReplyPackets,
+    private val recipientInbox: List<String>,
+    private val senderInbox: List<String>,
+) {
+    private val accepted = mutableSetOf<String>()
+    val recipientAccepted get() = packets.recipient.id in accepted
+    val senderAccepted get() = packets.sender.id in accepted
+    val complete get() = recipientAccepted && senderAccepted
+
+    fun acknowledge(id: String) {
+        if (id == packets.recipient.id || id == packets.sender.id) accepted.add(id)
+    }
+
+    /** At most one connection per distinct server, including shared inboxes. */
+    fun remaining(): Map<String, List<Event>> = buildMap<String, MutableList<Event>> {
+        if (!recipientAccepted) for (url in recipientInbox) getOrPut(url) { mutableListOf() }.add(packets.recipient)
+        if (!senderAccepted) for (url in senderInbox) getOrPut(url) { mutableListOf() }.add(packets.sender)
+    }
+}
+
+internal class ThreadReplyRelays @Inject constructor(
+    private val routes: NetworkRouteOwner,
+    private val pool: RelayPool,
+    private val processor: EventProcessor,
+    private val store: MemoryEventStore,
+    private val preferences: RelayPreferencesStore,
+) {
+    internal suspend fun discover(author: String, active: () -> Boolean): List<String> {
+        val blocked = pool.getBlockedUrls()
+        fun sources(urls: List<String>) = urls.mapNotNull(::normalizeRelayUrl).distinct()
+            .filterNot(blocked::contains).take(2)
+        val targets = (sources(preferences.indexerRelayUrlsSnapshot()) + sources(store.writeRelaysFor(author))).distinct()
+        if (targets.isEmpty() || !active()) return emptyList()
+        val id = INBOX_SUB_PREFIX + UUID.randomUUID()
+        val request = threadRequest(id, NostrFilter(kinds = listOf(10050), authors = listOf(author), limit = 1))
+        val list = InboxList(author)
+        val tap = RelayMessageTap { message ->
+            if (message is RelayTapMessage.VerifiedEvent && message.subscriptionId == id &&
+                message.event.relayUrl in targets
+            ) list.accept(message.event)
+        }
+        processor.registerTap(tap)
+        return try {
+            pool.fetchOneShotOutcomes(id, targets, request, 5_000, includeActiveFeedRelay = true)
+            if (!active()) emptyList()
+            else list.addresses(pool.getBlockedUrls())
+        } finally {
+            processor.unregisterTap(tap)
+        }
+    }
+
+    private suspend fun <T> open(
+        owner: String,
+        url: String,
+        active: () -> Boolean,
+        action: suspend (RelayConnection, () -> Boolean) -> T,
+    ): T? {
+        val job = currentCoroutineContext().job
+        val allowed = { job.isActive && active() && url !in pool.getBlockedUrls() }
+        if (normalizeRelayUrl(url) != url || !allowed()) return null
+        val connection = routes.inboxConnection(owner, url, allowed) ?: return null
+        return pool.withInboxConnection(connection, allowed) { action(connection, allowed) }
+    }
+
+    internal suspend fun deliver(copies: PendingCopies, active: () -> Boolean) {
+        val owner = copies.owner
+        withTimeoutOrNull(10_000) {
+            channelFlow {
+                for ((url, wraps) in copies.remaining()) launch {
+                    open(owner, url, active) { connection, allowed ->
+                        connection.deliverWraps(wraps, allowed) { id -> trySend(id) }
+                    }
+                }
+            }.firstOrNull { id ->
+                copies.acknowledge(id)
+                copies.complete
+            }
+        }
+    }
+
+    internal suspend fun read(
+        signer: NostrSignerSync,
+        thread: InboxThread,
+        active: () -> Boolean,
+    ): InboxPage? {
+        val urls = discover(signer.pubKey, active)
+        if (urls.isEmpty() || !active()) return null
+        val budget = InboxBudget()
+        var completed = 0
+        withTimeoutOrNull(15_000) {
+            for (url in urls) {
+                currentCoroutineContext().ensureActive()
+                if (!active() || budget.exhausted) break
+                val eose = withTimeoutOrNull(7_500) {
+                    open(signer.pubKey, url, active) { connection, allowed ->
+                        connection.readWraps(processor, signer, thread, budget, url, allowed)
+                    }
+                }
+                if (eose == true) completed++
+            }
+        }
+        return if (active()) InboxPage(budget.replies(), completed == urls.size) else null
+    }
+}

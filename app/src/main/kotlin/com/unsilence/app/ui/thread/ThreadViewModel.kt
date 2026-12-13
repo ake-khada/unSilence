@@ -145,6 +145,7 @@ class ThreadViewModel @Inject constructor(
     private val memoryEventStore: MemoryEventStore,
     private val relayPool: RelayPool,
     private val keyManager: KeyManager,
+    private val replyDelivery: dagger.Lazy<ThreadReplyDelivery>,
     private val userRepository: UserRepository,
     private val outboxResolver: OutboxRelayResolver,
     private val cardHydrator: CardHydrator,
@@ -181,6 +182,26 @@ class ThreadViewModel @Inject constructor(
             wotLookupSnapshot(subjects, memoryEventStore::displayWotFor)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
+    internal val privateReplies get() = replyDelivery.get()
+    internal val reader = PrivateReplyReader(viewModelScope)
+
+    internal fun loadPrivateReplies(focusedId: String): String? {
+        val account = pubkeyHex ?: return LOCAL_SIGNER_REQUIRED
+        if (!privateReplies.local(account)) return LOCAL_SIGNER_REQUIRED
+        val thread = privateReplies.thread(focusedId) ?: return REPLY_UNAVAILABLE
+        if (thread.root != focusedId || !screenActive.value) return REPLY_UNAVAILABLE
+        reader.load(thread) {
+            val page = privateReplies.read(account, thread) ?: return@load null
+            withContext(Dispatchers.Default) {
+                page.forThread(
+                    thread.root, _uiState.value.replies, account, memoryEventStore.getMuteList(account),
+                    memoryEventStore.getFollows(account).orEmpty(), memoryEventStore::wotFor,
+                )
+            }.takeIf { privateReplies.local(account) && screenActive.value }
+        }
+        return null
+    }
+
     private val routeFlow = MutableStateFlow<ThreadRelayRoute?>(null)
     // Non-navigation clients (e.g. the immersive engagement sheet) remain active
     // until clearThread; navigation explicitly supplies its resumed lifecycle.
@@ -198,7 +219,10 @@ class ThreadViewModel @Inject constructor(
                 pausedRootEngagement = held.rootEngagementForResume(memoryEventStore, pausedRootEngagement)
             }
         }
-        if (!active) loadJob?.cancel()
+        if (!active) {
+            reader.hide()
+            loadJob?.cancel()
+        }
         retainRoot(routeFlow.value?.rootId.takeIf { active })
         if (active) wotHydrationCoalescer.requestHydration(_wotSubjects.value)
     }
@@ -215,6 +239,7 @@ class ThreadViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        reader.hide()
         pausedRootEngagement = null
         retainRoot(null)
         super.onCleared()
@@ -423,6 +448,7 @@ class ThreadViewModel @Inject constructor(
 
     /** Wipe stale state so next open doesn't flash old content. */
     fun clearThread() {
+        reader.hide()
         screenActive.value = false
         retainRoot(null)
         loadJob?.cancel()
@@ -446,6 +472,7 @@ class ThreadViewModel @Inject constructor(
      * coordinate-aware comments; anything else uses the standard #e thread fetch.
      */
     private fun applyRoot(route: ThreadRelayRoute) {
+        if (reader.thread?.root != route.rootId) reader.hide()
         val rootId = route.rootId
         val urls = route.compatibilityRelays
         retainRoot(rootId.takeIf { screenActive.value })

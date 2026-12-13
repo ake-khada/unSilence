@@ -185,6 +185,7 @@ import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
+import com.unsilence.app.ui.thread.PrivateReplyScreen
 import com.unsilence.app.ui.thread.ThreadScreen
 
 
@@ -720,7 +721,9 @@ internal fun AppNavigation(
                         )
                     }
                 }
+                is AppDestination.PrivateReply -> PrivateReplyScreen(destination.parentId, navigator::pop)
                 is AppDestination.Thread -> ThreadScreen(
+                    onPrivateReply = { navigator.push(AppDestination.PrivateReply(it)) },
                     drafts = drafts,
                     onResumeDraft = resumeCard,
                     onArticleClick = { row, focus -> navigator.push(articleDestination(row, focus)) },

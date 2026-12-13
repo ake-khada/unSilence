@@ -3,6 +3,7 @@ package com.unsilence.app.data.network.transport
 import com.unsilence.app.data.BROWSER_USER_AGENT
 import com.unsilence.app.data.network.Nip05HttpClient
 import com.unsilence.app.data.network.UntrustedHttpNetworkGuard
+import com.unsilence.app.data.network.isPublicInternetAddress
 import com.unsilence.app.data.relay.RECONNECT_HANDSHAKE_TIMEOUT_MS
 import com.unsilence.app.data.wallet.ZAP_NETWORK_LEG_TIMEOUT_MS
 import okhttp3.Cache
@@ -115,6 +116,17 @@ internal class TransportClients(
         publicDestinations.newBuilder()
             .followRedirects(false).followSslRedirects(false)
             .callTimeout(15, SECONDS).addNetworkInterceptor(guard).build()
+    }
+    // A signed inbox list can name another operator's service. Use the guarded Tor
+    // socket or public DNS answers on Direct, and never redirect an inbox handshake.
+    val inbox by lazy {
+        publicDestinations.newBuilder().followRedirects(false).followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .dns { host ->
+                publicDestinations.dns.lookup(host).also { answers ->
+                    if (!tor && answers.any { !it.isPublicInternetAddress() }) throw java.io.IOException("Non-public address")
+                }
+            }.build()
     }
     val onionRelay by lazy {
         relay.newBuilder().followRedirects(false).followSslRedirects(false).build()

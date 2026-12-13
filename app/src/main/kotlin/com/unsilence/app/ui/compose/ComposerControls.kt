@@ -79,6 +79,7 @@ internal fun PlainComposerText(
     text: String,
     placeholder: String,
     autoFocus: Boolean = true,
+    maxLength: Int = ParseLimits.MAX_NOTE_PARSE_CHARS,
     onChange: (String) -> Unit,
 ) {
     val notice = LocalShowSnackbar.current
@@ -87,7 +88,7 @@ internal fun PlainComposerText(
         pendingInsert = null, onInsertConsumed = {}, autoFocus = autoFocus,
         placeholder = placeholder, modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
         acceptText = {
-            val fits = it.length <= ParseLimits.MAX_NOTE_PARSE_CHARS
+            val fits = it.length <= maxLength
             if (!fits) notice("This post is too long")
             fits
         },

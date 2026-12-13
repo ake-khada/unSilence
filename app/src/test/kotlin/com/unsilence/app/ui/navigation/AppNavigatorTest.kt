@@ -7,6 +7,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppNavigatorTest {
+    @Test fun privateReplyProtectsEditorAndCanOnlySerializeItsPublicParent() {
+        val nav = navigator()
+        val editor = AppDestination.PrivateReply("parent")
+        nav.push(editor)
+        assertTrue(nav.hasOpenEditorOrRoom())
+        assertEquals("""{"parentId":"parent"}""", Json.encodeToString(editor))
+        nav.pop()
+        assertFalse(nav.hasOpenEditorOrRoom())
+    }
+
     @Test fun `topic search and nested results return to their exact caller`() {
         val nav = navigator()
         val landing = nav.backStack.last()
@@ -36,6 +46,7 @@ class AppNavigatorTest {
             AppDestination.RelayDetail("wss://relay.example"),
             AppDestination.RelaySettings, AppDestination.RelayDiscovery,
             AppDestination.PrivateRoom("ws://localhost:4869"),
+            AppDestination.PrivateReply("public-parent"),
             AppDestination.CreateRelaySet, AppDestination.EmojiSettings,
             AppDestination.ZapSettings, AppDestination.StartGraph,
             AppDestination.Settings, AppDestination.EditProfile,

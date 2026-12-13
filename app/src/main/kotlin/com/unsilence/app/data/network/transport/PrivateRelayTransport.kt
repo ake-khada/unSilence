@@ -66,10 +66,18 @@ internal class PrivateRelayTransport internal constructor(
 internal fun TransportClients.privateOnion(address: PrivateRelayAddress, active: () -> Boolean): RelayConnection {
     val route = lane ?: throw IOException("Requires Tor")
     if (!tor || address.route != NetworkRoute.Tor) throw IOException("Invalid room route")
+    return route.privateConnection(onionRelay, address.url) { route.activeRoute == NetworkRoute.Tor && active() }
+}
+
+/** Keep addresses, server close text and transport errors out of shared relay diagnostics. */
+internal fun RouteLane.privateConnection(
+    sockets: WebSocket.Factory,
+    url: String,
+    active: () -> Boolean,
+): RelayConnection {
     return RelayConnection(ROOM_LABEL, WebSocket.Factory { request, listener ->
-        if (!active() || route.activeRoute != NetworkRoute.Tor) throw IOException("Room closed")
-        // The real URL, server-supplied close text and transport exception stay out of relay logs.
-        route.socket(onionRelay, request.newBuilder().url(address.url).build(), object : WebSocketListener() {
+        if (!active()) throw IOException("Private connection closed")
+        socket(sockets, request.newBuilder().url(url).build(), object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (active()) listener.onOpen(webSocket, response) else webSocket.cancel()
             }

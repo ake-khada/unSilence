@@ -1,6 +1,7 @@
 package com.unsilence.app.data.network.transport
 
 import android.util.Log
+import com.unsilence.app.data.relay.RelayConnection
 import com.unsilence.app.data.relay.RelayRouteHistory
 import com.unsilence.app.data.relay.TorRelayCooldowns
 import kotlinx.coroutines.CancellationException
@@ -141,6 +142,13 @@ internal class NetworkRouteOwner(
 
     @Synchronized fun privateRelayLane(account: String, route: NetworkRoute = NetworkRoute.Direct): RouteLane? =
         session.content.lane.takeIf { owner == account && it.activeRoute == route }
+
+    @Synchronized fun inboxConnection(account: String, url: String, active: () -> Boolean): RelayConnection? {
+        val lane = session.content.lane
+        val route = lane.activeRoute ?: return null
+        if (owner != account) return null
+        return lane.privateConnection(clients(false).inbox, url) { lane.activeRoute == route && active() }
+    }
 
     @Synchronized fun privateMedia(
         account: String, route: NetworkRoute, item: RoomMedia, active: () -> Boolean,

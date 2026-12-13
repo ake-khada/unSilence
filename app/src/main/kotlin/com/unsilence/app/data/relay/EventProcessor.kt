@@ -325,10 +325,10 @@ class EventProcessor @Inject constructor(
         // ── Dedup by event ID, extracted without JSON parsing ──────────────────
         val subscriptionId = extractSubscriptionIdFromRaw(raw) ?: return false
         val request = requests.request(subscriptionId) ?: return false
-        // Starter packs are read-only onboarding data. Keep them out of MES and its verified cache.
-        if (subscriptionId.startsWith(FOLLOW_PACK_SUB_PREFIX)) {
-            val pack = parseAndVerify(raw, connection) ?: return false
-            dispatchToTaps(RelayTapMessage.VerifiedEvent(subscriptionId, pack))
+        // One-use starter packs and inbox lists stay out of MES and its verified cache.
+        if (subscriptionId.startsWith(FOLLOW_PACK_SUB_PREFIX) || subscriptionId.startsWith(INBOX_SUB_PREFIX)) {
+            val event = parseAndVerify(raw, connection) ?: return false
+            dispatchToTaps(RelayTapMessage.VerifiedEvent(subscriptionId, event))
             return true
         }
         val eventId = extractEventIdFromRaw(raw) ?: return false

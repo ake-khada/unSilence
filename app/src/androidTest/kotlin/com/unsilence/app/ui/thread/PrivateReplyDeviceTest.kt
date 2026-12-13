@@ -1,0 +1,189 @@
+package com.unsilence.app.ui.thread
+
+import android.view.Window
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.unsilence.app.data.memory.SensitiveContentMode
+import com.unsilence.app.data.memory.WotLookup
+import com.unsilence.app.data.relay.InboxPage
+import com.unsilence.app.data.relay.InboxThread
+import com.unsilence.app.data.relay.ThreadRumor
+import com.unsilence.app.data.relay.WotScoreFilter
+import com.unsilence.app.ui.common.SecureWindow
+import com.unsilence.app.ui.feed.PostActionsBottomSheet
+import com.unsilence.app.ui.theme.UnsilenceTheme
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class PrivateReplyDeviceTest {
+    @get:Rule val ui = createComposeRule()
+    private val other = "ab".repeat(32)
+    private val message = "Private only https://example.org/no-preview.jpg"
+    private val thread = InboxThread("root", 42)
+
+    @Test fun overlappingPrivateSurfacesKeepWindowSecureAndPreserveExistingPolicy() {
+        var showingBody by mutableStateOf(false)
+        var showingEditor by mutableStateOf(false)
+        lateinit var window: Window
+        ui.setContent {
+            window = requireNotNull(LocalActivity.current).window
+            if (showingBody) SecureWindow()
+            if (showingEditor) SecureWindow()
+        }
+        val secure = WindowManager.LayoutParams.FLAG_SECURE
+        fun isSecure() = window.attributes.flags and secure != 0
+        ui.runOnIdle { assertFalse(isSecure()); showingBody = true }
+        ui.runOnIdle { assertTrue(isSecure()); showingEditor = true }
+        ui.runOnIdle { assertTrue(isSecure()); showingBody = false }
+        ui.runOnIdle { assertTrue("Editor must remain protected after the reader leaves", isSecure()); showingEditor = false }
+        ui.runOnIdle { assertFalse(isSecure()); window.addFlags(secure); showingEditor = true }
+        ui.runOnIdle { assertTrue(isSecure()); showingEditor = false }
+        ui.runOnIdle { assertTrue("Keep pre-existing window policy", isSecure()); window.clearFlags(secure) }
+    }
+
+    @Test fun threadActionOpensPrivateEditorWithoutCallingPublicActions() {
+        var opened = false
+        var dismissed = false
+        ui.setContent {
+            UnsilenceTheme {
+                PostActionsBottomSheet(
+                    authorPubkey = other, authorProfile = null, onDismiss = { dismissed = true },
+                    onCopyText = null, onCopyLink = { fail() }, onShare = { fail() },
+                    onMuteUser = { fail() }, onReport = { fail() }, onPrivateReply = { opened = true },
+                )
+            }
+        }
+        ui.onNodeWithText("Reply privately").performClick()
+        ui.runOnIdle { assertTrue(opened && dismissed) }
+    }
+
+    @Test fun confirmationOnlyNamesRecipientCancelKeepsBodyRetryCannotEdit() {
+        var text by mutableStateOf("")
+        var review by mutableStateOf(false)
+        var pending by mutableStateOf(false)
+        var confirmations = 0
+        var dismissed = false
+        lateinit var window: Window
+        ui.setContent {
+            window = requireNotNull(LocalActivity.current).window
+            UnsilenceTheme(dark = false) {
+                Column(Modifier.widthIn(max = 320.dp)) {
+                    PrivateReplyEditor(other, null, text, review, pending, false,
+                        if (pending) "Your copy is unconfirmed." else null,
+                        { text = it }, { review = true }, { review = false },
+                        { confirmations++; pending = true }, { dismissed = true })
+                }
+            }
+        }
+        ui.runOnIdle { assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
+        ui.onNodeWithText("Post").assertIsNotEnabled()
+        ui.onNode(hasSetTextAction()).performTextInput(message)
+        ui.onNodeWithText("Post").performClick()
+        ui.onNodeWithText("This reply will only appear", substring = true).assertExists()
+        ui.onNodeWithText("public", substring = true).assertDoesNotExist()
+        ui.onNodeWithText("npub1", substring = true).assertExists()
+        ui.onNodeWithText("Encrypted copies go to both private inboxes", substring = true).assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNode(hasSetTextAction()).assertTextContains(message)
+        ui.runOnIdle { assertEquals(0, confirmations) }
+        ui.onNodeWithText("Post").performClick()
+        ui.onNode(hasClickAction() and hasText("Confirm")).performClick()
+        ui.onNode(hasSetTextAction()).assertDoesNotExist()
+        ui.onNodeWithText("Retry").performClick()
+        ui.runOnIdle {
+            assertEquals(2, confirmations)
+            assertFalse(dismissed)
+        }
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("Close without retrying?").assertExists()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.runOnIdle { assertFalse(dismissed) }
+    }
+
+    @Test fun loadRequiresConfirmationHidesOnDisposeAndNeverCreatesPublicActions() {
+        var loads = 0
+        var local by mutableStateOf(false)
+        var attached by mutableStateOf(true)
+        lateinit var reader: PrivateReplyReader
+        lateinit var window: Window
+        val note = ThreadRumor("private", other, 50L, 1, listOf(listOf("e", "root")), message)
+        val rows = InboxPage(listOf(note), true).forThread("root", emptyList(), "me", null, emptySet()) { WotLookup.Pending }
+        ui.setContent {
+            window = requireNotNull(LocalActivity.current).window
+            val scope = rememberCoroutineScope()
+            reader = remember { PrivateReplyReader(scope) }
+            UnsilenceTheme {
+                if (attached) Column {
+                    ThreadInboxAction(reader) {
+                        if (!local) LOCAL_SIGNER_REQUIRED else {
+                            reader.load(thread) { loads++; rows }
+                            null
+                        }
+                    }
+                    reader.replies?.Below("root", 0, WotScoreFilter(), SensitiveContentMode.BLUR) { null }
+                }
+            }
+        }
+        fun review() {
+            ui.onNodeWithText("Private replies").performClick()
+            ui.onNodeWithText("Check your private inbox", substring = true).assertExists()
+        }
+        review()
+        ui.onNodeWithText("Load").performClick()
+        ui.runOnIdle { assertNull(reader.thread); local = true }
+        review()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithContentDescription("Private reply").assertDoesNotExist()
+        ui.onNodeWithText(message).assertDoesNotExist()
+        ui.runOnIdle { assertEquals(0, loads) }
+        review()
+        ui.onNodeWithText("Load").performClick()
+        ui.onNodeWithText(message).assertExists()
+        ui.onNodeWithContentDescription("Private reply").assertExists()
+        ui.onNodeWithText(message).assertHasNoClickAction()
+        ui.onNodeWithContentDescription("Boost").assertDoesNotExist()
+        ui.runOnIdle { assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
+        ui.onNodeWithText("Hide private replies").performClick()
+        ui.onNodeWithText(message).assertDoesNotExist()
+        review()
+        ui.onNodeWithText("Load").performClick()
+        ui.onNodeWithText(message).assertExists()
+        ui.runOnIdle { attached = false }
+        ui.runOnIdle {
+            assertNull(reader.thread)
+            assertNull(reader.replies)
+            assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE == 0)
+            assertEquals(2, loads)
+        }
+    }
+
+    @Test fun lowScoreAndSensitiveContentRemainProtectedUntilRevealed() {
+        val note = ThreadRumor("private", other, 50L, 1,
+            listOf(listOf("e", "root"), listOf("content-warning", "sensitive")), message)
+        val rows = InboxPage(listOf(note), true).forThread("root", emptyList(), "me", null, emptySet()) { WotLookup.Pending }
+        var mode by mutableStateOf(SensitiveContentMode.BLUR)
+        ui.setContent {
+            UnsilenceTheme {
+                rows.Below("root", 0, WotScoreFilter(true, 71), mode) { null }
+            }
+        }
+        ui.onNodeWithText(message).assertDoesNotExist()
+        ui.onNodeWithText("Tap to reveal").performClick()
+        ui.onNodeWithText(message).assertDoesNotExist()
+        ui.onNodeWithText("Sensitive content · Show text").performClick()
+        ui.onNodeWithText(message).assertExists()
+        ui.runOnIdle { mode = SensitiveContentMode.HIDE }
+        ui.onNodeWithText(message).assertDoesNotExist()
+    }
+}

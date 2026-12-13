@@ -2651,6 +2651,54 @@ class RelayRequestPacingTest {
         f.until { f.requests.count { it.first == url } == 5 }
     }
 
+    @Test fun `explicit inbox lookup gets the next token without displacing queued lookups`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://inbox-lists.test"
+            exhaust(f, url)
+            send(f, url, "hint-batch-older")
+            send(f, url, "hint-batch-newer")
+            val id = INBOX_SUB_PREFIX + "load"
+            val request = threadRequest(id, NostrFilter(kinds = listOf(10050), authors = listOf("a".repeat(64)), limit = 1))
+            val lookup = async { f.pool.fetchOneShotOutcomes(id, listOf(url), request, 5_000) }
+            try {
+                f.until { queued(f, url).size == 3 }
+                assertEquals(5, f.requests.size)
+                tokens(f, url).set(1)
+                drain(f, url)
+                f.until { f.requests.size == 6 }
+                assertEquals(id, f.requests.last().second[1].jsonPrimitive.content)
+                release(f, url, id)
+                assertEquals(OneShotOutcome.EOSE, lookup.await()[url])
+                assertEquals(0, tokens(f, url).get())
+                assertEquals(2, queued(f, url).size)
+                tokens(f, url).set(2)
+                drain(f, url)
+                f.until { f.requests.size == 8 }
+                assertEquals(listOf("hint-batch-older", "hint-batch-newer"),
+                    f.requests.takeLast(2).map { it.second[1].jsonPrimitive.content })
+            } finally { lookup.cancelAndJoin() }
+        }
+    }
+
+    @Test fun `cancelled inbox lookup leaves the next token for existing work`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://inbox-lists.test"
+            exhaust(f, url)
+            send(f, url, "hint-batch-pending")
+            val id = INBOX_SUB_PREFIX + "cancel"
+            val request = threadRequest(id, NostrFilter(kinds = listOf(10050), authors = listOf("b".repeat(64)), limit = 1))
+            val lookup = async { f.pool.fetchOneShotOutcomes(id, listOf(url), request, 5_000) }
+            f.until { queued(f, url).size == 2 }
+            lookup.cancelAndJoin()
+            assertEquals(1, queued(f, url).size)
+            tokens(f, url).set(1)
+            drain(f, url)
+            f.until { f.requests.size == 6 }
+            assertEquals("hint-batch-pending", f.requests.last().second[1].jsonPrimitive.content)
+            assertTrue(queued(f, url).isEmpty())
+        }
+    }
+
     @Test fun `refilled token goes to older eligible work before a new arrival`() = runBlocking {
         Fixture().use { f ->
             val url = "wss://pacing.test"

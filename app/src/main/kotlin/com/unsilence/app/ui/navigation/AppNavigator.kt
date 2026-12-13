@@ -20,6 +20,7 @@ internal sealed interface AppDestination {
     ) : AppDestination
     @Serializable data class Profile(val pubkey: String) : AppDestination
     @Serializable data class Search(val query: String) : AppDestination
+    @Serializable data class PrivateReply(val parentId: String) : AppDestination
     @Serializable data class Compose(
         val replyToEventId: String? = null,
         val quoteEventId: String? = null,
@@ -89,7 +90,7 @@ internal class AppNavigator(
 
     fun hasOpenEditorOrRoom(): Boolean = backStack.any { key ->
         when ((key as AppEntry).destination) {
-            is AppDestination.Compose, is AppDestination.ResumeDraft, is AppDestination.PrivateRoom,
+            is AppDestination.Compose, is AppDestination.ResumeDraft, is AppDestination.PrivateRoom, is AppDestination.PrivateReply,
             is AppDestination.EditRelaySet, AppDestination.CreateRelaySet, AppDestination.EditProfile -> true
             else -> false
         }

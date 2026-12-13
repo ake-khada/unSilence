@@ -1,0 +1,265 @@
+package com.unsilence.app.data.relay
+
+import com.unsilence.app.data.auth.MuteKeyProvider
+import com.unsilence.app.data.auth.SignatureVerifier
+import com.unsilence.app.data.memory.MemoryEventStore
+import com.vitorpamplona.quartz.nip01Core.core.Event
+import com.vitorpamplona.quartz.nip01Core.crypto.KeyPair
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.*
+import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerInternal
+import com.vitorpamplona.quartz.nip59Giftwrap.seals.SealedRumorEvent
+import com.vitorpamplona.quartz.nip59Giftwrap.wraps.GiftWrapEvent
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.long
+import kotlinx.serialization.json.int
+import org.junit.Test
+
+class ThreadReplyRelaysTest {
+    private val sender = NostrSignerSync(KeyPair())
+    private val viewer = NostrSignerSync(KeyPair())
+    private val now = 1_790_000_000L
+    private val body = "Confidential text"
+    private val inbox = "wss://inbox.example"
+    private val peer = AdmissionSocket()
+    private val conn = peer.connection("wss://private.invalid")
+    private val store = MemoryEventStore(object : MuteKeyProvider {}, stubTimelineServiceProvider())
+    private val processor = EventProcessor(store, SignatureVerifier())
+    private val parent = viewer.sign<Event>(now - 100, 1, emptyArray(), "Hello").local()
+    private val audience = requireNotNull(privateReplyAudience(parent))
+    private val packets = sealThreadReply(sender, audience, body, now)
+    private val thread = InboxThread(parent.id, parent.createdAt)
+
+    private fun Event.local() = NostrJson.decodeFromString<EventDto>(toEventJson(this)).toNostrEvent(inbox)
+    private fun receive(frame: String) = peer.listener.onMessage(peer, frame)
+    private fun sub() = NostrJson.parseToJsonElement(peer.sent.last()).jsonArray[1].jsonPrimitive.content
+    private fun wrap(id: String, e: Event) = receive("""["EVENT","$id",${toEventJson(e)}]""")
+
+    @Test fun onlyNewestSignedInboxListIsEligibleNoPublicRelayFallback() {
+        val lists = InboxList(viewer.pubKey)
+        val tags = arrayOf(arrayOf("r", "wss://write.example", "write"), arrayOf("r", inbox, "read"))
+        lists.accept(viewer.sign<Event>(now, 10002, tags, "").local())
+        assertTrue(lists.addresses(emptySet()).isEmpty())
+        assertTrue(lists.addresses(setOf("wss://unrelated.example")).isEmpty())
+        fun declaration(time: Long, vararg urls: String) =
+            viewer.sign<Event>(time, 10050, urls.map { arrayOf("relay", it) }.toTypedArray(), "").local()
+        val alternate = "wss://alternate.example"
+        lists.accept(declaration(now, alternate, "$alternate/", "ws://localhost", "wss://10.0.0.1"))
+        lists.accept(declaration(now - 1, inbox))
+        lists.accept(declaration(now + 2, inbox).copy(pubkey = sender.pubKey))
+        lists.accept(declaration(Long.MAX_VALUE, inbox))
+        assertEquals(listOf(alternate), lists.addresses(emptySet()))
+        assertTrue(lists.addresses(setOf(alternate)).isEmpty())
+        lists.accept(declaration(now + 1))
+        assertTrue(lists.addresses(emptySet()).isEmpty())
+        lists.accept(declaration(now + 2, *(1..8).map { "wss://r$it.example" }.toTypedArray()))
+        assertEquals(3, lists.addresses(emptySet()).size)
+    }
+
+    @Test fun discoveryVerifiesSignatureAndBypassesPublicDedupAndProfileCaches() = runTest {
+        val id = INBOX_SUB_PREFIX + "list"
+        val filter = NostrFilter(kinds = listOf(10050), authors = listOf(viewer.pubKey), limit = 1)
+        assertTrue(conn.send(threadRequest(id, filter)))
+        val accepted = mutableListOf<String>()
+        val tap = RelayMessageTap {
+            if (it is RelayTapMessage.VerifiedEvent && it.subscriptionId == id) accepted.add(it.event.id)
+        }
+        processor.registerTap(tap)
+        try {
+            val meta = viewer.sign<Event>(now, 10050, arrayOf(arrayOf("relay", inbox)), "")
+            val raw = """["EVENT","$id",${toEventJson(meta)}]"""
+            assertFalse(processor.process(raw.replace("inbox.", "other."), conn))
+            assertTrue(processor.process(raw, conn))
+            assertEquals(listOf(meta.id), accepted)
+            assertFalse(meta.id in processor.seenIds.keys)
+            assertNull(store.getNostrEvent(meta.id))
+            assertTrue(store.readRelaysFor(viewer.pubKey).isEmpty())
+        } finally {
+            processor.unregisterTap(tap)
+        }
+    }
+
+    @Test fun oneConnectionPerDestinationRetrySkipsAcceptedLegAndIgnoresChallenges() = runTest {
+        val copies = PendingCopies(sender.pubKey, packets, listOf(inbox), listOf(inbox, "wss://mine.example"))
+        val plan = copies.remaining()
+        assertEquals(2, plan.size)
+        assertEquals(listOf(packets.recipient, packets.sender), plan[inbox])
+        assertEquals(listOf(packets.sender), plan["wss://mine.example"])
+        receive("""["AUTH","no"]""")
+        receive("""["OK","${parent.id}",true,""]""")
+        receive("""["OK","${packets.recipient.id}",true,""]""")
+        receive("""["OK","${packets.sender.id}",false,""]""")
+        conn.deliverWraps(plan.getValue(inbox), { true }, copies::acknowledge)
+        assertTrue(copies.recipientAccepted)
+        assertFalse(copies.senderAccepted)
+        assertEquals(2, peer.sent.size)
+        assertTrue(peer.sent.all { it.startsWith("[\"EVENT\"") && body !in it && parent.id !in it })
+        val retry = copies.remaining().getValue(inbox)
+        receive("""["OK","${packets.sender.id}",true,""]""")
+        conn.deliverWraps(retry, { true }, copies::acknowledge)
+        assertEquals(peer.sent[1], peer.sent.last())
+        assertTrue(copies.complete)
+        assertTrue(copies.remaining().isEmpty())
+    }
+
+    @Test fun readsMatchThreadAndViewerDeduplicateAndDoNotTouchPublicState() = runTest {
+        val budget = InboxBudget()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, budget, inbox) { true }
+        }
+        val id = sub()
+        assertFalse(peer.sent.single().contains(parent.id))
+        assertFalse(peer.sent.single().contains(sender.pubKey))
+        assertTrue(peer.sent.single().contains(viewer.pubKey))
+        val other = sealThreadReply(sender, audience, "Other", now).recipient
+        wrap(id, other)
+        wrap(id, other)
+        wrap("unrequested", packets.recipient)
+        wrap(id, packets.sender)
+        val invalid = toEventJson(packets.recipient).replace(packets.recipient.sig, "00".repeat(64))
+        receive("""["EVENT","$id",$invalid]""")
+        yield()
+        assertFalse(result.isCompleted)
+        wrap(id, packets.recipient)
+        wrap(id, sealThreadReply(sender, audience, body, now).recipient)
+        receive("""["EOSE","$id"]""")
+        assertTrue(result.await())
+        assertEquals(listOf("Other", body), budget.replies().map { it.content })
+        assertFalse(budget.first(other.id))
+        assertFalse(budget.first(packets.recipient.id))
+        assertTrue(processor.seenIds.isEmpty())
+        assertNull(store.getNostrEvent(packets.recipient.id))
+        assertEquals(1, peer.sent.size)
+    }
+
+    @Test fun oneReadAuthenticationForOwnerOnlyInEitherChallengeOrder() = runTest {
+        for (closedFirst in listOf(true, false)) {
+            peer.sent.clear()
+            val budget = InboxBudget()
+            val result = async(start = CoroutineStart.UNDISPATCHED) {
+                conn.readWraps(processor, viewer, thread, budget, inbox) { true }
+            }
+            val id = sub()
+            val close = """["CLOSED","$id","auth-required: restricted"]"""
+            val auth = """["AUTH","verify"]"""
+            receive(if (closedFirst) close else auth)
+            yield()
+            assertEquals(1, peer.sent.size)
+            receive(if (closedFirst) auth else close)
+            yield()
+            val command = NostrJson.parseToJsonElement(peer.sent.last()).jsonArray
+            assertEquals("AUTH", command[0].jsonPrimitive.content)
+            val proof = NostrJson.decodeFromString<EventDto>(command[1].toString())
+            assertEquals(viewer.pubKey, proof.pubkey)
+            assertTrue(proof.hasValidCanonicalSignature())
+            assertEquals(22242, proof.kind)
+            assertTrue(listOf("relay", "$inbox/") in proof.tags)
+            receive("""["OK","${parent.id}",true,""]""")
+            yield()
+            assertEquals(2, peer.sent.size)
+            receive("""["OK","${proof.id}",true,""]""")
+            yield()
+            assertEquals(3, peer.sent.size)
+            assertNotEquals(id, sub())
+            wrap(sub(), packets.recipient)
+            receive("""["EOSE","${sub()}"]""")
+            assertTrue(result.await())
+            assertEquals(body, budget.replies().single().content)
+        }
+    }
+
+    @Test fun eoseAtThePageLimitDoesNotGuaranteeCompleteHistory() = runTest {
+        val budget = InboxBudget()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, budget, inbox) { true }
+        }
+        val id = sub()
+        repeat(32) { wrap(id, packets.recipient) }
+        receive("""["EOSE","$id"]""")
+        assertFalse(result.await())
+        assertEquals(body, budget.replies().single().content)
+    }
+
+    @Test fun countInvalidFramesForTheActivePageButNotOtherSubscriptions() = runTest {
+        val budget = InboxBudget()
+        val result = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, budget, inbox) { true }
+        }
+        val id = sub()
+        repeat(31) { wrap(id, packets.recipient) }
+        receive("""["EVENT","$id",{}]""")
+        receive("""["EOSE","$id"]""")
+        assertFalse(result.await())
+        assertEquals(1, budget.replies().size)
+
+        val next = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, budget, inbox) { true }
+        }
+        repeat(32) { receive("""["EVENT","$id",{}]""") }
+        val active = sub()
+        assertNotEquals(active, id)
+        receive("""["EOSE","$active"]""")
+        assertTrue(next.await())
+    }
+
+    @Test fun inboxFilterDoesNotDiscloseTheExactTimeOfThePublicNote() = runTest {
+        val read = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, InboxBudget(), inbox) { true }
+        }
+        val query = NostrJson.parseToJsonElement(peer.sent.single()).jsonArray[2].jsonObject
+        val since = query.getValue("since").jsonPrimitive.long
+        assertTrue(since <= parent.createdAt - WRAP_JITTER_SECONDS)
+        assertTrue(since > parent.createdAt - WRAP_JITTER_SECONDS - 86_400L)
+        assertEquals(0L, since % 86_400L)
+        assertEquals(setOf("kinds", "#p", "since", "limit"), query.keys)
+        assertEquals(32, query.getValue("limit").jsonPrimitive.int)
+        receive("""["EOSE","${sub()}"]""")
+        assertTrue(read.await())
+    }
+
+    @Test fun receiveLongerNotesFromOtherClientsWithinTheNormalContentBound() = runTest {
+        val content = "x".repeat(4_001)
+        val note = sender.sign<Event>(now, 1, audience.tags().map { it.toTypedArray() }.toTypedArray(), content)
+        val seal = SealedRumorEvent.create(note, viewer.pubKey, NostrSignerInternal(sender.keyPair))
+        val envelope = GiftWrapEvent.create(seal, viewer.pubKey)
+        assertEquals(content, openVerifiedThreadReply(viewer, envelope.local(), thread.root)?.content)
+    }
+
+    @Test fun ownerChangeStopsRequestsDecryptionAndPublish() = runTest {
+        var active = true
+        val read = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, InboxBudget(), inbox) { active }
+        }
+        active = false
+        wrap(sub(), packets.recipient)
+        assertFalse(read.await())
+        conn.deliverWraps(listOf(packets.sender), { active }) { fail() }
+        assertFalse(conn.readWraps(processor, sender, thread, InboxBudget(), inbox) { active })
+        assertEquals(1, peer.sent.size)
+    }
+
+    @Test fun rejectRechallengeAndBoundMalformedFramesAcrossRelays() = runTest {
+        val read = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.readWraps(processor, viewer, thread, InboxBudget(), inbox) { true }
+        }
+        receive("""["AUTH","verify"]""")
+        receive("""["CLOSED","${sub()}","auth-required: restricted"]""")
+        receive("""["AUTH","new"]""")
+        assertFalse(read.await())
+        assertEquals(2, peer.sent.size)
+        val budget = InboxBudget()
+        assertTrue(budget.admit("a".repeat(1_048_575)))
+        assertFalse(budget.admit("é"))
+        assertTrue(budget.exhausted)
+        val another = InboxBudget()
+        repeat(48) { another.first("$it") }
+        assertTrue(another.exhausted)
+        assertFalse(another.admit("more"))
+    }
+}

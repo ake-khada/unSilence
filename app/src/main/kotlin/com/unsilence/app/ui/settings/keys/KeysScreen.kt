@@ -6,6 +6,7 @@ import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.ui.common.SecureWindow
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ClipData
@@ -17,7 +18,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -203,19 +203,13 @@ fun KeysScreen(
         prompt.authenticate(promptInfo)
     }
 
+    SecureWindow()
     DisposableEffect(Unit) {
         viewModel.refreshAmberInstallState()
-        val window = context.findActivity()?.window
-        val hadSecureFlag = window != null &&
-            (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
             revealedSecret = null
             remainingRevealSeconds = 0L
             revealMachine.mask()
-            if (!hadSecureFlag) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
         }
     }
 

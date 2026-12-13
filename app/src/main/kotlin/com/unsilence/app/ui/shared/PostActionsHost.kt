@@ -69,6 +69,7 @@ fun PostActionsHost(
     relayProvenance: (String) -> List<RelayProvenanceItem> = { emptyList() },
     onDismiss: () -> Unit,
     showModerationActions: Boolean = true,
+    onPrivateReply: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
@@ -114,6 +115,7 @@ fun PostActionsHost(
                 showSnackbar("Link copied")
             },
             onShare = { shareNostrLink(context, activeRow.id) },
+            onPrivateReply = onPrivateReply,
             onHighlight = if (openHighlight != null && activeRow.kind == 1 && copyText != null) {
                 { openHighlight(activeRow.id) }
             } else null,

@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import com.unsilence.app.ui.shared.rememberCardWotLookup
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -97,6 +98,7 @@ fun ThreadScreen(
     ),
     drafts: List<Draft> = emptyList(),
     onResumeDraft: (String, String) -> Unit = { _, _ -> },
+    onPrivateReply: (String) -> Unit = {},
 ) {
     // NavDisplay owns back and the ViewModel store. Covering is not destruction.
     com.unsilence.app.ui.shared.ObserveDisplayWindowLifecycle(viewModel.displayWindowReporter)
@@ -297,10 +299,17 @@ fun ThreadScreen(
                     )
                 }
                 Text(
+                    modifier = Modifier.weight(1f),
                     text     = "Thread",
                     color    = TextPrimary,
                     style = AppTextStyles.subheading,
                 )
+                val focused = state.focusedNote
+                if (focused?.kind == 1) {
+                    key(focused.id) {
+                        ThreadInboxAction(viewModel.reader) { viewModel.loadPrivateReplies(focused.id) }
+                    }
+                }
             }
 
             HorizontalDivider(color = com.unsilence.app.ui.theme.DividerColor, thickness = 1.dp)
@@ -339,6 +348,11 @@ fun ThreadScreen(
                                     )
                                 }
                                 FeedDivider()
+                                if (!hiddenByWot(note)) {
+                                    viewModel.reader.replies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode) {
+                                        viewModel.privateReplies.recipientProfile(it)
+                                    }
+                                }
                                 InlineReplyDrafts(replyDrafts[note.id], actionsViewModel.currentPubkey,
                                     viewModel::profileFlow, "root", 1, onResumeDraft)
                             }
@@ -415,6 +429,11 @@ fun ThreadScreen(
                                 FeedDivider()
                                 if (threadItem is ReplyListItem.Reply && !threadItem.depthRow.muted) {
                                     val id = threadItem.depthRow.row.id
+                                    if (!hiddenByWot(threadItem.depthRow.row)) {
+                                        viewModel.reader.replies?.Below(id, depth, scoreFilter.policy, sensitiveMode) {
+                                            viewModel.privateReplies.recipientProfile(it)
+                                        }
+                                    }
                                     InlineReplyDrafts(replyDrafts[id], actionsViewModel.currentPubkey,
                                         viewModel::profileFlow, id, depth + 1, onResumeDraft)
                                 }
@@ -439,6 +458,8 @@ fun ThreadScreen(
 
     PostActionsHost(
         row = actionsRow,
+        onPrivateReply = actionsRow?.takeIf { it.kind == 1 && viewModel.privateReplies.audience(it.id) != null }
+            ?.let { row -> { onPrivateReply(row.id) } },
         profileFlow = viewModel::profileFlow,
         canDelete = { row -> actionsViewModel.isOwnPubkey(row.pubkey) },
         onMuteUser = actionsViewModel::muteUser,
