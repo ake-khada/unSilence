@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -182,14 +181,14 @@ private fun RoomEditor(
     val enabled = !busy && pending == null && status != RoomStatus.Unavailable
     val online = status == RoomStatus.Online && canPost
     val notice = LocalShowSnackbar.current
-    val focusManager = LocalFocusManager.current
+    val containerFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     var leaving by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     fun save(value: RoomDraft?) {
         scope.launch {
             if (viewModel.saveDraft(value)) {
-                focusManager.clearFocus()
+                containerFocus.requestFocus()
                 notice(if (value == null) "Draft deleted" else "Draft saved to this room")
                 if (leaving) onBack()
             }
@@ -206,7 +205,7 @@ private fun RoomEditor(
         }
     }
 
-    Column(Modifier.padding(horizontal = AppType.card.side, vertical = Spacing.micro)) {
+    Column(Modifier.padding(horizontal = AppType.card.side, vertical = Spacing.micro).focusAfterSave(containerFocus)) {
         draft.reference?.let { ref ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val target = viewModel.cards.collectAsStateWithLifecycle().value.firstOrNull { it.row.id == ref.id }?.row

@@ -22,7 +22,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -149,6 +154,16 @@ private fun PrivateRelayLink(
 }
 
 @Composable
+internal fun Modifier.focusAfterSave(container: FocusRequester): Modifier {
+    // Older Android versions can refocus the first field immediately after clearFocus().
+    // Give touch input somewhere to move focus without adding a stop to Tab navigation.
+    val input = LocalInputModeManager.current
+    return focusRequester(container)
+        .focusProperties { canFocus = input.inputMode == InputMode.Touch }
+        .focusTarget()
+}
+
+@Composable
 internal fun PrivateRelayList(
     entries: List<PrivateRelayEntry>,
     route: NetworkRoute?,
@@ -163,7 +178,7 @@ internal fun PrivateRelayList(
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val notice = LocalShowSnackbar.current
-    val focus = LocalFocusManager.current
+    val listFocus = remember { FocusRequester() }
     fun edit(block: suspend () -> Unit) {
         if (saving) return
         saving = true
@@ -182,7 +197,7 @@ internal fun PrivateRelayList(
 
     val side = AppType.card.side
     LazyColumn(
-        Modifier.fillMaxSize().background(Background).navigationBarsPadding().imePadding(),
+        Modifier.fillMaxSize().background(Background).navigationBarsPadding().imePadding().focusAfterSave(listFocus),
         contentPadding = PaddingValues(bottom = Spacing.xl),
     ) {
         publicRelays()
@@ -235,7 +250,7 @@ internal fun PrivateRelayList(
                         } else edit {
                             add(address)
                             input = ""
-                            focus.clearFocus()
+                            listFocus.requestFocus()
                         }
                     }) { Text("Add relay", style = AppTextStyles.body) }
                 }

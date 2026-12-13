@@ -79,6 +79,31 @@ class PrivateRelayUiTest {
         ui.runOnIdle { assertEquals(listOf(onion), opened) }
     }
 
+    @Test fun addressEditorKeepsFocusOnErrorAndReleasesItAfterSaving() {
+        var fail = true
+        val saved = mutableListOf<String>()
+        ui.setContent {
+            UnsilenceTheme {
+                PrivateRelayList(emptyList(), NetworkRoute.Direct, {}, add = { address ->
+                    if (fail) throw IOException()
+                    saved += address.url
+                }, remove = {})
+            }
+        }
+        val field = ui.onNode(hasSetTextAction())
+        val submit = ui.onNodeWithText("Add relay")
+        field.performTouchInput { click() }.performTextInput("localhost:4869")
+        submit.performScrollTo().performClick()
+        field.assertIsFocused().assertTextContains("localhost:4869")
+        ui.runOnIdle {
+            assertTrue(saved.isEmpty())
+            fail = false
+        }
+        submit.performScrollTo().performClick()
+        ui.runOnIdle { assertEquals(listOf("ws://localhost:4869"), saved) }
+        field.assertIsNotFocused().performTouchInput { click() }.assertIsFocused()
+    }
+
     @Test fun savedRelayIsDisabledOnTorAndRemovedDraftOnlyResumesAfterRestore() {
         val url = "ws://localhost:4869"
         var direct by mutableStateOf(false)
