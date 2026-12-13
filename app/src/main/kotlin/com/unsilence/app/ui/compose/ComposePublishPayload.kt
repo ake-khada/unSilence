@@ -61,9 +61,7 @@ sealed interface PublishTarget {
 
     @Immutable
     data class Highlight(
-        val eventId: String,
-        val author: String,
-        val coordinate: String?,
+        val source: HighlightSource,
         val passage: String,
         val excerpt: String,
     ) : PublishTarget
@@ -238,10 +236,21 @@ fun buildPublishPayload(state: PublishPayloadState): PublishPayload {
             require(target.excerpt.isNotBlank() && target.excerpt in target.passage)
             require(baseContent.length <= ParseLimits.MAX_NOTE_PARSE_CHARS && imetaTags.isEmpty())
             val tags = buildList {
-                add(listOf("e", target.eventId))
-                target.coordinate?.let { add(listOf("a", it)) }
-                add(listOf("p", target.author, "", "author"))
-                if (target.excerpt != target.passage) add(listOf("context", target.passage))
+                // Surrounding text is public only for native events. Never attach a reader's unselected text.
+                when (val source = target.source) {
+                    is HighlightSource.Event -> {
+                        add(listOf("e", source.id))
+                        source.coordinate?.let { add(listOf("a", it)) }
+                        add(listOf("p", source.author, "", "author"))
+                        if (target.excerpt != target.passage) add(listOf("context", target.passage))
+                    }
+                    is HighlightSource.Citation -> add(listOf("r", source.text, "source"))
+                    is HighlightSource.Book -> {
+                        add(listOf("i", "isbn:${source.isbn}"))
+                        add(listOf("k", "isbn"))
+                    }
+                    HighlightSource.Unspecified -> Unit
+                }
                 if (baseContent.isNotBlank()) {
                     add(listOf("comment", baseContent))
                     state.mentionPubkeys.forEach { add(listOf("p", it, "", "mention")) }

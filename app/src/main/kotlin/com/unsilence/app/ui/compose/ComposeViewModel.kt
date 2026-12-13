@@ -995,6 +995,20 @@ class ComposeViewModel @Inject constructor(
     internal var highlight by mutableStateOf<HighlightEdit?>(null)
         private set
 
+    // Only the original Android share can be quoted here. Never replace edits, media or a saved draft.
+    internal fun canHighlightShare(blocks: List<ComposeBlock>, poll: PollDraft): Boolean =
+        incomingBlock != null && blocks.singleOrNull() == incomingBlock && !poll.enabled && savedDraftKey.value == null
+
+    internal fun startSharedHighlight() {
+        if (_sendState.value !is SendState.Composing || highlight != null) return
+        if (!canHighlightShare(_blocks.value, _pollDraft.value)) return
+        highlight = sharedHighlightEdit(requireNotNull(incomingBlock).content, _isSensitive.value)
+    }
+
+    internal fun returnToShare() {
+        if (incomingBlock != null && _sendState.value is SendState.Composing) highlight = null
+    }
+
     internal suspend fun prepareHighlight(id: String) {
         if (highlight?.eventId == id) return
         val source = memoryEventStore.getNostrEvent(id) ?: return
@@ -1207,7 +1221,7 @@ class ComposeViewModel @Inject constructor(
 
     fun requestPublish(isReply: Boolean) {
         if (_sendState.value !is SendState.Composing) return
-        if (!canPublish.value) return
+        if (highlight != null || !canPublish.value) return
 
         val current = _blocks.value
         val payloadState = capturePublishPayloadState(

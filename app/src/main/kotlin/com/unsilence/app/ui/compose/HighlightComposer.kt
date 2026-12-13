@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -18,6 +19,7 @@ import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.model.ParseLimits
 import com.unsilence.app.data.model.eventAddressableCoordinate
 import com.unsilence.app.data.model.markdown.MdBlock
+import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.feed.articleForHighlight
 import com.unsilence.app.ui.markdown.flattenMdInlines
 import com.unsilence.app.ui.theme.*
@@ -26,14 +28,17 @@ import kotlinx.coroutines.CancellationException
 internal val LocalOpenHighlight = staticCompositionLocalOf<((String) -> Unit)?> { null }
 internal const val MAX_HIGHLIGHT_CHARS = 2_000
 
-/** The only editable text is the comment. Keep the source out of saved state and drafts. */
+/** Passages are read-only and stay out of saved state and drafts. */
 internal class HighlightEdit(
-    val eventId: String,
-    private val author: String,
-    private val coordinate: String?,
+    private val event: HighlightSource.Event?,
     val passages: List<String>,
     val sensitive: Boolean,
 ) {
+    constructor(eventId: String, author: String, coordinate: String?, passages: List<String>, sensitive: Boolean) :
+        this(HighlightSource.Event(eventId, author, coordinate), passages, sensitive)
+
+    val eventId get() = event?.id
+    var citation by mutableStateOf("")
     var comment by mutableStateOf("")
     var passageIndex by mutableIntStateOf(if (passages.size == 1) 0 else -1)
     var excerpt by mutableStateOf<String?>(null)
@@ -55,24 +60,32 @@ internal class HighlightEdit(
         if (quote !in passage || comment.length > ParseLimits.MAX_NOTE_PARSE_CHARS) return null
         return PublishPayloadState(
             now, listOf(PublishBlock.Text(comment)),
-            PublishTarget.Highlight(eventId, author, coordinate, passage, quote),
+            PublishTarget.Highlight(event ?: externalHighlightSource(citation) ?: return null, passage, quote),
             extractPublishMentionPubkeys(comment), emptySet(), emptyMap(), sensitive,
         )
     }
 }
 
+private fun MutableList<String>.addPassage(text: String) {
+    var start = 0
+    while (start < text.length) {
+        var end = (start + MAX_HIGHLIGHT_CHARS).coerceAtMost(text.length)
+        if (end < text.length && text[end - 1].isHighSurrogate()) end--
+        text.substring(start, end).trim().takeIf { it.isNotEmpty() }?.let(::add)
+        start = end
+    }
+}
+
+internal fun sharedHighlightEdit(text: String, sensitive: Boolean): HighlightEdit? {
+    if (text.isBlank() || text.length > ParseLimits.MAX_NOTE_PARSE_CHARS) return null
+    val passages = buildList<String> { addPassage(text) }
+    return HighlightEdit(null, passages, sensitive)
+}
+
 /** Called only when the user asks to highlight, on the same dispatcher as the reader. */
 internal fun highlightEdit(source: NostrEvent): HighlightEdit? {
     val passages = mutableListOf<String>()
-    fun add(text: String) {
-        var start = 0
-        while (start < text.length) {
-            var end = (start + MAX_HIGHLIGHT_CHARS).coerceAtMost(text.length)
-            if (end < text.length && text[end - 1].isHighSurrogate()) end--
-            text.substring(start, end).trim().takeIf { it.isNotEmpty() }?.let(passages::add)
-            start = end
-        }
-    }
+    fun add(text: String) = passages.addPassage(text)
     fun visit(blocks: List<MdBlock>) {
         for (block in blocks) when (block) {
             is MdBlock.Heading -> add(flattenMdInlines(block.inlines))
@@ -164,8 +177,24 @@ internal fun ColumnScope.HighlightEditor(
             }
         }
         else -> {
+            val validSource = remember(edit, edit.citation) { externalHighlightSource(edit.citation) != null }
             ComposerBody(body) {
                 author()
+                if (edit.eventId == null) {
+                    val notice = LocalShowSnackbar.current
+                    OutlinedTextField(
+                        value = edit.citation,
+                        onValueChange = {
+                            if (it.length <= MAX_CITATION_CHARS) edit.citation = it else notice("Source is too long.")
+                        },
+                        label = { Text("Source (optional)") },
+                        placeholder = { Text("Title and author, link or ISBN") },
+                        singleLine = true,
+                        isError = !validSource,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!validSource) Text("Check the source or ISBN.", style = AppTextStyles.bodySmall, color = Like)
+                }
                 PlainComposerText("comment", edit.comment, "Add a comment (optional)", autoFocus = false) {
                     edit.comment = it
                 }
@@ -174,7 +203,7 @@ internal fun ColumnScope.HighlightEditor(
             ComposerActions {
                 TextButton(onClick = edit::changePassage) { Text("Change selection") }
                 Spacer(Modifier.weight(1f))
-                ComposerButton("Post", true, onPost)
+                ComposerButton("Post", validSource, onPost)
             }
         }
     }

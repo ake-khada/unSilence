@@ -104,6 +104,7 @@ import com.unsilence.app.ui.drafts.CloseDraftSheet
 import com.unsilence.app.ui.feed.ComposePreviewCard
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import com.unsilence.app.ui.feed.eventCardServices
+import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Like
@@ -221,8 +222,10 @@ fun ComposeScreen(
     val draftKey = savedKey ?: initialDraft?.key
     val clearedSavedDraft = initialized && draftKey != null && !pollDraft.enabled && !viewModel.hasAnyContent(blocks)
     val highlight = viewModel.highlight?.takeIf { it.eventId == highlightId }
-    val backAction = if (highlightId != null) {
-        composerBackAction(!highlight?.comment.isNullOrBlank(), false)
+    val highlighting = highlightId != null || highlight != null
+    val returnToShare = highlight != null && highlightId == null
+    val backAction = if (highlighting) {
+        composerBackAction(!highlight?.comment.isNullOrBlank() || !highlight?.citation.isNullOrBlank())
     } else composerBackAction(hasUnsavedDraftChanges, clearedSavedDraft)
     var deletion by rememberSaveable(composeSessionKey) { mutableStateOf<DraftDeletion?>(null) }
 
@@ -276,6 +279,14 @@ fun ComposeScreen(
         showCloseDraftSheet = false
     }
 
+    fun discardOrDismiss() {
+        if (returnToShare) {
+            releaseEditorFocus()
+            showCloseDraftSheet = false
+            viewModel.returnToShare()
+        } else finishAndDismiss()
+    }
+
     fun requestDismiss() {
         if (saving || isPublishing || deletion != null) return
         if (isConfirming || isSigning || isFailed) {
@@ -285,7 +296,7 @@ fun ComposeScreen(
         when (backAction) {
             ComposerBackAction.CONFIRM_DELETE -> deletion = DraftDeletion.CONFIRM
             ComposerBackAction.CONFIRM_DISCARD -> showCloseDraftSheet = true
-            ComposerBackAction.DISMISS -> finishAndDismiss()
+            ComposerBackAction.DISMISS -> discardOrDismiss()
         }
     }
 
@@ -323,7 +334,7 @@ fun ComposeScreen(
     // delegates back to NavDisplay, allowing the normal predictive preview.
     // Legacy inline hosts still need their own dismiss handler.
     BackHandler(enabled = sendState is SendState.Composing &&
-        (backAction != ComposerBackAction.DISMISS || !navigationOwnsBack), onBack = ::requestDismiss)
+        (returnToShare || backAction != ComposerBackAction.DISMISS || !navigationOwnsBack), onBack = ::requestDismiss)
 
     BackHandler(enabled = saving) { /* Keep the editor until the save finishes. */ }
 
@@ -352,7 +363,7 @@ fun ComposeScreen(
                     isPublishing -> "Publishing"
                     isFailed -> "Publish status"
                     isConfirming -> "Confirm"
-                    highlightId != null -> "Highlight"
+                    highlighting -> "Highlight"
                     isReply -> "Replying"
                     isQuote -> "Quoting"
                     pollDraft.enabled -> "New poll"
@@ -433,11 +444,21 @@ fun ComposeScreen(
 
             // ── Body area: Composing vs Confirming ──────────────────────────
             when (val state = sendState) {
-                is SendState.Composing -> if (highlightId != null) {
+                is SendState.Composing -> if (highlighting) {
                     HighlightEditor(highlight, initialized, viewModel::requestHighlight) {
                         DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = false)
                     }
                 } else {
+                    if (sharedText != null && initialized && viewModel.canHighlightShare(blocks, pollDraft)) {
+                        TextButton(
+                            modifier = Modifier.padding(horizontal = AppType.card.side),
+                            enabled = !saving,
+                            onClick = {
+                                releaseEditorFocus()
+                                viewModel.startSharedHighlight()
+                            },
+                        ) { Text("Share as Highlight") }
+                    }
                     // The expanded draft keeps the same author header and text insets as the reading card.
                     ComposerBody(Modifier.fillMaxWidth().weight(1f).draftBounds(draftOrigin)) {
                         DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = initialDraft != null)
@@ -863,12 +884,12 @@ fun ComposeScreen(
         )
     }
 
-    if (showCloseDraftSheet && highlightId != null) {
+    if (showCloseDraftSheet && highlighting) {
         AlertDialog(
             onDismissRequest = { showCloseDraftSheet = false },
             title = { Text("Discard highlight?") },
             confirmButton = {
-                TextButton(onClick = ::finishAndDismiss) { Text("Discard", color = Like) }
+                TextButton(onClick = ::discardOrDismiss) { Text("Discard", color = Like) }
             },
             dismissButton = {
                 TextButton(onClick = { showCloseDraftSheet = false }) { Text("Continue editing") }

@@ -32,11 +32,14 @@ private val sensitiveShare = Regex(
         """(?<![a-f0-9])[a-f0-9]{64}(?![a-f0-9])""",
     RegexOption.IGNORE_CASE,
 )
+
+internal fun containsSensitiveShare(text: String): Boolean = sensitiveShare.containsMatchIn(text)
+
 private val publicIdentifier = Regex("""(?:npub|nprofile|note|nevent|naddr)1[023456789acdefghjklmnpqrstuvwxyz]+""")
 
 internal fun resolveSharedText(text: String): SharedItem {
     if (text.length > ParseLimits.MAX_NOTE_PARSE_CHARS || text.isBlank() ||
-        text.any { it.isISOControl() && it !in "\n\r\t" } || sensitiveShare.containsMatchIn(text)
+        text.any { it.isISOControl() && it !in "\n\r\t" } || containsSensitiveShare(text)
     ) return SharedItem()
 
     val token = text.trim()
