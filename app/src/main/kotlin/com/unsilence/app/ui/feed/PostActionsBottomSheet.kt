@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -68,6 +69,7 @@ fun PostActionsBottomSheet(
     deletionPending: Boolean = false,
     onDelete: () -> Unit = {},
     showModerationActions: Boolean = true,
+    onHighlight: (() -> Unit)? = null,
 ) {
     val relayItems = remember { relayItemsProvider() }
     var relaysExpanded by remember { mutableStateOf(false) }
@@ -116,7 +118,10 @@ fun PostActionsBottomSheet(
                 if (onCopyText != null) {
                     SheetActionRow(Icons.Default.ContentCopy, "Copy text") { onCopyText(); onDismiss() }
                 }
-                SheetActionRow(Icons.Default.Link, "Copy link") { onCopyLink(); onDismiss() }
+                if (onHighlight != null) {
+                SheetActionRow(Icons.Outlined.FormatQuote, "Highlight") { onHighlight(); onDismiss() }
+            }
+            SheetActionRow(Icons.Default.Link, "Copy link") { onCopyLink(); onDismiss() }
                 SheetActionRow(Icons.Default.Share, "Share") { onShare(); onDismiss() }
 
                 if (relayItems.isNotEmpty()) {

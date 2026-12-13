@@ -140,6 +140,7 @@ fun ComposeScreen(
     ),
     draftOrigin: String? = null,
     sharedText: String? = null,
+    highlightId: String? = null,
 ) {
     val pubkeyHex      = viewModel.pubkeyHex
     val userEntity    by viewModel.userEntity.collectAsStateWithLifecycle()
@@ -177,12 +178,14 @@ fun ComposeScreen(
     val effectiveQuoteEventId = quoteEventId
         ?: (initialContext as? DraftContext.Quote)?.eventId
     val composeSessionKey = remember(
+        highlightId,
         effectiveReplyToEventId,
         effectiveQuoteEventId,
         effectiveArticleTarget,
         initialDraft?.key,
     ) {
         when {
+            highlightId != null -> "highlight:$highlightId"
             initialDraft != null -> "draft:${initialDraft.key}"
             effectiveArticleTarget != null ->
                 "article:${effectiveArticleTarget.articleCoord}:${effectiveArticleTarget.parentId ?: "root"}"
@@ -207,6 +210,7 @@ fun ComposeScreen(
     var closeAfterSave by remember(composeSessionKey) { mutableStateOf<Boolean?>(null) }
     val saving = closeAfterSave != null
     var initialized by remember(
+        highlightId,
         effectiveReplyToEventId,
         effectiveQuoteEventId,
         effectiveArticleTarget,
@@ -216,7 +220,10 @@ fun ComposeScreen(
     val savedKey by viewModel.savedDraftKey.collectAsStateWithLifecycle()
     val draftKey = savedKey ?: initialDraft?.key
     val clearedSavedDraft = initialized && draftKey != null && !pollDraft.enabled && !viewModel.hasAnyContent(blocks)
-    val backAction = composerBackAction(hasUnsavedDraftChanges, clearedSavedDraft)
+    val highlight = viewModel.highlight?.takeIf { it.eventId == highlightId }
+    val backAction = if (highlightId != null) {
+        composerBackAction(!highlight?.comment.isNullOrBlank(), false)
+    } else composerBackAction(hasUnsavedDraftChanges, clearedSavedDraft)
     var deletion by rememberSaveable(composeSessionKey) { mutableStateOf<DraftDeletion?>(null) }
 
     fun releaseEditorFocus() {
@@ -294,6 +301,7 @@ fun ComposeScreen(
         if (effectiveQuoteEventId != null) viewModel.loadQuoteTo(effectiveQuoteEventId)
         if (effectiveArticleTarget != null) viewModel.loadArticleComment(effectiveArticleTarget)
         if (beginsNewSession && initialDraft != null) viewModel.restoreDraft(initialDraft)
+        if (highlightId != null) viewModel.prepareHighlight(highlightId)
         initialized = true
     }
 
@@ -344,6 +352,7 @@ fun ComposeScreen(
                     isPublishing -> "Publishing"
                     isFailed -> "Publish status"
                     isConfirming -> "Confirm"
+                    highlightId != null -> "Highlight"
                     isReply -> "Replying"
                     isQuote -> "Quoting"
                     pollDraft.enabled -> "New poll"
@@ -424,7 +433,11 @@ fun ComposeScreen(
 
             // ── Body area: Composing vs Confirming ──────────────────────────
             when (val state = sendState) {
-                is SendState.Composing -> {
+                is SendState.Composing -> if (highlightId != null) {
+                    HighlightEditor(highlight, initialized, viewModel::requestHighlight) {
+                        DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = false)
+                    }
+                } else {
                     // The expanded draft keeps the same author header and text insets as the reading card.
                     ComposerBody(Modifier.fillMaxWidth().weight(1f).draftBounds(draftOrigin)) {
                         DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = initialDraft != null)
@@ -850,7 +863,18 @@ fun ComposeScreen(
         )
     }
 
-    if (showCloseDraftSheet) {
+    if (showCloseDraftSheet && highlightId != null) {
+        AlertDialog(
+            onDismissRequest = { showCloseDraftSheet = false },
+            title = { Text("Discard highlight?") },
+            confirmButton = {
+                TextButton(onClick = ::finishAndDismiss) { Text("Discard", color = Like) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseDraftSheet = false }) { Text("Continue editing") }
+            },
+        )
+    } else if (showCloseDraftSheet) {
         CloseDraftSheet(
             busy = saving || deletion == DraftDeletion.DELETING,
             hasDraftableContent = hasDraftableContent,

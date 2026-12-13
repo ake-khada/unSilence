@@ -130,7 +130,7 @@ internal fun ContentFlow(
                     var j = i
                     while (j < model.segments.size &&
                         model.segments[j].isInlineContent(knownLightningAddress)) j++
-                    val allowPreview = ogCardsRendered < MAX_OG_CARDS
+                    val allowPreview = model.highlight == null && ogCardsRendered < MAX_OG_CARDS
                     val blocks = remember(model.segments, i, j, allowPreview, knownLightningAddress) {
                         planInlineRun(model.segments.subList(i, j).map(Segment::asInlineContent), allowPreview)
                     }
@@ -376,6 +376,10 @@ internal fun ContentFlow(
                         .padding(bottom = AppType.card.inlineGap)
                         .clickable { expanded = !expanded },
                 )
+            }
+
+            model.highlight?.let { info ->
+                HighlightSourceRow(info, host, Modifier.padding(horizontal = hPad, vertical = AppType.card.inlineGap))
             }
 
             // Truncation chip — the post's content was capped by the spam-post DoS bound.

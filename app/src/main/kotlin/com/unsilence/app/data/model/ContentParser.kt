@@ -171,11 +171,12 @@ object ContentParser {
         // Reuse preparsed imeta when available — but for kind-6 reposts,
         // always reparse from inner tags (preparsed was the wrapper's tags).
         val imeta = when {
+            effectiveKind == 9802 -> emptyList()
             repost != null -> ImetaParser.parseFromList(effectiveTags)
             preparsedImeta != null -> preparsedImeta
             else -> ImetaParser.parseFromList(effectiveTags)
         }
-        val qHints = extractQTagHints(effectiveTags)
+        val qHints = if (effectiveKind == 9802) emptyMap() else extractQTagHints(effectiveTags)
 
         // ── Step 3: Bounded single-pass tokenization (spam-post DoS bound) ─
         // Cap 1: truncate INPUT before the O(content) regex pass. Long-form gets a
@@ -189,7 +190,20 @@ object ContentParser {
         // Pass effectiveKind (not raw kind) so native picture/video kinds wrapped
         // by a kind-6/16 repost prepend their imeta-only media. For native
         // events effectiveKind == kind, so this is a no-op there.
-        val tokenized = if (effectiveKind == 1 || effectiveKind == 1111) {
+        val highlight = if (effectiveKind == 9802 && (repost == null || verifiedInner != null)) {
+            parseHighlight(effectiveTags, parseInput)
+        } else null
+        val tokenized = if (highlight != null) {
+            // Inline links only. Neither quoted URLs nor a comment can create a media grid or embed.
+            buildList {
+                highlightComment(effectiveTags)?.let { comment ->
+                    addAll(tokenize(comment, emptyList(), emptyMap(), 9802).map(::flattenMediaToLink))
+                }
+                if (parseInput.isNotBlank()) {
+                    add(Segment.BlockQuote(tokenize(parseInput, emptyList(), emptyMap(), 9802).map(::flattenMediaToLink)))
+                }
+            }
+        } else if (effectiveKind == 1 || effectiveKind == 1111) {
             tokenizeWithBlockquotes(parseInput, imeta, qHints, effectiveKind)
         } else {
             tokenize(parseInput, imeta, qHints, effectiveKind)
@@ -220,7 +234,9 @@ object ContentParser {
         }
 
         // ── Step 4: Group media for grid rendering ────────────────────────
-        val manifest = buildManifest(segments)
+        val manifest = if (highlight != null) {
+            MediaManifest(emptyList(), emptyList(), null, emptyList())
+        } else buildManifest(segments)
 
         // ── Step 5: kind-30023 article info from tags (effective-kind aware) ─
         // Only emit an article when there is REAL article data to show. A bare-
@@ -234,7 +250,7 @@ object ContentParser {
         } else null
 
         // ── Step 6: NIP-30 custom emoji tags ─────────────────────────────
-        val customEmojis = parseCustomEmojis(effectiveTags)
+        val customEmojis = if (highlight != null) emptyMap() else parseCustomEmojis(effectiveTags)
         val poll = if (effectiveKind == 1068) parsePollInfo(effectiveTags) else null
 
         return EventModel(
@@ -261,6 +277,7 @@ object ContentParser {
             shortForm = isShortFormVideoKind(effectiveKind),
             customEmojis = customEmojis,
             poll = poll,
+            highlight = highlight,
             truncated = truncated,
         )
     }
@@ -421,7 +438,8 @@ object ContentParser {
         // Precedence 1: nostr: URIs
         for (m in NOSTR_URI_REGEX.findAll(content)) {
             matches.add(Match(m.range.first, m.range.last + 1, 1) {
-                buildNostrSegment(m.value, qHints)
+                val segment = buildNostrSegment(m.value, qHints)
+                if (kind == 9802 && segment !is Segment.MentionPubkey) Segment.Text(m.value) else segment
             })
         }
         // Precedence 2: YouTube

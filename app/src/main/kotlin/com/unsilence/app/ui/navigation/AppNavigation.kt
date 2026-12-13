@@ -172,6 +172,7 @@ import com.unsilence.app.ui.search.SearchViewModel
 import com.unsilence.app.ui.common.ScrollAwayState
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalOpenRelayDetail
+import com.unsilence.app.ui.compose.LocalOpenHighlight
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.LocalZapPreferences
 import com.unsilence.app.ui.settings.ZapSettingsViewModel
@@ -440,6 +441,7 @@ internal fun AppNavigation(
     CompositionLocalProvider(
         LocalAppSessionKey provides sessionKey,
         LocalOpenRelayDetail provides { url -> navigator.push(AppDestination.RelayDetail(url)) },
+        LocalOpenHighlight provides { id -> navigator.push(AppDestination.Compose(highlightId = id)) },
         LocalZapPreferences provides zapPreferences,
         com.unsilence.app.ui.common.LocalOpenEmojiSettings provides { navigator.push(AppDestination.EmojiSettings) },
         com.unsilence.app.ui.common.LocalOpenZapSettings provides { navigator.push(AppDestination.ZapSettings) },
@@ -754,6 +756,7 @@ internal fun AppNavigation(
                     quoteEventId = destination.quoteEventId,
                     articleCommentTarget = destination.articleComment,
                     sharedText = destination.share?.text,
+                    highlightId = destination.highlightId,
                     onDismiss = navigator::pop,
                     actionsViewModel = noteActionsVm,
                 )

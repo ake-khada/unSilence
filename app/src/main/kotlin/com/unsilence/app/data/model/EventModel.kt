@@ -51,6 +51,7 @@ data class EventModel(
     val shortForm: Boolean = false,      // NIP-71 kind 22/34236, including embedded repost targets
     val customEmojis: Map<String, String> = emptyMap(), // NIP-30: shortcode → url
     val poll: PollInfo? = null,
+    val highlight: HighlightInfo? = null,
     val truncated: Boolean = false,      // content/segments capped (spam-post DoS bound) → show chip
 )
 

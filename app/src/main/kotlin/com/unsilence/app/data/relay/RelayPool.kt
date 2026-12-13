@@ -284,7 +284,7 @@ internal fun profileMetadataRefreshResult(
 
 /** Kinds accepted by every ID-based reference fetch. Empty repost hydration depends on this. */
 internal val EVENT_REFERENCE_FETCH_KINDS =
-    listOf(0, 1, 6, 7, 16, 20, 21, 22, 34235, 34236, 1068, 1111, 30023)
+    listOf(0, 1, 6, 7, 16, 20, 21, 22, 34235, 34236, 1068, 1111, 30023, 9802)
 
 private fun buildReplaceableMetadataReq(
     subId: String,

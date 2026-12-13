@@ -13,8 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import com.unsilence.app.data.model.ParseLimits
 import com.unsilence.app.data.relay.RoomDraft
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalShowSnackbar
@@ -163,19 +161,8 @@ internal fun RoomDestination(url: String, reviewing: Boolean) {
 }
 
 @Composable
-internal fun RoomText(text: String, onChange: (String) -> Unit) {
-    val notice = LocalShowSnackbar.current
-    TextBlock(
-        blockId = "room", initialText = text, onTextChange = onChange, onFocused = {},
-        pendingInsert = null, onInsertConsumed = {}, autoFocus = true,
-        placeholder = "Write to this room", modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-        acceptText = {
-            val fits = it.length <= ParseLimits.MAX_NOTE_PARSE_CHARS
-            if (!fits) notice("This post is too long")
-            fits
-        },
-    )
-}
+internal fun RoomText(text: String, onChange: (String) -> Unit) =
+    PlainComposerText("room", text, "Write to this room", onChange = onChange)
 
 @Composable
 internal fun RoomRetry(viewModel: PrivateRoomViewModel, online: Boolean) {

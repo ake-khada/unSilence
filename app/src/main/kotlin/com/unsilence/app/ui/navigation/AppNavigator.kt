@@ -25,6 +25,7 @@ internal sealed interface AppDestination {
         val quoteEventId: String? = null,
         val articleComment: com.unsilence.app.ui.compose.ArticleCommentTarget? = null,
         @Transient val share: SharedItem? = null,
+        val highlightId: String? = null,
     ) : AppDestination
     @Serializable data class Article(
         val eventId: String,

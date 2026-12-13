@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import com.unsilence.app.data.memory.CustomEmoji
 import com.unsilence.app.data.memory.tagsToJson
 import com.unsilence.app.data.model.ContentParser
+import com.unsilence.app.data.model.ParseLimits
+import com.unsilence.app.ui.feed.LINK_URL_REGEX
 import com.unsilence.app.data.model.eventAddressableCoordinate
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
@@ -56,6 +58,15 @@ data class PublishPoll(
 sealed interface PublishTarget {
     @Immutable
     data class Note(val quote: PublishQuote? = null) : PublishTarget
+
+    @Immutable
+    data class Highlight(
+        val eventId: String,
+        val author: String,
+        val coordinate: String?,
+        val passage: String,
+        val excerpt: String,
+    ) : PublishTarget
 
     @Immutable
     data class Reply(
@@ -222,6 +233,28 @@ fun buildPublishPayload(state: PublishPayloadState): PublishPayload {
     val imetaTags = publishImetaTags(state.blocks)
 
     return when (val target = state.target) {
+        is PublishTarget.Highlight -> {
+            require(target.passage.length <= MAX_HIGHLIGHT_CHARS)
+            require(target.excerpt.isNotBlank() && target.excerpt in target.passage)
+            require(baseContent.length <= ParseLimits.MAX_NOTE_PARSE_CHARS && imetaTags.isEmpty())
+            val tags = buildList {
+                add(listOf("e", target.eventId))
+                target.coordinate?.let { add(listOf("a", it)) }
+                add(listOf("p", target.author, "", "author"))
+                if (target.excerpt != target.passage) add(listOf("context", target.passage))
+                if (baseContent.isNotBlank()) {
+                    add(listOf("comment", baseContent))
+                    state.mentionPubkeys.forEach { add(listOf("p", it, "", "mention")) }
+                    LINK_URL_REGEX.findAll(baseContent).map { it.value }.distinct().take(64).forEach {
+                        add(listOf("r", it, "mention"))
+                    }
+                }
+                addAll(extractPublishHashtagTags(baseContent).take(64))
+                if (state.isSensitive) add(listOf("content-warning", ""))
+            }
+            PublishPayload(state.createdAt, 9802, target.excerpt, tags)
+        }
+
         is PublishTarget.Note -> {
             val quote = target.quote
             val content = quote?.let {

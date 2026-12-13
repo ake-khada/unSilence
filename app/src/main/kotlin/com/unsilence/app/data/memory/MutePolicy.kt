@@ -1,6 +1,8 @@
 package com.unsilence.app.data.memory
 
 import com.unsilence.app.data.model.ContentParser
+import com.unsilence.app.data.model.highlightComment
+import com.unsilence.app.data.model.highlightContext
 import com.unsilence.app.data.model.RepostPayload
 import com.unsilence.app.data.relay.NostrJson
 import kotlinx.serialization.json.JsonArray
@@ -43,7 +45,16 @@ fun isMuted(row: FeedRow, muteList: MuteList?): Boolean {
     if (row.kind == 6 || row.kind == 16) {
         return row.rootId?.let { isEventIdMuted(it, muteList) } == true
     }
-    return isMutedContent(row.content, parseTagsJson(row.tags).asSequence(), muteList)
+    val tags = parseTagsJson(row.tags)
+    return isMutedContent(moderatedText(row.kind, row.content, tags), tags.asSequence(), muteList)
+}
+
+private fun moderatedText(kind: Int, content: String, tags: List<List<String>>): String {
+    if (kind != 9802) return content
+    val comment = highlightComment(tags)
+    val context = highlightContext(tags, content)
+    if (comment == null && context == null) return content
+    return listOfNotNull(comment, context ?: content).joinToString("\n")
 }
 
 private data class ModerationSubject(
@@ -60,14 +71,14 @@ private fun effectiveModerationSubject(
 ): ModerationSubject? {
     if (!visited.add(event.id)) return null
     if (event.kind != 6 && event.kind != 16) {
-        return ModerationSubject(event.id, event.pubkey, event.content, event.tags)
+        return ModerationSubject(event.id, event.pubkey, moderatedText(event.kind, event.content, event.tags), event.tags)
     }
     val verified = (event.repostInfo?.payload as? RepostPayload.VerifiedEmbedded)?.event
     if (verified != null) {
         return ModerationSubject(
             verified.id,
             verified.pubkey,
-            verified.content,
+            moderatedText(verified.kind, verified.content, verified.tags),
             verified.tags,
         )
     }
@@ -141,9 +152,10 @@ fun exceedsHashtagCap(row: FeedRow, cap: Int?): Boolean {
     // Wrapper content and tags describe the repost assertion, not the target.
     // MES-backed paths resolve the effective event before applying this cap.
     if (row.kind == 6 || row.kind == 16) return false
+    val tags = parseTagsJson(row.tags)
     return hashtagCount(
-        tags = parseTagsJson(row.tags),
-        content = row.content,
+        tags = tags,
+        content = moderatedText(row.kind, row.content, tags),
     ) > cap
 }
 

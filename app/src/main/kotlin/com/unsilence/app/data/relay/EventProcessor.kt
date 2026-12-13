@@ -51,7 +51,7 @@ internal fun NostrEvent.excludedFromTimeline(): Boolean {
     // Reject the explicit broadcast protocol marker, not brace-prefixed prose.
     return kind == 1 && content.startsWith("xitchat-broadcast-v1-")
 }
-private val RECOVERABLE_CONTENT_KINDS = setOf(1, 6, 16, 7, 9735, 20, 21, 22, 34235, 34236, 1068, 1111, 30023)
+private val RECOVERABLE_CONTENT_KINDS = setOf(1, 6, 16, 7, 9735, 20, 21, 22, 34235, 34236, 1068, 1111, 30023, 9802)
 
 /**
  * Parses raw relay wire messages and writes valid events to [MemoryEventStore].
@@ -542,11 +542,11 @@ class EventProcessor @Inject constructor(
         // local writes + legacy kind-1 had other paths). The feed filter's `kinds`
         // Feed content kinds exclude 1111, so it never leaks into Notes/replies —
         // it surfaces only in the article reader (commentIdsByCoord) + notifications.
-        val shouldChannel = nostrEvent.kind in setOf(0, 1, 6, 7, 1018, 1068, 9734, 9735, 16, 20, 21, 22, 34235, 34236, 30023, 1111)
+        val shouldChannel = nostrEvent.kind in setOf(0, 1, 6, 7, 1018, 1068, 9734, 9735, 16, 20, 21, 22, 34235, 34236, 30023, 1111, 9802)
         if (shouldChannel) {
             val isHot = nostrEvent.kind == 1 || nostrEvent.kind == 6 || nostrEvent.kind == 16 || nostrEvent.kind == 20 ||
                 nostrEvent.kind == 21 || nostrEvent.kind == 22 || nostrEvent.kind == 34235 || nostrEvent.kind == 34236 ||
-                nostrEvent.kind == 1068 || nostrEvent.kind == 30023 || nostrEvent.kind == 1111
+                nostrEvent.kind == 1068 || nostrEvent.kind == 30023 || nostrEvent.kind == 1111 || nostrEvent.kind == 9802
             enqueue(if (isHot) hotChannel else coldChannel, nostrEvent)
         }
     }

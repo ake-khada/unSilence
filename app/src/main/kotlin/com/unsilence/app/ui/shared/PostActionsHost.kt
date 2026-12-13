@@ -28,6 +28,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.LocalOpenRelayDetail
+import com.unsilence.app.ui.compose.LocalOpenHighlight
 import com.unsilence.app.ui.feed.PostActionsBottomSheet
 import com.unsilence.app.ui.feed.ReportTypeSheet
 import com.unsilence.app.ui.feed.collectProfileAsState
@@ -74,6 +75,7 @@ fun PostActionsHost(
     val context = LocalContext.current
     val showSnackbar = LocalShowSnackbar.current
     val openRelayDetail = LocalOpenRelayDetail.current
+    val openHighlight = LocalOpenHighlight.current
     var reportRow by remember { mutableStateOf<FeedRow?>(null) }
     var deleteRow by remember { mutableStateOf<FeedRow?>(null) }
 
@@ -112,6 +114,9 @@ fun PostActionsHost(
                 showSnackbar("Link copied")
             },
             onShare = { shareNostrLink(context, activeRow.id) },
+            onHighlight = if (openHighlight != null && activeRow.kind == 1 && copyText != null) {
+                { openHighlight(activeRow.id) }
+            } else null,
             relayItemsProvider = { relayProvenance(activeRow.id) },
             onRelayClick = openRelayDetail,
             onMuteUser = {

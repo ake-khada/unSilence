@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -99,6 +100,7 @@ import com.unsilence.app.data.model.markdown.MarkdownDocument
 import com.unsilence.app.data.model.markdown.MdBlock
 import com.unsilence.app.data.model.markdown.MdInline
 import com.unsilence.app.data.model.markdown.NativeMarkdownParser
+import com.unsilence.app.ui.compose.LocalOpenHighlight
 import com.unsilence.app.data.wallet.ZapRequest
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.theme.BrandDeep
@@ -161,6 +163,7 @@ fun ArticleReaderScreen(
     val image = model.article?.image ?: articleTagValue(row.tags, "image")
     val hashtags = model.article?.hashtags ?: emptyList()
     val context = LocalContext.current
+    val openHighlight = LocalOpenHighlight.current
     var commentActionsRow by remember { mutableStateOf<FeedRow?>(null) }
     val pollActions = remember(commentActionsVm) { commentActionsVm.pollActionCallbacks() }
 
@@ -462,6 +465,11 @@ fun ArticleReaderScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (openHighlight != null && document != null && !document.truncated) {
+                    IconButton(onClick = { openHighlight(model.navigateId) }) {
+                        Icon(Icons.Outlined.FormatQuote, "Highlight", tint = TextPrimary, modifier = Modifier.size(22.dp))
+                    }
+                }
                 // Share lives here — EventActionBar (below) has no Share slot.
                 IconButton(onClick = { shareNostrLink(context, model.navigateId) }) {
                     Icon(
@@ -838,6 +846,9 @@ private val articleDocCache = object : LinkedHashMap<String, ParsedArticle>(16, 
 }
 private fun cachedParsedArticle(key: String): ParsedArticle? =
     synchronized(articleDocCache) { articleDocCache[key] }
+internal fun articleForHighlight(id: String, body: String): MarkdownDocument =
+    cachedParsedArticle("$id:${body.hashCode()}")?.document ?: NativeMarkdownParser.parse(body)
+
 private fun cacheParsedArticle(key: String, article: ParsedArticle) {
     synchronized(articleDocCache) { articleDocCache[key] = article }
 }

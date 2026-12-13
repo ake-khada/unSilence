@@ -168,7 +168,7 @@ internal const val OWN_DELETION_HISTORY_TRIM = 50
 internal const val OWN_DELETION_MAX_CHARS = 16 * 1024
 internal const val OWN_DELETION_MAX_TAG_FIELDS = 512
 private val CONTENT_KINDS = setOf(
-    1, 6, 7, 1018, 1068, 9734, 9735, 16, 20, 21, 22, 34235, 34236, 30023, 1111,
+    1, 6, 7, 1018, 1068, 9734, 9735, 16, 20, 21, 22, 34235, 34236, 30023, 1111, 9802,
 )
 private val OWN_PROFILE_CONTENT_KINDS = PROFILE_NOTE_REPLY_EVENT_KIND_SET + 30023
 
@@ -193,6 +193,7 @@ internal val CONTENT_EVENT_KIND_CAPS = mapOf(
     9734 to 250,     // zap requests (reconstructible)
     9735 to 250,     // zap receipts (reconstructible)
     30023 to 500,    // articles
+    9802 to 250,     // highlights
 )
 
 /** Policy labels for requested-last selection, covered retirement and eviction metrics. */
@@ -1656,7 +1657,7 @@ class MemoryEventStore @Inject constructor(
         when (kind) {
             0 -> d.profile = true
             3 -> d.follows = true
-            1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 1111 -> d.feed = true
+            1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 1111, 9802 -> d.feed = true
             7, 9734, 9735 -> d.stats = true
         }
         if (kind == 7 || kind == 6 || kind == 16 || kind == 1018 || kind == 9734) d.action = true
@@ -2362,7 +2363,7 @@ class MemoryEventStore @Inject constructor(
             }
         }
         deindexArticleComment(event, dirty)
-        if (event.kind in setOf(1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 1111)) {
+        if (event.kind in setOf(1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 1111, 9802)) {
             dirty.feed = true
         }
     }
@@ -4913,7 +4914,7 @@ class MemoryEventStore @Inject constructor(
             // Notes tab: kind-1 roots (no replies) + kind-6/16 reposts — matches userNotesFlow
             1 -> events.filter {
                 (it.kind == 1 && it.replyToId == null && it.rootId == null) ||
-                    it.kind == 6 || it.kind == 16 || it.kind == 1068
+                    it.kind == 6 || it.kind == 16 || it.kind == 1068 || it.kind == 9802
             }
             // NIP-22 addressable comments can have only A/a tags and no event-id parent.
             2 -> events.filter {

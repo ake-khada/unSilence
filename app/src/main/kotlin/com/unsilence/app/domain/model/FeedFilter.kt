@@ -32,7 +32,7 @@ data class FeedFilter(
      */
     val enabledKinds: List<Int> get() {
         if (ShowType.ALL in showTypes) {
-            return listOf(1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023)
+            return listOf(1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 9802)
         }
         return buildList {
             // TEXT, IMAGES, VIDEO all need kind 1 in the SQL query
@@ -41,7 +41,10 @@ data class FeedFilter(
             // query must admit them so post-query policy can classify the target.
             add(6)
             add(16)
-            if (ShowType.TEXT in showTypes) add(1068)
+            if (ShowType.TEXT in showTypes) {
+                add(1068)
+                add(9802)
+            }
             if (ShowType.IMAGES in showTypes) add(20)
             if (ShowType.VIDEO in showTypes) {
                 add(21)

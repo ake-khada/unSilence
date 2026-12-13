@@ -60,6 +60,7 @@ internal fun EventDto.hasValidCanonicalSignature(): Boolean = runCatching {
 internal fun EventDto.toNostrEvent(relayUrl: String): NostrEvent {
     val (replyToId, rootId) = when (kind) {
         1111 -> parseNip22Threading(tags)
+        9802 -> null to null // NIP-84 e/a tags identify the source, not a parent.
         1, 6, 16, 9734, 9735, 20, 21, 22, 34235, 34236, 30023 -> parseNip10Threading(tags)
         else -> Pair(null, null)
     }

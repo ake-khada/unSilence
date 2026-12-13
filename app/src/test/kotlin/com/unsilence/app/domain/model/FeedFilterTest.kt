@@ -8,7 +8,7 @@ class FeedFilterTest {
     @Test
     fun `all show type enables the feed kind set`() {
         assertEquals(
-            listOf(1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023),
+            listOf(1, 6, 16, 20, 21, 22, 34235, 34236, 1068, 30023, 9802),
             FeedFilter().enabledKinds,
         )
     }
@@ -33,7 +33,7 @@ class FeedFilterTest {
     fun `specific show types enable only matching relay kinds`() {
         val filter = FeedFilter(showTypes = setOf(ShowType.TEXT, ShowType.IMAGES, ShowType.ARTICLES))
 
-        assertEquals(listOf(1, 6, 16, 1068, 20, 30023), filter.enabledKinds)
+        assertEquals(listOf(1, 6, 16, 1068, 9802, 20, 30023), filter.enabledKinds)
         assertTrue(filter.needsMediaFilter)
         assertTrue(6 in filter.enabledKinds)
     }

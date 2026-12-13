@@ -21,6 +21,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.unsilence.app.data.model.ParseLimits
+import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.theme.*
 
 @Composable
@@ -68,6 +70,27 @@ internal fun ComposerBody(modifier: Modifier, content: @Composable ColumnScope.(
             .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
         verticalArrangement = Arrangement.spacedBy(AppType.card.gap),
         content = content,
+    )
+}
+
+@Composable
+internal fun PlainComposerText(
+    id: String,
+    text: String,
+    placeholder: String,
+    autoFocus: Boolean = true,
+    onChange: (String) -> Unit,
+) {
+    val notice = LocalShowSnackbar.current
+    TextBlock(
+        blockId = id, initialText = text, onTextChange = onChange, onFocused = {},
+        pendingInsert = null, onInsertConsumed = {}, autoFocus = autoFocus,
+        placeholder = placeholder, modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+        acceptText = {
+            val fits = it.length <= ParseLimits.MAX_NOTE_PARSE_CHARS
+            if (!fits) notice("This post is too long")
+            fits
+        },
     )
 }
 

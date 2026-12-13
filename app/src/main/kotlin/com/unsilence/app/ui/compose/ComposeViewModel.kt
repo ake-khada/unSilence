@@ -286,6 +286,7 @@ class ComposeViewModel @Inject constructor(
         if (composeSessionGate.finish(sessionKey)) {
             cancelPendingSigning()
             cancelAttachmentUploads()
+            highlight = null
             savedStateHandle.remove<String>(ACTIVE_SESSION_KEY)
             savedStateHandle.remove<Bundle>(EDITOR_STATE_KEY)
         }
@@ -573,7 +574,7 @@ class ComposeViewModel @Inject constructor(
                 // Do not recover a share that the user never edited.
                 val untouchedShare = incomingBlock != null && _blocks.value.singleOrNull() === incomingBlock &&
                     !_pollDraft.value.enabled && !_isSensitive.value
-                if (composeSessionGate.activeSessionKey != null && !untouchedShare) {
+                if (composeSessionGate.activeSessionKey != null && !untouchedShare && highlight == null) {
                     editorSelection?.let { (id, range) ->
                         putString("cursor_block", id)
                         putInt("cursor_start", range.start)
@@ -991,6 +992,26 @@ class ComposeViewModel @Inject constructor(
 
     /** Reset state for reuse — ViewModel is activity-scoped, survives recomposition. */
     private var incomingBlock: ComposeBlock.Text? = null
+    internal var highlight by mutableStateOf<HighlightEdit?>(null)
+        private set
+
+    internal suspend fun prepareHighlight(id: String) {
+        if (highlight?.eventId == id) return
+        val source = memoryEventStore.getNostrEvent(id) ?: return
+        val edit = withContext(Dispatchers.Default) { highlightEdit(source) }
+        if (composeSessionGate.activeSessionKey == "highlight:$id") highlight = edit
+    }
+
+    internal fun requestHighlight() {
+        if (_sendState.value !is SendState.Composing) return
+        val state = highlight?.payloadState(System.currentTimeMillis() / 1000L) ?: return
+        _sendState.value = SendState.Confirming(
+            payloadState = state,
+            payload = buildPublishPayload(state),
+            notifyCandidates = emptyList(),
+            notifyActive = emptySet(),
+        )
+    }
 
     fun reset(sharedText: String? = null) {
         savedStateHandle.set<String?>(SAVED_DRAFT_KEY, null)
@@ -1015,6 +1036,7 @@ class ComposeViewModel @Inject constructor(
         _selectedEmojiUrls.value = emptyMap()
         _isSensitive.value = false
         val first = ComposeBlock.Text(sharedText.orEmpty())
+        highlight = null
         incomingBlock = first.takeIf { sharedText != null }
         _blocks.value = listOf(first)
         _pollDraft.value = PollDraft()
@@ -1355,7 +1377,7 @@ class ComposeViewModel @Inject constructor(
                     seen += quoted
                 }
             }
-            is PublishTarget.Poll -> Unit
+            is PublishTarget.Poll, is PublishTarget.Highlight -> Unit
         }
 
         state.mentionPubkeys.forEach { pk ->
@@ -1570,7 +1592,7 @@ class ComposeViewModel @Inject constructor(
             Log.w(TAG, "PUBLISH verdict: $acceptedCount/${publishRelays.size} accepted " +
                 "(event=$eventId, statuses=${statuses.values.groupingBy { it }.eachCount()})")
             if (acceptedCount > 0) {
-                deleteCurrentDraft()
+                if (signed.kind != 9802) deleteCurrentDraft()
                 _blocks.value = listOf(ComposeBlock.Text(""))
                 _selectedEmojiUrls.value = emptyMap()
                 _pollDraft.value = PollDraft()
