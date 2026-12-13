@@ -1262,22 +1262,14 @@ private fun FeedSelectorSheet(
             }
 
             // ── Relay sets ──
-            if (userSets.isNotEmpty()) {
-                SectionLabel("Relay Sets")
-                for (set in userSets) {
-                    SheetItem(
-                        label = set.title ?: set.dTag,
-                        type  = FeedType.RelaySet(set.dTag, set.title ?: set.dTag),
-                        dTag  = set.dTag,
-                    )
-                }
+            SectionLabel("Relay Sets")
+            for (set in userSets) {
+                SheetItem(
+                    label = set.title ?: set.dTag,
+                    type  = FeedType.RelaySet(set.dTag, set.title ?: set.dTag),
+                    dTag  = set.dTag,
+                )
             }
-
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = Surface1, thickness = 1.dp)
-            Spacer(Modifier.height(4.dp))
-
-            // ── Actions ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1294,8 +1286,14 @@ private fun FeedSelectorSheet(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(Modifier.width(14.dp))
-                Text("New Relay Set", color = Brand, style = AppTextStyles.body)
+                Text("New Relay Set", color = Brand, style = AppTextStyles.bodyLarge)
             }
+
+            PrivateRelayShortcuts(onOpenPrivateRoom) { SectionLabel("Private relays") }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = Surface1, thickness = 1.dp)
+            Spacer(Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier
@@ -1315,8 +1313,6 @@ private fun FeedSelectorSheet(
                 Spacer(Modifier.width(14.dp))
                 Text("Manage relays", color = com.unsilence.app.ui.theme.TextSecondary, style = AppTextStyles.body)
             }
-
-            PrivateRelayShortcuts(onOpenPrivateRoom) { SectionLabel("Private relays") }
         }
     }
 
