@@ -37,9 +37,12 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
@@ -268,6 +271,12 @@ fun EventCard(
                 detectCardLongPress(lifecycle) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     boundActions.longPress()
+                }
+            }.semantics {
+                onLongClick("Post actions") {
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@onLongClick false
+                    boundActions.longPress()
+                    true
                 }
             }
         } else {
