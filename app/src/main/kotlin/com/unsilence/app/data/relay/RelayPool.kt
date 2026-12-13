@@ -75,8 +75,7 @@ private val ACCOUNT_METADATA_KINDS = listOf(0, 3, 10002)
 private const val PROFILE_FALLBACK_NEG_TTL = 5 * 60_000L
 /** Max fallback relay targets across all missing pks in one batch. */
 private const val MAX_PROFILE_FALLBACK_RELAYS = 8
-/** Wait for EventProcessor cold-lane flush (2s batch cycle) + margin.
- *  Must track EventProcessor.drainCold's 2s timeout — if that changes, update here. */
+/** Upper bound for verified events to reach the store after a relay query ends. */
 private const val COLD_LANE_FLUSH_MS = 2_500L
 private val EPHEMERAL_HANDSHAKE_WAIT = 2.seconds
 private const val RECONNECT_HEALTHY_WINDOW_MS = 30_000L
@@ -4656,6 +4655,7 @@ class RelayPool @Inject constructor(
             // Phase 1: the relays where the feed rows were actually seen. Groups
             // combine authors per relay without broadcasting any author beyond
             // that author's own row hints.
+            val hintData = if (hintGroups.isEmpty()) null else AtomicBoolean()
             coroutineScope {
                 hintGroups.map { (hintUrls, hintedPubkeys) ->
                     async {
@@ -4664,12 +4664,15 @@ class RelayPool @Inject constructor(
                             targetUrls = hintUrls,
                             subIdPrefix = "hint-profiles",
                             includeActiveFeedRelay = true,
+                            receivedData = hintData,
                         )
                         if (selected.isEmpty()) emptyList() else hintedPubkeys
                     }
                 }.awaitAll()
             }.forEach(selectedAuthors::addAll)
-            if (hintGroups.isNotEmpty()) awaitPictures()
+            // An empty phase has nothing to drain. Even one verified profile
+            // or relay list can be queued behind EOSE, so keep its usual guard.
+            if (hintData?.get() == true) awaitPictures()
 
             // Phase 2: ordinary indexer/global profile fan-out, excluding relays
             // already used by the locality phase.
@@ -4803,12 +4806,21 @@ class RelayPool @Inject constructor(
         subIdPrefix: String,
         includeActiveFeedRelay: Boolean = false,
         onAdmitted: ((String) -> Unit)? = null,
+        receivedData: AtomicBoolean? = null,
     ): Set<String> {
         if (pubkeys.isEmpty() || targetUrls.isEmpty()) return emptySet()
         val requests = profileRequestPayloads(pubkeys, "$subIdPrefix-${System.nanoTime()}", listOf(0, 10002))
         val completions = requests.keys.map { subId ->
             CompletableDeferred<Unit>().also { oneShotEoseCallbacks[subId] = it }
         }
+        val tap = receivedData?.let { received ->
+            RelayMessageTap { message ->
+                if (message is RelayTapMessage.VerifiedEvent && message.subscriptionId in requests) {
+                    received.set(true)
+                }
+            }
+        }
+        if (tap != null) processor.registerTap(tap)
         try {
             val selected = sendOneShotBatch(
                 targetUrls,
@@ -4820,7 +4832,11 @@ class RelayPool @Inject constructor(
             withTimeoutOrNull(5_000L) { completions.awaitAll() }
             return selected
         } finally {
-            cleanupOneShotSubs(requests.keys)
+            try {
+                cleanupOneShotSubs(requests.keys)
+            } finally {
+                if (tap != null) processor.unregisterTap(tap)
+            }
         }
     }
 

@@ -552,6 +552,118 @@ class RelayRequestPacingTest {
         }
     }
 
+    @Test fun `empty row relay response has no profile waiting to drain`() = runBlocking {
+        profileHintWait()
+    }
+
+    @Test fun `silent row relay gets its full timeout without an extra empty profile wait`() = runBlocking {
+        profileHintWait(silent = true)
+    }
+
+    @Test fun `queued row relay timeout leaves no profile to drain or send later`() = runBlocking {
+        profileHintWait(queuedOnly = true)
+    }
+
+    private suspend fun profileHintWait(silent: Boolean = false, queuedOnly: Boolean = false) {
+        Fixture().use { f ->
+            val relay = "wss://row.test"
+            val indexer = "wss://index.test"
+            f.preferences.setIndexerUrls(listOf(indexer))
+            f.preferences.indexerRelayUrlsFlow().first { it == listOf(indexer) }
+            val crypto = ZapCryptoTestFixture()
+            val author = crypto.sender.pubkey
+            f.remote[indexer] = listOf(crypto.signedEvent(crypto.sender, 0, emptyList(),
+                """{"picture":"https://images.test/author.jpg"}"""))
+            f.processor.start()
+            if (queuedOnly) exhaust(f, relay) else prepare(f, relay)
+            if (!silent) f.held.remove(relay)
+            prepare(f, indexer)
+            f.held.remove(indexer)
+            val start = System.nanoTime()
+            f.pool.fetchProfiles(listOf(author), 1, mapOf(author to listOf(relay)))
+            if (queuedOnly) f.until { queued(f, relay).isNotEmpty() }
+            f.until { f.requests.any { it.first == indexer } }
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            f.until { f.store.getUserEntity(author)?.picture != null }
+            if (queuedOnly) {
+                assertTrue(queued(f, relay).isEmpty())
+                tokens(f, relay).set(1)
+                drain(f, relay)
+                assertEquals(1, tokens(f, relay).get())
+            }
+            assertEquals(if (queuedOnly) 0 else 1, f.requests.count {
+                it.second[1].jsonPrimitive.content.startsWith("hint-profiles-")
+            })
+            assertEquals(1, f.requests.count { it.first == indexer })
+            val budgetMs = if (queuedOnly || silent) 5_000L else 0L
+            assertTrue("Unexpected indexer start at $elapsedMs ms", elapsedMs in budgetMs..(budgetMs + 1_800L))
+        }
+    }
+
+    @Test fun `row relay EOSE cannot advance past a verified undrained profile`() = runBlocking {
+        Fixture().use { f ->
+            val relay = "wss://row.test"
+            val indexer = "wss://index.test"
+            f.preferences.setIndexerUrls(listOf(indexer))
+            f.preferences.indexerRelayUrlsFlow().first { it == listOf(indexer) }
+            val crypto = ZapCryptoTestFixture()
+            val author = crypto.sender.pubkey
+            f.remote[relay] = listOf(crypto.signedEvent(crypto.sender, 0, emptyList(),
+                """{"picture":"https://images.test/author.jpg"}"""))
+            f.pool.connectAndAwait(listOf(relay, indexer), 5_000)
+            val pass = profilePass(f) { f.pool.fetchProfiles(listOf(author), 1, mapOf(author to listOf(relay))) }
+            f.until { f.closes.any { it.first == relay } }
+            delay(150)
+            assertNull(f.store.getUserEntity(author))
+            assertEquals(listOf(relay), f.requests.map { it.first })
+            assertEquals(1, f.processor.drainForTest())
+            withTimeout(1_500) { requireNotNull(pass).join() }
+            assertNotNull(f.store.getUserEntity(author)?.picture)
+            assertEquals(listOf(relay), f.requests.map { it.first })
+        }
+    }
+
+    @Test fun `one verified relay list keeps the guard across empty row relays`() = runBlocking {
+        Fixture().use { f ->
+            val relay = "wss://row.test"
+            val empty = "wss://empty.test"
+            val indexer = "wss://index.test"
+            val crypto = ZapCryptoTestFixture()
+            val author = crypto.sender.pubkey
+            f.preferences.setIndexerUrls(listOf(indexer))
+            f.preferences.indexerRelayUrlsFlow().first { it == listOf(indexer) }
+            f.remote[relay] = listOf(crypto.signedEvent(crypto.sender, 10002,
+                listOf(listOf("r", "wss://writer.test", "write")), ""))
+            f.pool.connectAndAwait(listOf(relay, empty, indexer), 5_000)
+            val pass = profilePass(f) {
+                f.pool.fetchProfiles(listOf(author), 1, mapOf(author to listOf(relay, empty)))
+            }
+            f.until { f.closes.map { it.first }.containsAll(listOf(relay, empty)) }
+            delay(150)
+            assertFalse(f.requests.any { it.first == indexer })
+            assertEquals(1, f.processor.drainForTest())
+            assertEquals(listOf("wss://writer.test"), f.store.writeRelaysFor(author).toList())
+            requireNotNull(pass).cancelAndJoin()
+        }
+    }
+
+    @Test fun `cancelling a pending row relay lookup removes its evidence tap`() = runBlocking {
+        Fixture().use { f ->
+            val relay = "wss://held.test"
+            prepare(f, relay)
+            val taps = field(f.processor, "taps") as Collection<*>
+            val baseline = taps.size
+            val author = "a".repeat(64)
+            val pass = profilePass(f) { f.pool.fetchProfiles(listOf(author), 1, mapOf(author to listOf(relay))) }
+            f.until { f.requests.size == 1 }
+            assertTrue(taps.size > baseline)
+            requireNotNull(pass).cancelAndJoin()
+            assertEquals(baseline, taps.size)
+            assertTrue(f.pool.oneShotEoseCallbacks.isEmpty())
+            assertEquals(1, f.requests.size)
+        }
+    }
+
     @Test fun `mixed profile phases release only never selected authors`() = runBlocking {
         Fixture(bridgeLoopback = true).use { f ->
             val bridge = BRIDGE_FALLBACK_RELAY_URLS.single()
