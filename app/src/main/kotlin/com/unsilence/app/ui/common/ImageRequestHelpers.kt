@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import com.unsilence.app.data.blossom.AvatarFallbackPolicy
 import com.unsilence.app.data.blossom.AvatarRequest
 import com.unsilence.app.data.blossom.AvatarRequestKey
+import com.unsilence.app.data.media.FeedImageKey
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -37,7 +38,12 @@ fun rememberSizedImageRequest(
             .allowRgb565(allowRgb565)
             // Coil validates cached size/hardware, not RGB565 color precision.
             // Never let a feed decode satisfy a full-color viewer request.
-            .apply { if (allowRgb565) memoryCacheKeyExtra("unsilence.decode", "feed-rgb565") }
+            .apply {
+                if (allowRgb565) {
+                    extras[FeedImageKey] = true
+                    memoryCacheKeyExtra("unsilence.decode", "feed-rgb565")
+                }
+            }
             .build()
     }
 }

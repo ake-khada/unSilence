@@ -767,6 +767,7 @@ class FeedViewModel @Inject constructor(
         cardHydrator.warmUpcomingAssets(
             events = warmRows,
             cardWidthPx = viewport.cardWidthPx,
+            visibleIds = viewport.visibleIds,
             maxRows = ASSET_WARM_MAX_ROWS,
             fromFeed = true,
             maxImagePrefetches = ASSET_WARM_IMAGE_CAP,

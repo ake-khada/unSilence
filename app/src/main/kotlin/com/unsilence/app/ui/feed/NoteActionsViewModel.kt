@@ -359,6 +359,7 @@ class NoteActionsViewModel @Inject constructor(
                 cardHydrator.warmUpcomingAssets(
                     events = warmRows,
                     cardWidthPx = cardWidthPx,
+                    visibleIds = displayed,
                     maxRows = maxRows,
                     maxImagePrefetches = CARD_WINDOW_IMAGE_CAP,
                     maxOgFetches = CARD_WINDOW_OG_CAP,

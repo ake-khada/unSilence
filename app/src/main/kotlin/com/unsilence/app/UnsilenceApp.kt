@@ -37,6 +37,7 @@ import coil3.request.crossfade
 import com.unsilence.app.data.memory.MesMetricsLogger
 import com.unsilence.app.data.memory.SnapshotScheduler
 import com.unsilence.app.data.media.DirectBufferAnimatedImageDecoderFactory
+import com.unsilence.app.data.media.FeedImageInterceptor
 import com.unsilence.app.data.relay.FeedRelayWarmer
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.Subscription
@@ -173,6 +174,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
             .allowRgb565(false)
             .crossfade(120)
             .components {
+                add(FeedImageInterceptor())
                 add(NetworkFetcher.Factory(networkClient = {
                     AvatarNetworkClient(imageClient.asNetworkClient(), entryPoint.feedAvatarFailures(), entryPoint.avatarRecovery()::recover)
                 }))

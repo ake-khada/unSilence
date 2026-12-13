@@ -3,9 +3,7 @@ package com.unsilence.app.data.relay
 import android.content.Context
 import android.util.Log
 import coil3.SingletonImageLoader
-import coil3.request.ImageRequest
-import coil3.size.Dimension
-import coil3.size.Size
+import com.unsilence.app.data.media.feedImagePrefetch
 import com.unsilence.app.domain.model.QuotedMediaPolicy
 import com.unsilence.app.data.media.MediaLoadingPolicy
 import com.unsilence.app.data.memory.FeedRow
@@ -64,7 +62,6 @@ private const val TAG = "CardHydrator"
 private const val HYDRATED_CAP = 500
 
 private const val PREFETCH_KEY_CAP = 768
-private const val MAX_PREFETCH_WIDTH_PX = 1600
 internal const val MAX_MEDIA_PER_CARD = 4
 
 internal data class AssetWarmBudget(
@@ -311,6 +308,7 @@ class CardHydrator @Inject constructor(
         fromFeed: Boolean = false,
         maxReferenceFetches: Int = 4,
         maxArticleFetches: Int = 2,
+        visibleIds: Set<String> = emptySet(),
         quotedMediaPolicy: () -> QuotedMediaPolicy = { QuotedMediaPolicy() },
     ) {
         if (events.isEmpty() || cardWidthPx <= 0) return
@@ -342,6 +340,8 @@ class CardHydrator @Inject constructor(
         // a row may be marked "warmed" in a pass where another asset cap was
         // spent before its primary image or OG preview was attempted.
         for (row in events.take(budget.rows)) {
+            // Visible cards request their own photos. Keep metadata and dimension work intact.
+            val visible = row.id in visibleIds
             val model = memoryEventStore.getOrParseEventModel(row.id) ?: row.toEventModel()
             collectProfileCandidates(row, model, profileCandidates)
             val referenceStart = referenceCandidates.size
@@ -351,7 +351,7 @@ class CardHydrator @Inject constructor(
                 for (candidate in imageCandidates(model)) {
                     if (imagePrefetches >= budget.images) break
                     if (!candidate.dimensionsKnown) warmImageDimensions(candidate.url)
-                    if (prefetchSizedImage(candidate.url, cardWidthPx, candidate.aspectRatio, preview = candidate.preview)) {
+                    if (!visible && prefetchImage(candidate.url, candidate.preview)) {
                         imagePrefetches++
                     }
                 }
@@ -359,7 +359,7 @@ class CardHydrator @Inject constructor(
 
             if (ogFetches < budget.og) {
                 val countedAsFetch = warmOgCandidate(model, allowed = mediaLoadingPolicy.current.previews) { url ->
-                    warmOgMetadata(url = url, cardWidthPx = cardWidthPx)
+                    warmOgMetadata(url, prefetchPhoto = !visible)
                 }
                 if (countedAsFetch) ogFetches++
             }
@@ -378,9 +378,8 @@ class CardHydrator @Inject constructor(
                     if (!warmedCachedRefs.add(ref.eventId)) continue
                     val warmed = warmCachedReferenceAssets(
                         eventId = ref.eventId,
-                        cardWidthPx = cardWidthPx,
                         remainingVideoThumbnails = budget.videoThumbnails - videoThumbnails,
-                        remainingImagePrefetches = budget.images - imagePrefetches,
+                        remainingImagePrefetches = if (visible) 0 else budget.images - imagePrefetches,
                         profileCandidates = profileCandidates,
                         mediaPolicy = referenceAssetPolicy(ref.quoted, quotedMediaPolicy),
                     )
@@ -414,7 +413,7 @@ class CardHydrator @Inject constructor(
                 .take(budget.references)
                 .toList()
             if (missingRefs.isNotEmpty()) {
-                backfillScope.launch { warmReferencedEvents(missingRefs, cardWidthPx, quotedMediaPolicy) }
+                backfillScope.launch { warmReferencedEvents(missingRefs, quotedMediaPolicy) }
             }
         }
 
@@ -588,7 +587,6 @@ class CardHydrator @Inject constructor(
 
     private fun warmCachedReferenceAssets(
         eventId: String,
-        cardWidthPx: Int,
         remainingVideoThumbnails: Int,
         remainingImagePrefetches: Int,
         profileCandidates: MutableMap<String, List<String>>? = null,
@@ -613,7 +611,7 @@ class CardHydrator @Inject constructor(
                 val allowed = { mediaPolicy().allows(candidate.showType) }
                 if (!allowed()) continue
                 if (!candidate.dimensionsKnown) warmImageDimensions(candidate.url, allowed)
-                if (prefetchSizedImage(candidate.url, cardWidthPx, candidate.aspectRatio, preview = candidate.preview)) {
+                if (prefetchImage(candidate.url, candidate.preview)) {
                     imagePrefetches++
                 }
             }
@@ -653,7 +651,6 @@ class CardHydrator @Inject constructor(
 
     private suspend fun warmReferencedEvents(
         refs: List<ReferenceCandidate>,
-        cardWidthPx: Int,
         quotedMediaPolicy: () -> QuotedMediaPolicy,
     ) {
         val noHintIds = mutableListOf<String>()
@@ -665,7 +662,6 @@ class CardHydrator @Inject constructor(
             if (memoryEventStore.getNostrEvent(ref.eventId) != null) {
                 warmCachedReferenceAssets(
                     eventId = ref.eventId,
-                    cardWidthPx = cardWidthPx,
                     remainingVideoThumbnails = MAX_MEDIA_PER_CARD,
                     remainingImagePrefetches = MAX_MEDIA_PER_CARD,
                     mediaPolicy = referenceAssetPolicy(ref.quoted, quotedMediaPolicy),
@@ -751,7 +747,6 @@ class CardHydrator @Inject constructor(
                     if (entity != null) {
                         warmCachedReferenceAssets(
                             eventId = eventId,
-                            cardWidthPx = cardWidthPx,
                             remainingVideoThumbnails = MAX_MEDIA_PER_CARD,
                             remainingImagePrefetches = MAX_MEDIA_PER_CARD,
                             mediaPolicy = referenceAssetPolicy(refsById[eventId]?.quoted == true, quotedMediaPolicy),
@@ -779,21 +774,12 @@ class CardHydrator @Inject constructor(
     /**
      * @return true if this call consumed one image-prefetch budget slot.
      */
-    private fun prefetchSizedImage(url: String?, widthPx: Int, aspectRatio: Float, preview: Boolean = false): Boolean {
+    private fun prefetchImage(url: String?, preview: Boolean): Boolean {
         val permissions = mediaLoadingPolicy.current
         if (if (preview) !permissions.previews else !permissions.images) return false
         val safeUrl = allowedImagePrefetchUrl(url) ?: return false
-        val safeWidth = widthPx.coerceIn(1, MAX_PREFETCH_WIDTH_PX)
-        val safeAspect = feedSafeAspect(aspectRatio)
-        val heightPx = (safeWidth / safeAspect).toInt().coerceIn(100, 4000)
-        val key = "${safeUrl.substringBefore('#')}@$safeWidth:$heightPx"
-        if (!markBounded(key, imagePrefetched, imagePrefetchOrder, PREFETCH_KEY_CAP)) return false
-
-        val request = ImageRequest.Builder(context)
-            .data(safeUrl)
-            .size(Size(Dimension.Pixels(safeWidth), Dimension.Pixels(heightPx)))
-            .build()
-        imageLoader.enqueue(request)
+        if (!markBounded(safeUrl.substringBefore('#'), imagePrefetched, imagePrefetchOrder, PREFETCH_KEY_CAP)) return false
+        imageLoader.enqueue(feedImagePrefetch(context, safeUrl))
         return true
     }
 
@@ -802,10 +788,7 @@ class CardHydrator @Inject constructor(
      * or already-cached URLs. Cached positive entries still get their image
      * opportunistically prefetched without consuming the OG network budget.
      */
-    private fun warmOgMetadata(
-        url: String,
-        cardWidthPx: Int,
-    ): Boolean {
+    private fun warmOgMetadata(url: String, prefetchPhoto: Boolean): Boolean {
         if (!mediaLoadingPolicy.current.previews) return false
         val key = url.substringBefore('#')
         val cached = ogFetcher.hasCached(url)
@@ -818,7 +801,7 @@ class CardHydrator @Inject constructor(
                 if (!mediaLoadingPolicy.current.previews) return@launch
                 val metadata = ogFetcher.fetch(url)
                 val imageUrl = metadata?.imageUrl
-                if (!imageUrl.isNullOrBlank()) prefetchSizedImage(imageUrl, cardWidthPx, 16f / 9f, preview = true)
+                if (prefetchPhoto && !imageUrl.isNullOrBlank()) prefetchImage(imageUrl, preview = true)
             } finally {
                 ogWarmSemaphore.release()
             }
