@@ -27,6 +27,67 @@ class DeepLinkNavigationTest {
         ui.runOnIdle { assertTrue(started) }
     }
 
+    @Test fun editorAndRoomRejectSharesWithoutLosingTheirVisit() {
+        beginLookup()
+        for (destination in listOf(
+            AppDestination.Compose(), AppDestination.ResumeDraft("draft"), AppDestination.EditProfile,
+            AppDestination.EditRelaySet("group"), AppDestination.CreateRelaySet, AppDestination.PrivateRoom("local"),
+        )) {
+            ui.runOnIdle {
+                navigator.push(destination)
+                router.submit(resolveSharedText("New text"))
+            }
+            ui.runOnIdle {
+                assertNull(router.pendingTarget.value)
+                assertEquals(destination, (navigator.backStack.last() as AppEntry).destination)
+                assertEquals("Finish editing first.", notices.last())
+                navigator.pop()
+            }
+        }
+    }
+
+    @Test fun aShareCanOnlyOpenOnceAndKeepsFirstRunSetupOnTop() {
+        beginLookup()
+        ui.runOnIdle {
+            navigator.push(AppDestination.StartGraph)
+            router.submit(resolveSharedText("A new post"))
+        }
+        ui.runOnIdle {
+            assertEquals(AppDestination.StartGraph, (navigator.backStack.last() as AppEntry).destination)
+            navigator.pop()
+            val composer = (navigator.backStack.last() as AppEntry).destination as AppDestination.Compose
+            assertEquals("A new post", composer.share?.text)
+            navigator.pop()
+            assertNull(router.pendingTarget.value)
+            router.submit(resolveSharedText("NSEC1secret"))
+        }
+        ui.runOnIdle {
+            assertEquals(1, navigator.backStack.size)
+            assertEquals(listOf("Couldn’t open share"), notices)
+            assertNull(router.pendingTarget.value)
+        }
+    }
+
+    @Test fun aLinkCannotReplaceAnEditorEvenDuringAddressLookup() {
+        beginLookup()
+        val editor = AppDestination.Compose(replyToEventId = "e".repeat(64))
+        ui.runOnIdle {
+            navigator.push(editor)
+            lookup.complete("d".repeat(64))
+        }
+        ui.runOnIdle {
+            assertEquals(editor, (navigator.backStack.last() as AppEntry).destination)
+            assertEquals(listOf("Finish editing first."), notices)
+            assertNull(router.pendingTarget.value)
+            router.submit(DeepLinkTarget.Profile("b".repeat(64)))
+        }
+        ui.runOnIdle {
+            assertEquals(editor, (navigator.backStack.last() as AppEntry).destination)
+            assertEquals(2, notices.size)
+            assertNull(router.pendingTarget.value)
+        }
+    }
+
     @Test fun delayedArticleKeepsItsHintsAndOpensOnce() {
         beginLookup()
         val id = "b".repeat(64)

@@ -570,7 +570,10 @@ class ComposeViewModel @Inject constructor(
         viewModelScope.launch { blossomServersStore.initialize() }
         savedStateHandle.setSavedStateProvider(EDITOR_STATE_KEY) {
             Bundle().apply {
-                if (composeSessionGate.activeSessionKey != null) {
+                // Do not recover a share that the user never edited.
+                val untouchedShare = incomingBlock != null && _blocks.value.singleOrNull() === incomingBlock &&
+                    !_pollDraft.value.enabled && !_isSensitive.value
+                if (composeSessionGate.activeSessionKey != null && !untouchedShare) {
                     editorSelection?.let { (id, range) ->
                         putString("cursor_block", id)
                         putInt("cursor_start", range.start)
@@ -987,7 +990,9 @@ class ComposeViewModel @Inject constructor(
     }
 
     /** Reset state for reuse — ViewModel is activity-scoped, survives recomposition. */
-    fun reset() {
+    private var incomingBlock: ComposeBlock.Text? = null
+
+    fun reset(sharedText: String? = null) {
         savedStateHandle.set<String?>(SAVED_DRAFT_KEY, null)
         savedStateHandle.remove<String>(STANDALONE_KEY)
         editorSelection = null
@@ -1009,7 +1014,9 @@ class ComposeViewModel @Inject constructor(
         _pendingEmojiInsert.value = null
         _selectedEmojiUrls.value = emptyMap()
         _isSensitive.value = false
-        _blocks.value = listOf(ComposeBlock.Text(""))
+        val first = ComposeBlock.Text(sharedText.orEmpty())
+        incomingBlock = first.takeIf { sharedText != null }
+        _blocks.value = listOf(first)
         _pollDraft.value = PollDraft()
         _savedDraftFingerprint.value = null
     }

@@ -238,10 +238,25 @@ internal fun DeepLinkNavigation(
     }
 
     LaunchedEffect(pendingDeepLink) {
-        val target = pendingDeepLink ?: return@LaunchedEffect
-        // Consuming clears the effect key. Finish any suspended lookup before doing that.
+        val request = pendingDeepLink ?: return@LaunchedEffect
+        fun protectEditor(): Boolean {
+            if (!navigator.hasOpenEditorOrRoom()) return false
+            if (router.consume(request)) showSnackbar("Finish editing first.")
+            return true
+        }
+        if (protectEditor()) return@LaunchedEffect
+        val target = when (request) {
+            is DeepLinkTarget -> request
+            is SharedItem -> request.link ?: run {
+                if (!router.consume(request)) return@LaunchedEffect
+                if (request.text == null) showSnackbar("Couldn’t open share")
+                else navigator.replaceAboveTabs(AppDestination.Compose(share = request))
+                return@LaunchedEffect
+            }
+        }
+        // An editor can open during the lookup. Consuming clears the effect key.
         val eventId = if (target is DeepLinkTarget.Address) resolveAddress(target) else null
-        if (!router.consume(target)) return@LaunchedEffect
+        if (protectEditor() || !router.consume(request)) return@LaunchedEffect
 
         when (target) {
             is DeepLinkTarget.Profile -> {
@@ -752,6 +767,7 @@ internal fun AppNavigation(
                     replyToEventId = destination.replyToEventId,
                     quoteEventId = destination.quoteEventId,
                     articleCommentTarget = destination.articleComment,
+                    sharedText = destination.share?.text,
                     onDismiss = navigator::pop,
                     actionsViewModel = noteActionsVm,
                 )

@@ -36,6 +36,55 @@ class DeepLinkDeliveryTest {
         }
     }
 
+    private fun send(text: String): Intent = Intent(Intent.ACTION_SEND)
+        .setClass(instrumentation.targetContext, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .setType("text/plain")
+        .putExtra(Intent.EXTRA_TEXT, text)
+
+    @Test fun signedOutShareWaitsOnceThenHistoryCannotBringItBack() =
+        signedOut(send("A short post")) { scenario, router ->
+            val received = router.pendingTarget.value as SharedItem
+            assertEquals("A short post", received.text)
+            scenario.onActivity {
+                assertFalse(it.intent.hasExtra(Intent.EXTRA_TEXT))
+                assertNull(it.intent.clipData)
+                assertNull(it.intent.data)
+            }
+            scenario.recreate()
+            assertTrue(router.consume(received))
+            scenario.onActivity {
+                assertFalse(it.intent.hasExtra(Intent.EXTRA_TEXT))
+                instrumentation.callActivityOnNewIntent(it, send("again").addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))
+                assertFalse(it.intent.hasExtra(Intent.EXTRA_TEXT))
+                assertNull(it.intent.clipData)
+            }
+            assertNull(router.pendingTarget.value)
+        }
+
+    @Test fun rejectsStreamsMultipleItemsAndConflictingClipboardData() =
+        signedOut(view("nostr:$first")) { scenario, router ->
+            val valid = send("plain").apply { clipData = android.content.ClipData.newPlainText(null, "plain") }
+            assertEquals("plain", readSharedItem(valid).text)
+            val conflicting = send("one").apply { clipData = android.content.ClipData.newPlainText(null, "two") }
+            val multiple = send("one").apply {
+                clipData = android.content.ClipData.newPlainText(null, "one").apply {
+                    addItem(android.content.ClipData.Item("two"))
+                }
+            }
+            for (bad in listOf(
+                conflicting, multiple, send("text").setAction(Intent.ACTION_SEND_MULTIPLE),
+                send("plain").setType("image/jpeg"), send("nsec1secret"),
+                send("stream").putExtra(Intent.EXTRA_STREAM, Uri.parse("content://fixture/a")),
+            )) {
+                scenario.onActivity { instrumentation.callActivityOnNewIntent(it, bad) }
+                val rejected = router.pendingTarget.value as SharedItem
+                assertNull(rejected.text)
+                assertNull(rejected.link)
+                assertTrue(router.consume(rejected))
+            }
+        }
+
     @Test fun signedOutLinkSurvivesRecreationUntilConsumedAndCanBeOpenedAgain() =
         signedOut(view("nostr:$first")) { scenario, router ->
             val link = DeepLinkTarget.Profile(first)

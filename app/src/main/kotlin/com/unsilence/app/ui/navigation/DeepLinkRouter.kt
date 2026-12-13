@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private val HEX_PUBKEY_REGEX = Regex("^[0-9a-fA-F]{64}$")
 
+sealed interface IncomingTarget
+
 @Immutable
-sealed interface DeepLinkTarget {
+sealed interface DeepLinkTarget : IncomingTarget {
     @Immutable
     data class Profile(
         val pubkey: String,
@@ -90,8 +92,8 @@ private fun decodeNip19Payload(payload: String): DeepLinkTarget? {
  */
 @Singleton
 class DeepLinkRouter @Inject constructor() {
-    private val _pendingTarget = MutableStateFlow<DeepLinkTarget?>(null)
-    val pendingTarget: StateFlow<DeepLinkTarget?> = _pendingTarget.asStateFlow()
+    private val _pendingTarget = MutableStateFlow<IncomingTarget?>(null)
+    val pendingTarget: StateFlow<IncomingTarget?> = _pendingTarget.asStateFlow()
 
     private val _pendingFailure = MutableStateFlow(false)
     val pendingFailure: StateFlow<Boolean> = _pendingFailure.asStateFlow()
@@ -106,12 +108,12 @@ class DeepLinkRouter @Inject constructor() {
         }
     }
 
-    internal fun submit(target: DeepLinkTarget) {
+    internal fun submit(target: IncomingTarget) {
         _pendingFailure.value = false
         _pendingTarget.value = target
     }
 
-    fun consume(target: DeepLinkTarget): Boolean =
+    fun consume(target: IncomingTarget): Boolean =
         _pendingTarget.compareAndSet(target, null)
 
     fun consumeFailure(): Boolean =

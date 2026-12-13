@@ -147,6 +147,7 @@ fun ComposeScreen(
         key = "note-actions-${LocalAppSessionKey.current}",
     ),
     draftOrigin: String? = null,
+    sharedText: String? = null,
 ) {
     val pubkeyHex      = viewModel.pubkeyHex
     val userEntity    by viewModel.userEntity.collectAsStateWithLifecycle()
@@ -294,7 +295,7 @@ fun ComposeScreen(
     LaunchedEffect(composeSessionKey) {
         val beginsNewSession = viewModel.beginComposeSession(composeSessionKey)
         if (beginsNewSession) {
-            viewModel.reset()
+            viewModel.reset(sharedText)
         }
         // Reference models are cheap to rebind and are not stored in saved state.
         if (effectiveReplyToEventId != null) viewModel.loadReplyTo(effectiveReplyToEventId)

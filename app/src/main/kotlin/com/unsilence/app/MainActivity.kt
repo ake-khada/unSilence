@@ -37,6 +37,7 @@ import com.unsilence.app.ui.onboarding.RootScreen
 import com.unsilence.app.ui.common.LocalNip05VerificationController
 import com.unsilence.app.ui.common.ProvideMinuteClock
 import com.unsilence.app.ui.navigation.DeepLinkRouter
+import com.unsilence.app.ui.navigation.readSharedItem
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -86,10 +87,13 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        // Android restores the task's original VIEW even after the user has left that post.
-        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
-            handleDeepLinkIntent(intent)
+        // A recreated task can include its original link or share. Strip the shared payload
+        // even on a restore, retaining only the action, MIME type and launch component.
+        val incoming = intent
+        if (incoming.isShare()) {
+            setIntent(Intent(this, MainActivity::class.java).setAction(incoming.action).setType(incoming.type))
         }
+        if (savedInstanceState == null) handleIncoming(incoming)
 
         // Debug: set sensitive content mode via intent extra
         // adb shell am start -n com.unsilence.app/.MainActivity --es sensitive_mode blur
@@ -153,12 +157,17 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
-        handleDeepLinkIntent(intent)
+        if (!intent.isShare()) setIntent(intent)
+        handleIncoming(intent)
     }
 
-    private fun handleDeepLinkIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_VIEW) return
-        intent.dataString?.let(deepLinkRouter::submit)
+    private fun Intent.isShare() = action == Intent.ACTION_SEND || action == Intent.ACTION_SEND_MULTIPLE
+
+    private fun handleIncoming(intent: Intent) {
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        when {
+            intent.action == Intent.ACTION_VIEW -> intent.dataString?.let(deepLinkRouter::submit)
+            intent.isShare() -> deepLinkRouter.submit(readSharedItem(intent))
+        }
     }
 }

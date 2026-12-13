@@ -7,6 +7,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.rememberNavBackStack
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /** Small, serializable destinations; never retain an event, profile or screen in the stack. */
 @Serializable
@@ -23,6 +24,7 @@ internal sealed interface AppDestination {
         val replyToEventId: String? = null,
         val quoteEventId: String? = null,
         val articleComment: com.unsilence.app.ui.compose.ArticleCommentTarget? = null,
+        @Transient val share: SharedItem? = null,
     ) : AppDestination
     @Serializable data class Article(
         val eventId: String,
@@ -82,6 +84,14 @@ internal class AppNavigator(
 
     fun popToTabs() {
         while (backStack.size > 1) backStack.removeAt(backStack.lastIndex)
+    }
+
+    fun hasOpenEditorOrRoom(): Boolean = backStack.any { key ->
+        when ((key as AppEntry).destination) {
+            is AppDestination.Compose, is AppDestination.ResumeDraft, is AppDestination.PrivateRoom,
+            is AppDestination.EditRelaySet, AppDestination.CreateRelaySet, AppDestination.EditProfile -> true
+            else -> false
+        }
     }
 
     fun replaceAboveTabs(destination: AppDestination) {
