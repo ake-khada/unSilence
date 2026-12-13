@@ -182,6 +182,57 @@ class TimelineServiceTest {
     }
 
     @Test
+    fun `leaving during the last callback retains the delivered rows for immediate return`() = runTest {
+        val url = "wss://a.example"
+        val request = SubRequest(listOf(url), NostrFilter(kinds = listOf(1), limit = 10))
+        val older = "a".repeat(64)
+        val newer = "b".repeat(64)
+        eventLoader.put(makeEvent(older, 100))
+        eventLoader.put(makeEvent(newer, 200))
+        lateinit var handle: TimelineService.TimelineHandle
+        handle = service.subscribeTimeline(listOf(request), onEvents = { _, complete ->
+            if (complete) handle.close()
+        })
+        val id = transport.lastReqSubId()
+        tapRegistry.fire(eventMessage(id, older, 100), url)
+        tapRegistry.fire(eventMessage(id, newer, 200), url)
+        tapRegistry.fire("""["EOSE","$id"]""", url)
+
+        val restored = mutableListOf<String>()
+        val next = service.subscribeTimeline(listOf(request), onEvents = { rows, _ ->
+            restored.addAll(rows.map { it.id })
+        })
+        try {
+            assertEquals(listOf(newer, older), restored)
+        } finally {
+            next.close()
+        }
+    }
+
+    @Test
+    fun `closing a joined timeline at delivery retains both pages without certifying a partial visit`() = runTest {
+        val filter = NostrFilter(kinds = listOf(1), limit = 10)
+        val requests = listOf("wss://a.example", "wss://b.example").map { SubRequest(listOf(it), filter) }
+        val keys = requests.map { service.generateTimelineKey(it.urls, filter) }
+        lateinit var handle: TimelineService.TimelineHandle
+        handle = service.subscribeTimeline(requests, onEvents = { _, complete ->
+            if (complete) handle.close()
+        })
+        val ids = transport.sends.filter { it.msg.startsWith("[\"REQ\"") }.associate { it.url to extractSubId(it.msg) }
+        for ((index, request) in requests.withIndex()) {
+            val url = request.urls.single()
+            val id = ids.getValue(url)
+            val note = if (index == 0) "a".repeat(64) else "b".repeat(64)
+            tapRegistry.fire(eventMessage(id, note, 100L + index), url)
+            tapRegistry.fire("""["EOSE","$id"]""", url)
+            assertEquals(note, service.timelineForTest(keys[index])?.singleOrNull()?.id)
+        }
+        for (key in keys) {
+            assertTrue(service.timelineStateForTest(key)!!.coverage.values.all { it.head == null })
+        }
+    }
+
+    @Test
     fun `cache hit on second subscribe injects since`() = runTest {
         val sr = SubRequest(listOf("wss://a.example"), NostrFilter(kinds = listOf(1), limit = 10))
         val handle1 = service.subscribeTimeline(

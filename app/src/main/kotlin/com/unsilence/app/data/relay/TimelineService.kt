@@ -640,49 +640,35 @@ class TimelineService @Inject constructor(
             onRelayCompletion = catchUp::completion,
             oneose = { allRelaysEosed ->
                 if (sessions[key] !== catchUp) return@subscribe
-                val toEmit: List<NostrEvent>
-                synchronized(stateLock) {
+                val snapshot = synchronized(stateLock) {
                     if (allRelaysEosed && !eosed) {
                         eosed = true
                         if (eosedAt == null) {
                             eosedAt = System.currentTimeMillis() / 1000L
                         }
                     }
+                    events.toList()
                 }
+                val limit = effectiveFilter.limit
+                val sorted = if (needSort) snapshot.sortedWith(compareEventsDesc) else snapshot
+                val page = if (limit != null && sorted.size > limit) sorted.take(limit) else sorted
 
-                // Jumble client.service.ts:661-666
-                if (!needSort) {
-                    toEmit = synchronized(stateLock) { events.toList() }
-                } else {
-                    val snapshot = synchronized(stateLock) { events.toList() }
-                    val sorted = snapshot.sortedWith(compareEventsDesc)
-                    val limit = effectiveFilter.limit
-                    val sliced = if (limit != null && sorted.size > limit) sorted.take(limit) else sorted
-                    // Jumble line 666: events.concat(cachedEvents).slice(0, filter.limit)
-                    // Append cached events not present in the new batch (older history)
-                    val combined = TimelineMerge.merge(sliced, cachedEvents, capTail = false)
-                    toEmit = if (limit != null && combined.size > limit) combined.take(limit) else combined
-                }
-                onPerSubEvents(toEmit, allRelaysEosed)
-
-                // ── On full EOSE: merge into persistent timeline cache ─────
-                // Jumble client.service.ts:675-703
+                // Final delivery can close this session or certify a since cursor.
+                // Keep its rows first, using the same snapshot as the callback.
                 if (allRelaysEosed) {
-                    val snapshot = synchronized(stateLock) { events.toList() }
-                    val sortedFinal = if (needSort) snapshot.sortedWith(compareEventsDesc) else snapshot
-                    val limit = effectiveFilter.limit
-                    val newRefs = if (limit != null && sortedFinal.size > limit) {
-                        sortedFinal.take(limit).map { TimelineRef(it.id, it.createdAt) }
-                    } else {
-                        sortedFinal.map { TimelineRef(it.id, it.createdAt) }
-                    }
+                    val refs = page.map { TimelineRef(it.id, it.createdAt) }
                     synchronized(timelineLock) {
                         if (sessions[key] === catchUp) {
                             val existing = timelines[key] ?: Timeline(emptyList(), subRequest.filter, subRequest.urls)
-                            putTimeline(key, existing.copy(refs = mergeRefs(existing.refs, newRefs)))
+                            putTimeline(key, existing.copy(refs = mergeRefs(existing.refs, refs)))
                         }
                     }
                 }
+                val toEmit = if (needSort) {
+                    val combined = TimelineMerge.merge(page, cachedEvents, capTail = false)
+                    if (limit != null && combined.size > limit) combined.take(limit) else combined
+                } else snapshot
+                onPerSubEvents(toEmit, allRelaysEosed)
             },
             onclose = onClose ?: { _, _ -> },
             replayFilterProvider = replay@{ url ->
