@@ -66,9 +66,9 @@ private fun privateRelaysViewModel(): PrivateRelaysViewModel =
     hiltViewModel(key = "private-relays-${LocalAppSessionKey.current}")
 
 @Composable
-private fun PrivateRelaysViewModel.directReady(): Boolean {
+private fun PrivateRelaysViewModel.readyRoute(): NetworkRoute? {
     val state by route.collectAsStateWithLifecycle()
-    return state.route == NetworkRoute.Direct && state.phase == RoutePhase.Ready
+    return state.route.takeIf { state.phase == RoutePhase.Ready }
 }
 
 @Composable
@@ -78,7 +78,7 @@ internal fun MyRelaysPage(
     publicRelays: LazyListScope.() -> Unit,
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle(initialValue = emptyList())
-    PrivateRelayList(entries, viewModel.directReady(), onOpen, viewModel::add, viewModel::remove, publicRelays)
+    PrivateRelayList(entries, viewModel.readyRoute(), onOpen, viewModel::add, viewModel::remove, publicRelays)
 }
 
 /** The feed picker opens rooms directly. Private addresses never become public feed sources. */
@@ -89,13 +89,13 @@ internal fun PrivateRelayShortcuts(
     heading: @Composable () -> Unit,
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle(initialValue = emptyList())
-    PrivateRelayShortcutRows(entries, viewModel.directReady(), onOpen, heading)
+    PrivateRelayShortcutRows(entries, viewModel.readyRoute(), onOpen, heading)
 }
 
 @Composable
 internal fun PrivateRelayShortcutRows(
     entries: List<PrivateRelayEntry>,
-    direct: Boolean,
+    route: NetworkRoute?,
     onOpen: (String) -> Unit,
     heading: @Composable () -> Unit,
 ) {
@@ -104,7 +104,7 @@ internal fun PrivateRelayShortcutRows(
     for (entry in entries) {
         if (entry.saved) {
             PrivateRelayLink(
-                entry, direct, onOpen,
+                entry, route, onOpen,
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
                     .clip(RoundedCornerShape(12.dp)),
                 shortcut = true,
@@ -116,15 +116,18 @@ internal fun PrivateRelayShortcutRows(
 @Composable
 private fun PrivateRelayLink(
     entry: PrivateRelayEntry,
-    direct: Boolean,
+    route: NetworkRoute?,
     onOpen: (String) -> Unit,
     modifier: Modifier,
     shortcut: Boolean = false,
 ) {
-    val enabled = entry.saved && direct
+    val required = remember(entry.url) { PrivateRelayAddress.parse(entry.url)?.route }
+    val enabled = entry.saved && route != null && route == required
     val status = when {
         !entry.saved -> "Relay removed · Draft saved"
-        !direct -> "Requires Direct"
+        required == null -> RoomStatus.Unavailable.label
+        route == null -> RoomStatus.Connecting.label
+        route != required -> if (required == NetworkRoute.Tor) RoomStatus.RequiresTor.label else RoomStatus.RequiresDirect.label
         entry.draft != null -> "Resume draft"
         else -> "Open room"
     }
@@ -148,7 +151,7 @@ private fun PrivateRelayLink(
 @Composable
 internal fun PrivateRelayList(
     entries: List<PrivateRelayEntry>,
-    direct: Boolean,
+    route: NetworkRoute?,
     onOpen: (String) -> Unit,
     add: suspend (PrivateRelayAddress) -> Unit,
     remove: suspend (PrivateRelayEntry) -> Unit,
@@ -192,7 +195,7 @@ internal fun PrivateRelayList(
                     Text("PRIVATE RELAYS", Modifier.semantics { heading() }, color = Text3,
                         style = AppTextStyles.caption, fontWeight = FontWeight.SemiBold)
                 }
-                Text("On this phone or a mesh VPN · Direct only", Modifier.padding(vertical = Spacing.small),
+                Text("On this phone, a mesh VPN or Tor", Modifier.padding(vertical = Spacing.small),
                     color = TextPrimary, style = AppTextStyles.body)
                 Text("Open a relay to read and post there. Addresses and drafts are saved on this device for this account.",
                     color = TextSecondary, style = AppTextStyles.body)
@@ -215,13 +218,13 @@ internal fun PrivateRelayList(
                     placeholder = { Text("ws://127.0.0.1:4869", style = AppTextStyles.bodySmall, color = TextSecondary) },
                 )
                 Text(
-                    if (invalid) "Use a ws:// address on this phone or a Tailscale IP. For MagicDNS, enter the device name without its domain, for example umbrel:4848."
-                    else "Use localhost or Tailscale with MagicDNS. Enter an IP or a short device name, e.g. relay-name:8080.",
+                    if (invalid) "Use localhost, a Tailscale IP, a device name without its domain or a v3 ws://…onion address."
+                    else "On Direct, use localhost, a Tailscale IP or a short MagicDNS name, e.g. relay-name:8080. On Tor, use ws://…onion.",
                     Modifier.padding(top = Spacing.small), style = AppTextStyles.bodySmall,
                     color = if (invalid) Error else TextSecondary,
                 )
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (direct) "Connects only when opened" else "Requires Direct",
+                    Text("Connects only when opened",
                         Modifier.weight(1f), color = TextSecondary, style = AppTextStyles.caption)
                     TextButton(enabled = input.isNotBlank() && !saving, onClick = {
                         val address = PrivateRelayAddress.parse(input)
@@ -242,7 +245,7 @@ internal fun PrivateRelayList(
         items(entries, key = { "private:${it.url}" }) { entry ->
             HorizontalDivider(Modifier.padding(horizontal = side), color = BorderFaint)
             Row(Modifier.fillMaxWidth().padding(horizontal = side), verticalAlignment = Alignment.CenterVertically) {
-                PrivateRelayLink(entry, direct, onOpen, Modifier.weight(1f))
+                PrivateRelayLink(entry, route, onOpen, Modifier.weight(1f))
                 if (!entry.saved) {
                     TextButton(onClick = { edit { add(requireNotNull(PrivateRelayAddress.parse(entry.url))) } }) {
                         Text("Restore", color = Brand, style = AppTextStyles.bodySmall)

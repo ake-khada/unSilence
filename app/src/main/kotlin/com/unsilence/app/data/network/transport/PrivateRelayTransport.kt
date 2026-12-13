@@ -10,10 +10,14 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import okhttp3.Response
 import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import java.io.IOException
 import java.net.InetSocketAddress
 import javax.inject.Inject
+
+private const val ROOM_LABEL = "wss://private.invalid"
 
 internal class PrivateRelayTransport internal constructor(
     private val connectivity: ConnectivityManager?,
@@ -29,13 +33,17 @@ internal class PrivateRelayTransport internal constructor(
     } else flowOf(null)
 
     suspend fun connection(account: String, address: PrivateRelayAddress, vpn: Network?): RelayConnection {
-        val lane = routes.privateRelayLane(account) ?: throw IOException("Requires Direct")
+        val lane = routes.privateRelayLane(account, address.route) ?: throw IOException("Room route unavailable")
         if (address.needsVpn != (vpn != null) || !store.isSaved(account, address)) throw IOException()
         val visit = currentCoroutineContext().job
-        val active = { visit.isActive && lane.activeRoute == NetworkRoute.Direct }
+        val active = { visit.isActive && lane.activeRoute == address.route }
+        if (address.route == NetworkRoute.Tor) {
+            val clients = routes.torContentFor(lane) ?: throw IOException("Requires Tor")
+            return clients.privateOnion(address, active)
+        }
         // Only the adapter receives the real address. Public diagnostics, URL normalization
         // and any warning from RelayConnection see this non-routable label.
-        return RelayConnection("wss://private.invalid", WebSocket.Factory { request, listener ->
+        return RelayConnection(ROOM_LABEL, WebSocket.Factory { request, listener ->
             val raw = lane.privateSocket()
             PrivateRelaySocket(request, listener, address, raw, active, routes::finishPrivateClose) {
                 // Invoked on the dedicated socket reader. Creation can race with removal.
@@ -52,4 +60,35 @@ internal class PrivateRelayTransport internal constructor(
             }
         })
     }
+}
+
+/** Reuse the Tor transport, never a public subscription, relay history or alias. */
+internal fun TransportClients.privateOnion(address: PrivateRelayAddress, active: () -> Boolean): RelayConnection {
+    val route = lane ?: throw IOException("Requires Tor")
+    if (!tor || address.route != NetworkRoute.Tor) throw IOException("Invalid room route")
+    return RelayConnection(ROOM_LABEL, WebSocket.Factory { request, listener ->
+        if (!active() || route.activeRoute != NetworkRoute.Tor) throw IOException("Room closed")
+        // The real URL, server-supplied close text and transport exception stay out of relay logs.
+        route.socket(onionRelay, request.newBuilder().url(address.url).build(), object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (active()) listener.onOpen(webSocket, response) else webSocket.cancel()
+            }
+
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if (active()) listener.onMessage(webSocket, text)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(1000, null)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                listener.onClosed(webSocket, code, "")
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                listener.onFailure(webSocket, IOException("Private relay disconnected"), null)
+            }
+        })
+    })
 }

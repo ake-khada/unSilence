@@ -139,12 +139,14 @@ internal class NetworkRouteOwner(
     @Synchronized fun readyTorContent(): TransportClients? =
         if (session.content.lane.activeRoute == NetworkRoute.Tor) clients(false) else null
 
-    @Synchronized fun privateRelayLane(account: String): RouteLane? =
-        session.content.lane.takeIf { owner == account && it.activeRoute == NetworkRoute.Direct }
+    @Synchronized fun privateRelayLane(account: String, route: NetworkRoute = NetworkRoute.Direct): RouteLane? =
+        session.content.lane.takeIf { owner == account && it.activeRoute == route }
 
-    @Synchronized fun privateMedia(account: String, item: RoomMedia, active: () -> Boolean): Call.Factory? {
-        if (privateRelayLane(account) == null) return null
-        return clients(false).roomMediaCalls(item, active)
+    @Synchronized fun privateMedia(
+        account: String, route: NetworkRoute, item: RoomMedia, active: () -> Boolean,
+    ): Call.Factory? {
+        val lane = privateRelayLane(account, route) ?: return null
+        return clients(false).roomMediaCalls(item) { lane.activeRoute == route && active() }
     }
 
     /** Give the writer a short chance to flush CLOSE. Lane retirement still closes immediately. */

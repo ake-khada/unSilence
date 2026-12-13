@@ -67,7 +67,7 @@ internal class PrivateRoomSession(
     suspend fun read(onConnected: () -> Unit, onEvents: (List<NostrEvent>) -> Unit) {
         try {
             connection.connect()
-            connection.awaitConnected(10_000)
+            connection.awaitConnected(if (connection.usesTorTimeouts) RECONNECT_HANDSHAKE_TIMEOUT_MS else 10_000L)
             if (!connection.send(REQUEST)) return
             subscribed = true
             onConnected()

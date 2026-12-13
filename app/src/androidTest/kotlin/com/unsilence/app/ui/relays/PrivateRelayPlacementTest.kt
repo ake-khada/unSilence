@@ -16,6 +16,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.unsilence.app.data.network.transport.NetworkRoute
 import com.unsilence.app.data.relay.PrivateRelayEntry
 import com.unsilence.app.data.relay.RoomDraft
 import com.unsilence.app.domain.model.AppTextSize
@@ -30,40 +31,46 @@ class PrivateRelayPlacementTest {
     @Test fun feedMenuShowsOnlySavedRoomsAndRespectsRouteChangesAtLargeTextSize() {
         val removed = PrivateRelayEntry("ws://localhost:4999", saved = false, draft = RoomDraft("unsent"))
         var entries by mutableStateOf(listOf(removed))
-        var direct by mutableStateOf(false)
+        var route by mutableStateOf<NetworkRoute?>(NetworkRoute.Tor)
         val opened = mutableListOf<String>()
         ui.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
                 UnsilenceTheme(AppTextSize.Larger, dark = false) {
                     Column(Modifier.width(288.dp).height(340.dp).verticalScroll(rememberScrollState())) {
                         Text("Manage relays")
-                        PrivateRelayShortcutRows(entries, direct, opened::add) { Text("PRIVATE RELAYS") }
+                        PrivateRelayShortcutRows(entries, route, opened::add) { Text("PRIVATE RELAYS") }
                     }
                 }
             }
         }
         ui.onNodeWithText("PRIVATE RELAYS").assertDoesNotExist()
+        val onion = PrivateRelayEntry("ws://" + "a".repeat(54) + "yd.onion:8080/room")
         val last = PrivateRelayEntry("ws://localhost:4869", draft = RoomDraft("saved"))
         ui.runOnIdle {
-            entries = listOf(removed) + List(12) { PrivateRelayEntry("ws://localhost:${4700 + it}") } + last
+            entries = listOf(removed, onion) + List(12) { PrivateRelayEntry("ws://localhost:${4700 + it}") } + last
         }
         ui.onNodeWithText("PRIVATE RELAYS").assertIsDisplayed()
         ui.onNodeWithText(removed.url).assertDoesNotExist()
         ui.onNodeWithContentDescription("Remove relay").assertDoesNotExist()
         ui.onNodeWithText(last.url).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
             .assert(hasText("Requires Direct"))
-        ui.runOnIdle { direct = true }
+        ui.onNodeWithText(onion.url).assertIsEnabled()
+        ui.runOnIdle { route = null }
+        ui.onNodeWithText(last.url).assertIsNotEnabled()
+        ui.onNodeWithText(onion.url).assertIsNotEnabled()
+        ui.runOnIdle { route = NetworkRoute.Direct }
+        ui.onNodeWithText(onion.url).assertIsNotEnabled().assert(hasText("Requires Tor"))
         ui.onNodeWithText(last.url).performScrollTo().assert(hasText("Resume draft")).performClick()
         ui.runOnIdle { assertEquals(listOf(last.url), opened) }
     }
 
     @Test fun publicAndPrivateRowsSharingAKeyHaveSeparateActions() {
-        val url = "ws://localhost:4869"
+        val url = "ws://" + "a".repeat(54) + "yd.onion:8080/room"
         val opened = mutableListOf<String>()
-        var direct by mutableStateOf(false)
+        var route by mutableStateOf<NetworkRoute?>(NetworkRoute.Direct)
         ui.setContent {
             UnsilenceTheme {
-                PrivateRelayList(listOf(PrivateRelayEntry(url)), direct, opened::add,
+                PrivateRelayList(listOf(PrivateRelayEntry(url)), route, opened::add,
                     add = { error("Unexpected add") }, remove = { error("Unexpected remove") }) {
                     item(key = url) { Text("Public entry") }
                 }
@@ -71,10 +78,10 @@ class PrivateRelayPlacementTest {
         }
         ui.onNodeWithText("Public entry").assertIsDisplayed()
         ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(url))
-        ui.onNodeWithText(url).assertIsNotEnabled()
+        ui.onNodeWithText(url).assertIsNotEnabled().assert(hasText("Requires Tor"))
         ui.runOnIdle {
             assertEquals(emptyList<String>(), opened)
-            direct = true
+            route = NetworkRoute.Tor
         }
         ui.onNodeWithText(url).assertIsEnabled().performClick()
         ui.runOnIdle { assertEquals(listOf(url), opened) }
@@ -84,7 +91,7 @@ class PrivateRelayPlacementTest {
         val added = mutableListOf<String>()
         ui.setContent {
             UnsilenceTheme {
-                PrivateRelayList(emptyList(), true, { error("Unexpected open") },
+                PrivateRelayList(emptyList(), NetworkRoute.Direct, { error("Unexpected open") },
                     add = { added += it.url }, remove = { error("Unexpected remove") }) {
                     items(24) { Text("Relay $it", Modifier.height(56.dp)) }
                 }

@@ -67,6 +67,7 @@ internal fun ConnectivityManager.requireTailnet(network: Network) {
 }
 
 internal fun PrivateRelayAddress.destination(resolve: (String) -> Array<InetAddress>): InetAddress {
+    if (route != NetworkRoute.Direct) throw IOException("Requires Tor")
     literal?.let { return it }
     val answers = resolve(uri.host)
     if (answers.isEmpty() || answers.any { !it.isTailnetAddress() }) throw IOException("Invalid tailnet address")

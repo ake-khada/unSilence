@@ -42,6 +42,42 @@ class NetworkRouteOwnerTest {
 
     @After fun finish() { boot.countDown(); scope.cancel() }
 
+    @Test fun roomMediaAndOnionSocketLoseAdmissionImmediatelyOnOwnerOrRouteChange() = runBlocking {
+        val routes = NetworkRouteOwner(scope, { NetworkRoute.Direct }, {}, runtime,
+            Dns { error("Onion rooms must never call device DNS") }) { error("Unexpected cache") }
+        val photo = requireNotNull(RoomMedia.parse("https://images.example/file.jpg", null))
+        routes.selectAccount("one")
+        routes.phase(RoutePhase.Ready)
+        assertNull(routes.privateRelayLane("one", NetworkRoute.Tor))
+        assertNull(routes.privateMedia("one", NetworkRoute.Tor, photo) { true })
+        routes.select(NetworkRoute.Tor)
+        boot.countDown()
+        assertEquals(NetworkRoute.Tor, routes.phase(RoutePhase.Ready).route)
+        val lane = requireNotNull(routes.privateRelayLane("one", NetworkRoute.Tor))
+        val tor = requireNotNull(routes.torContentFor(lane))
+        assertFalse(tor.onionRelay.followRedirects)
+        assertFalse(tor.onionRelay.followSslRedirects)
+        assertNull(routes.privateMedia("one", NetworkRoute.Direct, photo) { true })
+        val calls = routes.privateMedia("one", NetworkRoute.Tor, photo) { true } as OkHttpClient
+        val synthetic = calls.dns.lookup(photo.url.host).single()
+        assertEquals(photo.url.host, synthetic.hostName)
+        assertEquals(0x20, synthetic.address.first().toInt())
+        assertSame(tor.media.socketFactory, calls.socketFactory)
+        assertNotSame(tor.onionRelay.socketFactory, calls.socketFactory)
+        routes.selectAccount("two")
+        assertNull(routes.torContentFor(lane))
+        assertNull(routes.privateRelayLane("one", NetworkRoute.Tor))
+        assertThrows(IOException::class.java) { calls.dns.lookup(photo.url.host) }
+        val next = withTimeout(3_000) {
+            while (routes.privateRelayLane("two", NetworkRoute.Tor) == null) yield()
+            checkNotNull(routes.privateRelayLane("two", NetworkRoute.Tor))
+        }
+        routes.select(NetworkRoute.Direct)
+        assertNull(routes.torContentFor(next))
+        assertNull(routes.privateMedia("two", NetworkRoute.Tor, photo) { true })
+        assertEquals(NetworkRoute.Direct, routes.phase(RoutePhase.Ready).route)
+    }
+
     @Test fun torCooldownsSurviveHandoverAndResetWithExplicitRouteOrAccountChanges() = runBlocking {
         val routes = owner({ NetworkRoute.Tor })
         routes.phase(RoutePhase.Idle)

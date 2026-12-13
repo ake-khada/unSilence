@@ -18,6 +18,7 @@ import coil3.request.ImageResult
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.memory.UserEntity
+import com.unsilence.app.data.network.transport.NetworkRoute
 import com.unsilence.app.data.network.transport.PrivateRelayAddress
 import com.unsilence.app.data.network.transport.RoomMedia
 import com.unsilence.app.data.network.transport.TransportClients
@@ -54,6 +55,30 @@ class PrivateRelayUiTest {
         }
     }
 
+    @Test fun privateOnionOnlyOpensOnTorAndNeverSelectsARoute() {
+        val onion = "ws://" + "a".repeat(54) + "yd.onion:8080/room"
+        val local = "ws://127.0.0.1:8080"
+        val entries = listOf(PrivateRelayEntry(onion), PrivateRelayEntry(local))
+        var route by mutableStateOf<NetworkRoute?>(NetworkRoute.Direct)
+        val opened = mutableListOf<String>()
+        ui.setContent {
+            UnsilenceTheme {
+                PrivateRelayList(entries, route, opened::add, add = { error("Unsaved") }, remove = { error("Removed") })
+            }
+        }
+        ui.onNodeWithText("Requires Tor").assertIsNotEnabled()
+        ui.onNodeWithText(onion).assertIsNotEnabled()
+        ui.onNodeWithText(local).performScrollTo().assertIsEnabled()
+        ui.runOnIdle { route = null }
+        ui.onNodeWithText(onion).assertIsNotEnabled()
+        ui.onNodeWithText(local).assertIsNotEnabled()
+        ui.runOnIdle { route = NetworkRoute.Tor }
+        ui.onNodeWithText("Requires Direct").assertIsNotEnabled()
+        ui.onNodeWithText(local).assertIsNotEnabled()
+        ui.onNodeWithText(onion).performScrollTo().assertIsEnabled().performClick()
+        ui.runOnIdle { assertEquals(listOf(onion), opened) }
+    }
+
     @Test fun savedRelayIsDisabledOnTorAndRemovedDraftOnlyResumesAfterRestore() {
         val url = "ws://localhost:4869"
         var direct by mutableStateOf(false)
@@ -61,7 +86,7 @@ class PrivateRelayUiTest {
         val opened = mutableListOf<String>()
         ui.setContent {
             UnsilenceTheme {
-                PrivateRelayList(entries, direct, opened::add,
+                PrivateRelayList(entries, if (direct) NetworkRoute.Direct else NetworkRoute.Tor, opened::add,
                     add = { entries = listOf(entries.single().copy(saved = true)) },
                     remove = { entries = listOf(it.copy(saved = false)) })
             }

@@ -2,8 +2,12 @@ package com.unsilence.app.ui.relays
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
@@ -14,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +53,7 @@ internal fun PrivateRoomScreen(
     val currentCards by rememberUpdatedState(cards)
     var reconnect by remember { mutableIntStateOf(0) }
     var author by remember { mutableStateOf<String?>(null) }
+    var showAddress by remember(url) { mutableStateOf(false) }
     val photos = remember(viewModel, url) { RoomPhotos() }
     var selected by remember { mutableStateOf<RoomMedia?>(null) }
     val focus = remember { FocusRequester() }
@@ -80,16 +86,21 @@ internal fun PrivateRoomScreen(
             verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Lock, "Private room", Modifier.size(Sizing.actionIcon), tint = Brand)
             Spacer(Modifier.width(Spacing.small))
-            Column(Modifier.weight(1f)) {
-                Text(url, Modifier.semantics { heading() }, color = TextPrimary, maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
+            Column(
+                Modifier.weight(1f).heightIn(min = 48.dp)
+                    .clickable(onClickLabel = "Show full address") { showAddress = true },
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Text(remember(url) { url.removePrefix("ws://") },
+                    Modifier.semantics { heading(); contentDescription = url }, color = TextPrimary, maxLines = 1,
+                    overflow = TextOverflow.MiddleEllipsis, style = AppTextStyles.subheading, fontWeight = FontWeight.SemiBold)
                 val label = when {
                     status == RoomStatus.Offline && access == RoomAccess.Denied -> "Relay denied access"
                     status != RoomStatus.Online -> status.label
-                    access == RoomAccess.SignedIn -> "Signed in · Direct"
+                    access == RoomAccess.SignedIn -> "Signed in · ${viewModel.routeLabel}"
                     access == RoomAccess.Required -> "Sign-in required"
                     access == RoomAccess.WaitingForChallenge -> "Waiting for relay sign-in"
-                    else -> status.label
+                    else -> "${status.label} · ${viewModel.routeLabel}"
                 }
                 Text(label, color = TextSecondary, style = AppTextStyles.bodySmall)
             }
@@ -133,6 +144,18 @@ internal fun PrivateRoomScreen(
         }
         HorizontalDivider(color = BorderFaint)
         RoomEditor(viewModel, status, access.canPost && !viewModel.signingIn, focus, onBack)
+    }
+    if (showAddress) {
+        AlertDialog(
+            onDismissRequest = { showAddress = false }, containerColor = Surface1,
+            title = { Text("Private relay address", color = TextPrimary) },
+            text = {
+                SelectionContainer {
+                    Text(url, Modifier.verticalScroll(rememberScrollState()), color = TextSecondary)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAddress = false }) { Text("Close", color = Brand) } },
+        )
     }
     selected?.takeIf { status == RoomStatus.Online }?.let { item ->
         val calls = remember(item) { viewModel.mediaCalls(item) }

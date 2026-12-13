@@ -43,7 +43,8 @@ device performance measurement.
 
 ## Private relay transport
 
-The private relay client uses Java-WebSocket 1.6.0 and SLF4J API 2.0.13 without
+Private onion rooms use the Tor transport through a dedicated OkHttp WebSocket.
+Loopback and Tailscale rooms use Java-WebSocket 1.6.0 and SLF4J API 2.0.13 without
 a logging provider. The app checks both JARs against SHA-256 pins before building.
 When updating either dependency, review its [notice](app/src/main/assets/notices/),
 version constraint and checksum together. Both MIT notices ship in the APK.

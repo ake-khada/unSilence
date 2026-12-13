@@ -8,6 +8,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PrivateRelayAddressTest {
+    @Test fun explicitOnionRoomsNeverUseTheVpnOrLocalResolver() {
+        val host = "a".repeat(54) + "yd.onion"
+        val target = requireNotNull(PrivateRelayAddress.parse("ws://${host.uppercase()}:8181/private/"))
+        assertEquals("ws://$host:8181/private/", target.url)
+        assertEquals(NetworkRoute.Tor, target.route)
+        assertFalse(target.needsVpn)
+        assertNull(target.literal)
+        assertEquals("ws://$host", PrivateRelayAddress.parse("ws://$host:80/")?.url)
+        assertThrows(IOException::class.java) { target.destination { error("Onion sent to device DNS") } }
+        assertNull(normalizeRelayUrl(target.url))
+        for (invalid in listOf(
+            host, "wss://$host", "http://$host", "ws://$host.", "ws://x.$host", "ws://$host:0",
+            "ws://$host:65536", "ws://u@$host", "ws://$host?x", "ws://$host/#f",
+            "ws://$host/a/../b", "ws://$host/./a", "ws://$host/a/%2e%2e/b",
+            "ws://${host.drop(1)}", "ws://${host.replace('y', 'b')}", "ws://${host.replace('a', '9')}",
+        )) assertNull(invalid, PrivateRelayAddress.parse(invalid))
+    }
+
     @Test fun noResolverForLiteralsAndNoMixedOrEmptyDnsAnswers() {
         for (text in listOf("localhost", "100.72.1.1", "[::1]")) {
             val address = requireNotNull(PrivateRelayAddress.parse(text))

@@ -109,7 +109,8 @@ internal fun TransportClients.roomMediaCalls(item: RoomMedia, active: () -> Bool
             if (!active()) throw IOException("Room closed")
             guarded.dns.lookup(host).also { answers ->
                 if (!active()) throw IOException("Room closed")
-                if (answers.any { !it.isPublicInternetAddress() }) throw IOException("Non-public address")
+                // Arti uses synthetic addresses. The guarded Tor socket checks the destination host.
+                if (!tor && answers.any { !it.isPublicInternetAddress() }) throw IOException("Non-public address")
             }
         }
         .addInterceptor { chain ->

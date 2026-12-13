@@ -1,5 +1,6 @@
 package com.unsilence.app.data.network.transport
 
+import com.unsilence.app.data.relay.V3_ONION_HOST
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.URI
@@ -8,10 +9,11 @@ import java.net.URI
 internal class PrivateRelayAddress private constructor(
     val uri: URI,
     val literal: InetAddress?,
+    val route: NetworkRoute,
 ) {
     val url: String get() = uri.toASCIIString()
     val port: Int get() = uri.port.takeIf { it != -1 } ?: 80
-    val needsVpn: Boolean get() = literal?.isLoopbackAddress != true
+    val needsVpn: Boolean get() = route == NetworkRoute.Direct && literal?.isLoopbackAddress != true
 
     companion object {
         private val name = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -26,7 +28,15 @@ internal class PrivateRelayAddress private constructor(
                 (uri.port != -1 && uri.port !in 1..65535)
             ) return null
             val host = uri.host?.lowercase() ?: return null
+            val onion = V3_ONION_HOST.matches(host)
             val address = when {
+                onion -> {
+                    // OkHttp normalizes dot segments. Never dial a different room from the one signed.
+                    if (!text.startsWith("ws://", ignoreCase = true) ||
+                        uri.path.split('/').any { it == "." || it == ".." }
+                    ) return null
+                    null
+                }
                 host == "localhost" -> InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
                 ipv4.matches(host) -> {
                     val bytes = host.split('.').map { it.toInt().takeIf { n -> n <= 255 }?.toByte() ?: return null }
@@ -43,7 +53,7 @@ internal class PrivateRelayAddress private constructor(
             val port = if (uri.port == 80) -1 else uri.port
             // Only the root slash is optional. Paths may select different rooms.
             val canonical = URI("ws", null, host, port, uri.path.takeUnless { it == "/" }, null, null)
-            return PrivateRelayAddress(canonical, address)
+            return PrivateRelayAddress(canonical, address, if (onion) NetworkRoute.Tor else NetworkRoute.Direct)
         }
     }
 }

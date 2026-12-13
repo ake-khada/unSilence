@@ -33,8 +33,8 @@ import kotlinx.coroutines.flow.*
 import javax.inject.Inject
 
 internal enum class RoomStatus(val label: String) {
-    Connecting("Connecting…"), Online("Connected · Direct"), Offline("Disconnected"),
-    RequiresDirect("Requires Direct"), WaitingForVpn("Waiting for Tailscale"),
+    Connecting("Connecting…"), Online("Connected"), Offline("Disconnected"),
+    RequiresDirect("Requires Direct"), RequiresTor("Requires Tor"), WaitingForVpn("Waiting for Tailscale"),
     Unavailable("Private relay unavailable"),
 }
 
@@ -62,6 +62,7 @@ internal class PrivateRoomViewModel internal constructor(
     private val notes = PrivateRoomNotes(owner, memory::getUserEntity)
     @Volatile private var session: PrivateRoomSession? = null
     private var address: PrivateRelayAddress? = null
+    val routeLabel get() = if (address?.route == NetworkRoute.Tor) "Tor" else "Direct"
     val status = MutableStateFlow(RoomStatus.Connecting)
     val access = MutableStateFlow(RoomAccess.Open)
     private val signing = MutableStateFlow(false)
@@ -81,8 +82,8 @@ internal class PrivateRoomViewModel internal constructor(
         private set
     val dirty get() = if (saved == null) editor.text.isNotBlank() else editor != saved
 
-    fun mediaCalls(item: RoomMedia) = session?.let { visit ->
-        routes.privateMedia(owner, item) { session === visit }
+    fun mediaCalls(item: RoomMedia) = address?.let { target ->
+        session?.let { visit -> routes.privateMedia(owner, target.route, item) { session === visit } }
     }
 
     // Observe pause independently of Compose frames. A stopped activity may
@@ -117,7 +118,8 @@ internal class PrivateRoomViewModel internal constructor(
                 combine(entry.map { it != null }.distinctUntilChanged(), routes.state) { present, route ->
                     when {
                         !present -> RoomStatus.Unavailable
-                        route.route != NetworkRoute.Direct -> RoomStatus.RequiresDirect
+                        route.route != target.route -> if (target.route == NetworkRoute.Tor)
+                            RoomStatus.RequiresTor else RoomStatus.RequiresDirect
                         route.phase != RoutePhase.Ready -> RoomStatus.Connecting
                         else -> null
                     }
@@ -241,7 +243,7 @@ internal class PrivateRoomViewModel internal constructor(
         viewModelScope.launch {
             try {
                 val ok = withContext(worker) {
-                    suspend fun current() = session === socket && routes.privateRelayLane(owner) != null &&
+                    suspend fun current() = session === socket && routes.privateRelayLane(owner, target.route) != null &&
                         store.isSaved(owner, target)
                     current() && socket.signIn(prompt, target, owner) { template ->
                         val signed = withContext(Dispatchers.Main.immediate) { signForRoom(template) }
@@ -277,7 +279,7 @@ internal class PrivateRoomViewModel internal constructor(
             var signed = action.retry
             try {
                 val socket = withContext(worker) { session }
-                if (socket != null && store.isSaved(owner, target) && routes.privateRelayLane(owner) != null) {
+                if (socket != null && store.isSaved(owner, target) && routes.privateRelayLane(owner, target.route) != null) {
                     if (signed == null) {
                         val template = withContext(worker) {
                             val now = System.currentTimeMillis() / 1000
@@ -286,7 +288,7 @@ internal class PrivateRoomViewModel internal constructor(
                         signed = template?.let { signForRoom(it) }
                     }
                     val event = signed
-                    if (event != null && store.isSaved(owner, target) &&
+                    if (event != null && store.isSaved(owner, target) && routes.privateRelayLane(owner, target.route) != null &&
                         withContext(worker) { session === socket && socket.send(event) }
                     ) {
                         pending = null
