@@ -2,6 +2,7 @@ package com.unsilence.app.ui.feed
 
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.Background
+import com.unsilence.app.ui.shared.LocalDisplayWindowActive
 import com.unsilence.app.ui.shared.rememberWotReplyFilter
 import com.unsilence.app.ui.shared.WotHiddenReply
 import com.unsilence.app.ui.shared.AutomaticMediaGate
@@ -65,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
@@ -563,8 +565,11 @@ fun ArticleReaderScreen(
                         // ── Body (native markdown; selectable, tappable spans) ──
                         val doc = document
                         if (doc != null) {
+                            // Drop the floating selection menu before navigation detaches its anchor.
+                            val active = LocalDisplayWindowActive.current != false
                             SelectionContainer(
                                 modifier = Modifier
+                                    .focusProperties { canFocus = active }
                                     .fillMaxWidth()
                                     .padding(horizontal = Spacing.medium)
                                     .padding(bottom = Spacing.xl),
