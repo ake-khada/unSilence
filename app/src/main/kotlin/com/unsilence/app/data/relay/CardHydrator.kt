@@ -330,6 +330,8 @@ class CardHydrator @Inject constructor(
         var videoThumbnails = 0
         var referenceFetches = 0
         var articleFetches = 0
+        val visibleAuthors = linkedSetOf<String>()
+        val nearbyAuthors = linkedSetOf<String>()
         val profileCandidates = linkedMapOf<String, List<String>>()
         val referenceCandidates = ArrayList<ReferenceCandidate>()
         val articleCandidates = ArrayList<ArticleCandidate>()
@@ -343,7 +345,12 @@ class CardHydrator @Inject constructor(
             // Visible cards request their own photos. Keep metadata and dimension work intact.
             val visible = row.id in visibleIds
             val model = memoryEventStore.getOrParseEventModel(row.id) ?: row.toEventModel()
-            collectProfileCandidates(row, model, profileCandidates)
+            if (budget.profiles > 0) {
+                val authors = if (visible) visibleAuthors else nearbyAuthors
+                authors.add(model.pubkey)
+                authors.add(model.sourcePubkey)
+                collectProfileCandidates(row, model, profileCandidates)
+            }
             val referenceStart = referenceCandidates.size
             collectReferenceCandidates(model, row, referenceCandidates, articleCandidates)
 
@@ -391,18 +398,23 @@ class CardHydrator @Inject constructor(
             if (imagePrefetches >= budget.images &&
                 ogFetches >= budget.og &&
                 videoThumbnails >= budget.videoThumbnails &&
-                profileCandidates.size >= budget.profiles &&
+                budget.profiles == 0 &&
                 referenceCandidates.size >= budget.references &&
                 articleCandidates.size >= budget.articles
             ) break
         }
 
         if (profileCandidates.isNotEmpty() && budget.profiles > 0) {
-            val batch = profileCandidates.entries.take(budget.profiles)
-            val pubkeys = batch.map { it.key }
-            val hintsByPubkey = batch.associate { it.key to it.value }
+            // The row window bounds authors. Keep the existing candidate limit for
+            // mentions and quotes, which can fill a whole batch on a single card.
+            val pubkeys = buildSet {
+                addAll(visibleAuthors)
+                addAll(nearbyAuthors)
+                addAll(profileCandidates.keys.take(budget.profiles))
+            }.filter { it in profileCandidates }
+            val hintsByPubkey = pubkeys.associateWith(profileCandidates::getValue)
             backfillScope.launch {
-                userRepository.fetchMissingProfiles(pubkeys, hintsByPubkey, fromFeed)
+                userRepository.fetchMissingProfiles(pubkeys, hintsByPubkey, fromFeed, budget.profiles)
             }
         }
 

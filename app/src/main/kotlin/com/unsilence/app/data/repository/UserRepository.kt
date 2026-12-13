@@ -34,8 +34,9 @@ class UserRepository @Inject constructor(
         pubkeys: List<String>,
         relayHintsByPubkey: Map<String, List<String>> = emptyMap(),
         fromFeed: Boolean = false,
+        limit: Int = pubkeys.size,
     ) {
-        profileResolver.requestMissing(pubkeys, relayHintsByPubkey, fromFeed)
+        profileResolver.requestMissing(pubkeys, relayHintsByPubkey, fromFeed, limit)
     }
 
     /** Profile screen variant: hits up to [maxRelays] indexer relays for better coverage.

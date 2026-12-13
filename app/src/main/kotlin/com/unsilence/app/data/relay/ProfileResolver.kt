@@ -140,19 +140,31 @@ class ProfileResolver @Inject constructor(
     }
 
     /** Only the normal feed warm pass can extend a lookup for a populated picture. */
-    internal fun requestMissing(pubkeys: List<String>, hints: Map<String, List<String>>, fromFeed: Boolean) {
-        val ordinary = filterUnresolved(pubkeys.toSet())
+    internal fun requestMissing(
+        pubkeys: List<String>,
+        hints: Map<String, List<String>>,
+        fromFeed: Boolean,
+        limit: Int = pubkeys.size,
+    ) {
+        if (limit <= 0) return
+        val ordered = pubkeys.toSet()
+        val ordinary = filterUnresolved(ordered)
         if (!fromFeed) {
-            request(ordinary.toList(), hints)
+            request(ordinary.take(limit), hints)
             return
         }
         val session = avatarFailures.session
-        val candidates = pubkeys.filter { pk ->
-            val failed = session.eligiblePicture(pk) ?: return@filter false
-            failed == memoryEventStore.getUserEntity(pk)?.picture
+        val selected = buildList {
+            for (pk in ordered) {
+                val failed = session.eligiblePicture(pk)
+                if (failed != null && failed == memoryEventStore.getUserEntity(pk)?.picture) {
+                    pendingAvatarRepairs[pk] = session
+                } else if (pk !in ordinary) continue
+                add(pk)
+                if (size == limit) break
+            }
         }
-        candidates.forEach { pendingAvatarRepairs[it] = session }
-        request((ordinary + candidates).toList(), hints)
+        request(selected, hints)
     }
 
     /** Cancel work, drain queued requests, clear caches. Called on logout. */
