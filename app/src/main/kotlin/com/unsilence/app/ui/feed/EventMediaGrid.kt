@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil3.ImageLoader
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.media.SaveMediaKind
 import com.unsilence.app.data.model.Segment
@@ -63,6 +64,7 @@ import com.unsilence.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import me.saket.telephoto.zoomable.zoomable
 import me.saket.telephoto.zoomable.rememberZoomableImageState
 import me.saket.telephoto.zoomable.rememberZoomableState
 
@@ -315,6 +317,7 @@ internal fun FullScreenImageDialog(
     imageUrls: List<String>,
     initialIndex: Int = 0,
     allowSave: Boolean = true,
+    imageLoader: ImageLoader? = null,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -349,6 +352,7 @@ internal fun FullScreenImageDialog(
             ) { page ->
                 ZoomableImagePage(
                     url = imageUrls[page],
+                    imageLoader = imageLoader,
                     onTap = { chromeVisible = !chromeVisible },
                     onZoomFractionChanged = { zoomFractions[page] = it },
                 )
@@ -408,11 +412,11 @@ internal fun FullScreenImageDialog(
 @Composable
 private fun ZoomableImagePage(
     url: String,
+    imageLoader: ImageLoader?,
     onTap: () -> Unit,
     onZoomFractionChanged: (Float) -> Unit,
 ) {
     val zoomableState = rememberZoomableState()
-    val imageState = rememberZoomableImageState(zoomableState)
 
     LaunchedEffect(zoomableState) {
         snapshotFlow { zoomableState.zoomFraction ?: 0f }
@@ -421,10 +425,20 @@ private fun ZoomableImagePage(
     }
 
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        ZoomableAsyncImage(
+        // Telephoto's subsampling resolver fetches twice without a disk entry.
+        // A private loader deliberately has no cache, so zoom the single decoded image.
+        if (imageLoader != null) {
+            AsyncImage(
+                model = url,
+                imageLoader = imageLoader,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().zoomable(zoomableState, onClick = { onTap() }),
+            )
+        } else ZoomableAsyncImage(
             model              = url,
             contentDescription = null,
-            state              = imageState,
+            state              = rememberZoomableImageState(zoomableState),
             contentScale       = ContentScale.Fit,
             onClick            = { onTap() },
             modifier           = Modifier.fillMaxSize(),

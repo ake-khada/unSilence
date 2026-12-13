@@ -41,6 +41,13 @@ The debug app uses `com.unsilence.app.dev`, allowing it to coexist with release.
 The local build gate does not require a phone. Benchmark compilation is not a
 device performance measurement.
 
+## Private relay transport
+
+The private relay client uses Java-WebSocket 1.6.0 and SLF4J API 2.0.13 without
+a logging provider. The app checks both JARs against SHA-256 pins before building.
+When updating either dependency, review its [notice](app/src/main/assets/notices/),
+version constraint and checksum together. Both MIT notices ship in the APK.
+
 ## Native Tor library
 
 The Arti bridge uses the Android API 26 NDK toolchain. On Linux x86_64 the following commands provision the pinned Rust compiler, Android target libraries and NDK, then build all four Android ABIs.

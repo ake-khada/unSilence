@@ -106,6 +106,7 @@ internal fun EventActionBar(
     onZap: (ZapRequest) -> Unit,
     onSaveNwcUri: (String) -> Unit,
     modifier: Modifier = Modifier,
+    privateRoom: Boolean = false,
 ) {
     val showSnackbar = LocalShowSnackbar.current
     val openZapSettings = LocalOpenZapSettings.current
@@ -197,6 +198,7 @@ internal fun EventActionBar(
                 onSelectEmoji    = onReactWithEmoji,
             )
         }
+        if (privateRoom) return@Row
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             EventZapButton(
                 sats         = zapTotalSats + extraZapSats,

@@ -137,6 +137,17 @@ internal class RouteLane(
 
     @Synchronized private fun forgetSocket(socket: Socket) { sockets.remove(socket) }
 
+    /** A pending VPN lookup belongs to this account and must drain like ordinary DNS. */
+    internal fun privateLookup(resolve: () -> Array<InetAddress>): Array<InetAddress> = lookups.read {
+        if (activeRoute != NetworkRoute.Direct) throw RouteUnavailableException("Requires Direct")
+        resolve().also { checkActive() }
+    }
+
+    @Synchronized internal fun privateSocket(): Socket {
+        if (activeRoute != NetworkRoute.Direct) throw RouteUnavailableException("Requires Direct")
+        return socketFactory(guarded = false).createSocket()
+    }
+
     fun clients(torTimeouts: Boolean, cache: () -> Cache): TransportClients {
         val directResolver = directDns(resolver)
         val directProxy = directProxySelector(platformProxy)

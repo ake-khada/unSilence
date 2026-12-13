@@ -35,6 +35,7 @@ class AppNavigatorTest {
             AppDestination.ProfileRelays("bob"),
             AppDestination.RelayDetail("wss://relay.example"),
             AppDestination.RelaySettings, AppDestination.RelayDiscovery,
+            AppDestination.PrivateRoom("ws://localhost:4869"),
             AppDestination.CreateRelaySet, AppDestination.EmojiSettings,
             AppDestination.ZapSettings, AppDestination.StartGraph,
             AppDestination.Settings, AppDestination.EditProfile,

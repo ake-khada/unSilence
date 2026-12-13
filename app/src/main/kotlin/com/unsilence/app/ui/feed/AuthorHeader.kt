@@ -73,6 +73,7 @@ internal fun AuthorHeader(
     repostSourceProfile: UserEntity? = null,
     repostSourceCreatedAt: Long? = null,
     referenceRepost: Boolean = false,
+    avatar: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val authorLabel = displayName
         ?: "${pubkey.take(6)}…${pubkey.takeLast(4)}"
@@ -118,7 +119,7 @@ internal fun AuthorHeader(
                 .clickable { onAuthorClick(pubkey) },
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HeaderAvatar(
+            if (avatar != null) avatar(Modifier.size(Sizing.avatar)) else HeaderAvatar(
                 reposted      = referenceRepost,
                 pubkey        = pubkey,
                 picture       = picture,

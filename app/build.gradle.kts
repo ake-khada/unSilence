@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -15,7 +17,27 @@ val buildTorLibraries = tasks.register<Exec>("buildTorLibraries") {
     commandLine("python3", nativeTor.resolve("build.py"), "--stage", torLibraries.get().asFile)
     if (gradle.startParameter.isOffline) args("--offline")
 }
-tasks.named("preBuild") { dependsOn(buildTorLibraries) }
+// Check the two private transport binaries without changing resolution for the
+// rest of the app, including builds using cached Android plugin descriptors.
+val privateRelayLibraries by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+configurations.named("implementation") { extendsFrom(privateRelayLibraries) }
+val verifyPrivateRelayLibraries by tasks.registering {
+    inputs.files(privateRelayLibraries)
+    doLast {
+        val expected = mapOf(
+            "Java-WebSocket-1.6.0.jar" to "eae29213e4f16515639c28957200f011b3967fffcada1962cf0255d24919c22f",
+            "slf4j-api-2.0.13.jar" to "e7c2a48e8515ba1f49fa637d57b4e2f590b3f5bd97407ac699c3aa5efb1204a9",
+        )
+        val actual = inputs.files.associate { jar ->
+            jar.name to MessageDigest.getInstance("SHA-256").digest(jar.readBytes()).joinToString("") { "%02x".format(it) }
+        }
+        check(actual == expected) { "Private relay library checksum mismatch" }
+    }
+}
+tasks.named("preBuild") { dependsOn(buildTorLibraries, verifyPrivateRelayLibraries) }
 
 android {
     sourceSets.named("main") {
@@ -133,6 +155,9 @@ dependencies {
 
     // Networking
     implementation(libs.okhttp)
+    // Private relay sockets only. No SLF4J logging provider.
+    privateRelayLibraries(libs.java.websocket) { isTransitive = false }
+    privateRelayLibraries(libs.slf4j.api) { isTransitive = false }
 
     // Serialization / Coroutines
     implementation(libs.kotlinx.serialization.json)

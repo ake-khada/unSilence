@@ -46,6 +46,8 @@ exifinterface               = { group = "androidx.exifinterface",     name = "ex
 
 # Networking
 okhttp                      = { group = "com.squareup.okhttp3",        name = "okhttp",                          version.ref = "okhttp" }
+java-websocket              = { module = "org.java-websocket:Java-WebSocket", version = { strictly = "1.6.0" } }
+slf4j-api                   = { module = "org.slf4j:slf4j-api", version = { strictly = "2.0.13" } }
 
 # Serialization / Coroutines
 kotlinx-serialization-json  = { group = "org.jetbrains.kotlinx",      name = "kotlinx-serialization-json",      version.ref = "kotlinx-serialization" }

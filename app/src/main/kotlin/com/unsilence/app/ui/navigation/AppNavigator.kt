@@ -35,6 +35,7 @@ internal sealed interface AppDestination {
     @Serializable data object EditProfile : AppDestination
     @Serializable data object Appearance : AppDestination
     @Serializable data object Connection : AppDestination
+    @Serializable data class PrivateRoom(val url: String) : AppDestination
     @Serializable data object Theme : AppDestination
     @Serializable data object MediaData : AppDestination
     @Serializable data object MediaUploads : AppDestination

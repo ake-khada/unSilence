@@ -83,6 +83,8 @@ data class EventCardSurface(
     /** Notifications own the activity time; their entire preview subtree omits content times. */
     val showTimestamps: Boolean = true,
     val quotedMediaPolicy: QuotedMediaPolicy = QuotedMediaPolicy(),
+    /** Room cards have no external actions or profile lookups. */
+    val privateRoom: Boolean = false,
 )
 
 /**

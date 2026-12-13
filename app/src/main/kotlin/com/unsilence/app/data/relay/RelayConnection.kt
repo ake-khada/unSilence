@@ -27,7 +27,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "RelayConnection"
-private const val MAX_RELAY_MESSAGE_CHARS = 512 * 1024
+internal const val MAX_RELAY_MESSAGE_CHARS = 512 * 1024
 
 internal fun isCompleteEose(raw: String, subId: String?): Boolean = try {
     val frame = NostrJson.parseToJsonElement(raw).jsonArray

@@ -43,6 +43,14 @@ private const val DEDUP_TRIM = 2_000
 // bounded window captures the duplicate crypto win without retaining the feed.
 private const val VERIFIED_CACHE_MAX = 1_024
 private const val VERIFIED_CACHE_TRIM = 256
+
+/** Apply the same exclusions to public ingestion and the private room's local window. */
+internal fun NostrEvent.excludedFromTimeline(): Boolean {
+    val expiration = tags.firstOrNull { it.size >= 2 && it[0] == "expiration" }?.get(1)?.toLongOrNull()
+    if (expiration != null && expiration < System.currentTimeMillis() / 1000L) return true
+    // Reject the explicit broadcast protocol marker, not brace-prefixed prose.
+    return kind == 1 && content.startsWith("xitchat-broadcast-v1-")
+}
 private val RECOVERABLE_CONTENT_KINDS = setOf(1, 6, 16, 7, 9735, 20, 21, 22, 34235, 34236, 1068, 1111, 30023)
 
 /**
@@ -82,7 +90,6 @@ class EventProcessor @Inject constructor(
     // hogging Default and stalling Compose recomposition.
     private val processDispatcher = Dispatchers.Default.limitedParallelism(2)
     private var scope = CoroutineScope(SupervisorJob() + processDispatcher)
-    private val nowSeconds: Long get() = System.currentTimeMillis() / 1000L
 
     // ── Subscription tap registry ─────────────────────────────────────────────
     // Subscriptions receive verified EVENT envelopes plus raw control messages.
@@ -478,14 +485,7 @@ class EventProcessor @Inject constructor(
     private suspend fun handleVerifiedEvent(nostrEvent: NostrEvent) {
         val tags = nostrEvent.tags
 
-        // NIP-40: skip events that have already expired.
-        val expiration = tags.firstOrNull { it.size >= 2 && it[0] == "expiration" }
-            ?.getOrNull(1)?.toLongOrNull()
-        if (expiration != null && expiration < nowSeconds) return
-
-        // Reject the explicit broadcast protocol marker, not brace-prefixed prose.
-        // JSON artifact filtering belongs to the reversible display policy.
-        if (nostrEvent.kind == 1 && nostrEvent.content.startsWith("xitchat-broadcast-v1-")) return
+        if (nostrEvent.excludedFromTimeline()) return
 
         // 5 replays bounded deletion tombstones; 10040 retries owner discovery.
         // MES enforces deletion authorship and registry staleness on every pass.

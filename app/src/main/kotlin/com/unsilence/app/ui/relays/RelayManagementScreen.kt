@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -118,17 +119,15 @@ import com.unsilence.app.ui.theme.Zap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private data class RelayCategory(val label: String, val icon: ImageVector, val description: String)
-
-// §02: keep all six categories; labels + copy verbatim from the doc.
-private val RelayCategories = listOf(
-    RelayCategory("My relays", Icons.Filled.Dns, "where your notes are published & read"),
-    RelayCategory("Index", Icons.Filled.PersonSearch, "where unSilence looks up profiles & follow lists"),
-    RelayCategory("Search", Icons.Filled.Search, "relays used for full-text search"),
-    RelayCategory("Sets", Icons.Filled.Layers, "your saved relay groupings"),
-    RelayCategory("Favorites", Icons.Filled.Star, "relays you've starred to reuse"),
-    RelayCategory("Blocked", Icons.Filled.Block, "relays unSilence will never connect to"),
-)
+private enum class RelayCategory(val label: String, val icon: ImageVector, val description: String) {
+    Mine("My relays", Icons.Filled.Dns, "where your notes are published & read"),
+    Private("Private relays", Icons.Filled.Lock, "On this phone or a mesh VPN · Direct only"),
+    Index("Index", Icons.Filled.PersonSearch, "where unSilence looks up profiles & follow lists"),
+    Search("Search", Icons.Filled.Search, "relays used for full-text search"),
+    Sets("Sets", Icons.Filled.Layers, "your saved relay groupings"),
+    Favorites("Favorites", Icons.Filled.Star, "relays you've starred to reuse"),
+    Blocked("Blocked", Icons.Filled.Block, "relays unSilence will never connect to"),
+}
 
 /** §02 category rail — scrollable pills with leading icons, filled active pill, a
  *  right-edge fade (kills the cut-off "Blo…"), and the active category's description +
@@ -136,7 +135,7 @@ private val RelayCategories = listOf(
 @Composable
 private fun RelayCategoryRail(
     selectedIndex: Int,
-    counts: List<Int>,
+    count: Int?,
     onSelect: (Int) -> Unit,
 ) {
     Column {
@@ -151,7 +150,7 @@ private fun RelayCategoryRail(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
             ) {
-                itemsIndexed(RelayCategories) { i, cat ->
+                itemsIndexed(RelayCategory.entries) { i, cat ->
                     val active = i == selectedIndex
                     val fg = if (active) OnAccent else TextSecondary
                     Row(
@@ -180,7 +179,7 @@ private fun RelayCategoryRail(
                 )
             }
         }
-        val cat = RelayCategories[selectedIndex.coerceIn(RelayCategories.indices)]
+        val cat = RelayCategory.entries[selectedIndex.coerceIn(RelayCategory.entries.indices)]
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -192,8 +191,8 @@ private fun RelayCategoryRail(
                 lineHeight = 16.appSp,
                 modifier = Modifier.weight(1f),
             )
-            Text(
-                text = counts.getOrElse(selectedIndex) { 0 }.toString(),
+            if (count != null) Text(
+                text = count.toString(),
                 color = Text3,
                 fontSize = 10.appSp,
                 fontFamily = FontFamily.Monospace,
@@ -207,6 +206,7 @@ private fun RelayCategoryRail(
 fun RelayManagementScreen(
     onDismiss: () -> Unit,
     onEditRelaySet: (dTag: String?) -> Unit,
+    onOpenPrivateRoom: (String) -> Unit,
     navigationOwnsBack: Boolean = false,
     onOpenDetail: (url: String) -> Unit = {},
     onOpenDiscovery: () -> Unit = {},
@@ -216,7 +216,7 @@ fun RelayManagementScreen(
 ) {
     rememberWriteAwareDismiss(viewModel.pendingEdits, navigationOwnsBack, onDismiss)
 
-    val pagerState = rememberPagerState(pageCount = { 6 })
+    val pagerState = rememberPagerState(pageCount = { RelayCategory.entries.size })
     val scope = rememberCoroutineScope()
 
     val readWriteRelays by viewModel.readWriteRelays.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -265,29 +265,26 @@ fun RelayManagementScreen(
             }
 
             // ── Category rail (pills) + active-category description + count ──
-            val categoryCounts = listOf(
-                readWriteRelays.size,
-                indexerRelays.size,
-                searchRelays.size,
-                relaySets.size,
-                favoriteRelays.count { it.setRef == null && it.url != null },
-                blockedRelays.size,
-            )
+            // Only public URLs enter health checks. Opening a room is the sole private connection trigger.
+            val category = RelayCategory.entries[pagerState.currentPage]
+            val activeRelayUrls = when (category) {
+                RelayCategory.Mine -> readWriteRelays.map { it.url }
+                RelayCategory.Index -> indexerRelays
+                RelayCategory.Search -> searchRelays
+                RelayCategory.Favorites -> favoriteRelays.filter { it.setRef == null }.mapNotNull { it.url }
+                RelayCategory.Blocked -> blockedRelays
+                RelayCategory.Private, RelayCategory.Sets -> emptyList()
+            }
             RelayCategoryRail(
                 selectedIndex = pagerState.currentPage,
-                counts = categoryCounts,
+                count = when (category) {
+                    RelayCategory.Sets -> relaySets.size
+                    RelayCategory.Private -> null
+                    else -> activeRelayUrls.size
+                },
                 onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
             )
 
-            // ── Health summary bar (active relay-list category; not Sets) ────
-            val activeRelayUrls = when (pagerState.currentPage) {
-                0 -> readWriteRelays.map { it.url }
-                1 -> indexerRelays
-                2 -> searchRelays
-                4 -> favoriteRelays.filter { it.setRef == null && it.url != null }.mapNotNull { it.url }
-                5 -> blockedRelays
-                else -> emptyList()
-            }
             if (activeRelayUrls.isNotEmpty()) {
                 RelayHealthSummary(
                     urls      = activeRelayUrls,
@@ -308,9 +305,8 @@ fun RelayManagementScreen(
                 state = pagerState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { page ->
-                when (page) {
-                    // ── Tab 0: Inbox/Outbox ──────────────────────────────────
-                    0 -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                when (RelayCategory.entries[page]) {
+                    RelayCategory.Mine -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
                             AddRelayInput(placeholder = "wss://relay.example.com") { url ->
                                 viewModel.addReadWriteRelay(url)
@@ -330,8 +326,9 @@ fun RelayManagementScreen(
                         item { Spacer(Modifier.height(Spacing.xl)) }
                     }
 
-                    // ── Tab 1: Index ─────────────────────────────────────────
-                    1 -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    RelayCategory.Private -> PrivateRelaysTab(onOpenPrivateRoom)
+
+                    RelayCategory.Index -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
                             AddRelayInput(placeholder = "wss://indexer.example.com") { url ->
                                 viewModel.addIndexerRelay(url)
@@ -359,8 +356,7 @@ fun RelayManagementScreen(
                         item { Spacer(Modifier.height(Spacing.xl)) }
                     }
 
-                    // ── Tab 2: Search ────────────────────────────────────────
-                    2 -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    RelayCategory.Search -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
                             AddRelayInput(placeholder = "wss://search.example.com") { url ->
                                 viewModel.addSearchRelay(url)
@@ -379,8 +375,7 @@ fun RelayManagementScreen(
                         item { Spacer(Modifier.height(Spacing.xl)) }
                     }
 
-                    // ── Tab 3: Relay Sets ────────────────────────────────────
-                    3 -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    RelayCategory.Sets -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
                             TextButton(
                                 onClick = {
@@ -406,8 +401,7 @@ fun RelayManagementScreen(
                         item { Spacer(Modifier.height(Spacing.xl)) }
                     }
 
-                    // ── Tab 4: Favorites ─────────────────────────────────────
-                    4 -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    RelayCategory.Favorites -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
                             AddRelayInput(placeholder = "wss://favorite.example.com") { url ->
                                 viewModel.addFavoriteRelay(url)
@@ -429,8 +423,7 @@ fun RelayManagementScreen(
                         item { Spacer(Modifier.height(Spacing.xl)) }
                     }
 
-                    // ── Tab 5: Blocked ───────────────────────────────────────
-                    5 -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    RelayCategory.Blocked -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {
                             AddRelayInput(placeholder = "wss://blocked.example.com") { url ->
                                 viewModel.addBlockedRelay(url)

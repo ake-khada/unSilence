@@ -59,6 +59,49 @@ class NetworkRouteOwnerTest {
         assertNotSame(second, requireNotNull(routes.torRelayCooldowns))
     }
 
+    @Test fun privateSocketAndPendingLookupAreRetiredByAccountAndRouteChanges() = runBlocking {
+        val routes = owner({ NetworkRoute.Direct })
+        routes.selectAccount("one")
+        val first = withTimeout(3_000) {
+            while (routes.privateRelayLane("one") == null) yield()
+            checkNotNull(routes.privateRelayLane("one"))
+        }
+        assertNull(routes.privateRelayLane("two"))
+        val raw = first.privateSocket()
+        routes.selectAccount("two")
+        assertNull(routes.privateRelayLane("one"))
+        assertThrows(IOException::class.java) { first.privateSocket() }
+        val second = withTimeout(3_000) {
+            while (routes.privateRelayLane("two") == null) yield()
+            checkNotNull(routes.privateRelayLane("two"))
+        }
+        assertTrue(raw.isClosed)
+        val resolving = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pending = async(Dispatchers.IO) {
+            runCatching {
+                second.privateLookup {
+                    resolving.countDown()
+                    check(release.await(4, SECONDS))
+                    arrayOf(InetAddress.getLoopbackAddress())
+                }
+            }
+        }
+        try {
+            assertTrue(resolving.await(3, SECONDS))
+            routes.select(NetworkRoute.Tor)
+            assertNull(routes.privateRelayLane("two"))
+            assertThrows(IOException::class.java) { second.privateSocket() }
+        } finally {
+            release.countDown()
+            boot.countDown()
+        }
+        assertTrue(pending.await().exceptionOrNull() is RouteUnavailableException)
+        assertThrows(IOException::class.java) { second.privateLookup { error("No DNS after switch") } }
+        assertEquals(NetworkRoute.Tor, routes.phase(RoutePhase.Ready).route)
+        assertNull(routes.privateRelayLane("two"))
+    }
+
     @Test fun queuedReadWaitsForRestoreBeforeDirectCanConnect() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(MockResponse().setBody("ok"))

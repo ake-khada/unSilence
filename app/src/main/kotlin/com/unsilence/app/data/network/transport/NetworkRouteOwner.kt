@@ -7,13 +7,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.Cache
+import okhttp3.Call
 import okhttp3.Dns
 import java.io.File
 import java.io.IOException
+import java.net.Socket
 
 internal enum class NetworkRoute { Direct, Tor }
 internal enum class RoutePhase { Restoring, Switching, Idle, Connecting, Reconnecting, Ready, Blocked }
@@ -135,6 +138,19 @@ internal class NetworkRouteOwner(
 
     @Synchronized fun readyTorContent(): TransportClients? =
         if (session.content.lane.activeRoute == NetworkRoute.Tor) clients(false) else null
+
+    @Synchronized fun privateRelayLane(account: String): RouteLane? =
+        session.content.lane.takeIf { owner == account && it.activeRoute == NetworkRoute.Direct }
+
+    @Synchronized fun privateMedia(account: String, item: RoomMedia, active: () -> Boolean): Call.Factory? {
+        if (privateRelayLane(account) == null) return null
+        return clients(false).roomMediaCalls(item, active)
+    }
+
+    /** Give the writer a short chance to flush CLOSE. Lane retirement still closes immediately. */
+    fun finishPrivateClose(socket: Socket) {
+        io.launch { delay(250) }.invokeOnCompletion { runCatching { socket.close() } }
+    }
 
     @Synchronized fun torContentFor(lane: RouteLane?): TransportClients? =
         if (lane === session.content.lane && lane.activeRoute == NetworkRoute.Tor) clients(false) else null

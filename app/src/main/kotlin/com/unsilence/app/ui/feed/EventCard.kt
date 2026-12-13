@@ -115,6 +115,8 @@ fun EventCard(
     host: EventCardHost,
     presentation: EventCardPresentation = EventCardPresentation(),
     modifier: Modifier = Modifier,
+    avatar: (@Composable (Modifier) -> Unit)? = null,
+    extraBody: (@Composable () -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
     val actions = host.actions
@@ -303,13 +305,14 @@ fun EventCard(
             createdAt   = model.createdAt.takeIf { surface.showTimestamps },
             onAuthorClick = actions.onAuthorClick,
             onNoteClick = { actions.onNoteClick(model.navigateId) },
-            lookupProfile = lookupProfile,
+            lookupProfile = if (surface.privateRoom) null else lookupProfile,
             wotLookup     = surface.wotLookup,
             feedWotDisplayMode = surface.feedWotDisplayMode,
             repostSourcePubkey = if (isRepost) model.sourcePubkey else null,
             repostSourceProfile = if (isRepost) sourceProfile else null,
             repostSourceCreatedAt = repostTimestamp.takeIf { surface.showTimestamps },
             referenceRepost = model.repost?.payload is RepostPayload.ReferenceOnly,
+            avatar = avatar,
         )
 
         // Thread parent card (Conversations tab)
@@ -343,6 +346,7 @@ fun EventCard(
                     knownLightningAddress = authorProfile?.lud16,
                 )
 
+                extraBody?.invoke()
                 if (model.poll != null) {
                     PollCard(
                         pollId = model.engagementId,
@@ -411,6 +415,7 @@ fun EventCard(
             extraZapSats    = engagement.extraZapSats,
             zapFlash        = engagement.zapFlash,
             zapEnabled      = zapEnabled,
+            privateRoom     = surface.privateRoom,
             drawerOpen      = drawerOpen,
             onChevronTap    = { drawerOpen = !drawerOpen },
             onNoteClick     = { actions.onNoteClick(model.navigateId) },

@@ -160,6 +160,7 @@ import com.unsilence.app.ui.profile.ProfileRelaysScreen
 import com.unsilence.app.ui.relays.RelaySetEditorScreen
 import com.unsilence.app.ui.relays.RelayDetailScreen
 import com.unsilence.app.ui.relays.RelayDiscoveryScreen
+import com.unsilence.app.ui.relays.PrivateRoomScreen
 import com.unsilence.app.ui.relays.RelayManagementScreen
 import com.unsilence.app.ui.relays.RelayManagementViewModel
 import com.unsilence.app.ui.search.SearchScreen
@@ -759,6 +760,7 @@ internal fun AppNavigation(
                     navigationOwnsBack = true,
                 )
                 AppDestination.Connection -> ConnectionSettingsScreen(routes)
+                is AppDestination.PrivateRoom -> PrivateRoomScreen(destination.url, onBack = navigator::pop)
                 AppDestination.Theme -> ThemeSettingsScreen(theme, onThemeChange)
                 AppDestination.Appearance -> AppearanceSettingsScreen(textSize, onTextSizeChange)
                 AppDestination.MediaData -> com.unsilence.app.ui.settings.MediaDataSettingsScreen(
@@ -822,6 +824,7 @@ internal fun AppNavigation(
                     navigationOwnsBack = true,
                 )
                 AppDestination.RelaySettings -> RelayManagementScreen(
+                    onOpenPrivateRoom = { navigator.push(AppDestination.PrivateRoom(it)) },
                     onEditRelaySet = { dTag ->
                         navigator.push(dTag?.let(AppDestination::EditRelaySet) ?: AppDestination.CreateRelaySet)
                     },
