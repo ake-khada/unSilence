@@ -323,6 +323,11 @@ class RelayConnection(
             terminateInbox()
         }
 
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            // Complete the peer's close handshake so onClosed can drain the inbox.
+            webSocket.close(1000, null)
+        }
+
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
             // An orderly close ends this session. It says nothing about the advertisement.
             if (!terminated.isCompleted && dialUrl != url && code !in 1000..1001) rejectOnion(transient = true)

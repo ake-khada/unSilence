@@ -2019,6 +2019,87 @@ class RelayRequestPacingTest {
         }
     }
 
+    @Test fun `page diagnostics distinguish operations without printing identifiers`() {
+        assertEquals("prof-gap", pageRequestFamily("prof-gap-0123abcd"))
+        assertEquals("prof", pageRequestFamily("prof-deadbeef"))
+        assertEquals("prof-fb", pageRequestFamily("prof-fb"))
+        assertEquals("notif-poll-hist", pageRequestFamily("notif-poll-hist"))
+        assertEquals("notif-hist", pageRequestFamily("notif-hist"))
+        assertEquals("connections-verify", pageRequestFamily("connections-verify"))
+        assertEquals("other", pageRequestFamily("arbitrary-identifier"))
+    }
+
+    @Test fun `page ends without EOSE when its connection is closed locally`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-close.test"
+            prepare(f, url)
+            val page = async { f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject {}, "prof") }
+            f.until { f.requests.size == 1 }
+            connection(f, url).close()
+            assertEquals(PaginatedFetchResult(0, 1, 0, url, 0), withTimeoutOrNull(3_000) { page.await().single() })
+            assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
+        }
+    }
+
+    @Test fun `peer close ends an active page without EOSE and completes the handshake`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-remote.test"
+            prepare(f, url)
+            val page = async { f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject {}, "prof") }
+            f.until { f.requests.size == 1 }
+            assertTrue(f.sockets.getValue(url).close(1000, "server done"))
+            assertEquals(PaginatedFetchResult(0, 1, 0, url, 0), withTimeoutOrNull(3_000) { page.await().single() })
+            f.until { f.active.get() == 0 }
+        }
+    }
+
+    @Test fun `socket failure preserves a partial page without EOSE credit`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-hangup.test"
+            prepare(f, url)
+            val crypto = ZapCryptoTestFixture()
+            val event = crypto.signedEvent(crypto.sender, 1, emptyList(), "partial")
+            val page = async {
+                f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject { put("kinds", buildJsonArray { add(1) }) }, "notif-hist")
+            }
+            f.until { f.requests.size == 1 }
+            val id = f.requests.single().second[1].jsonPrimitive.content
+            throughListener(f, url, """["EVENT","$id",${NostrJson.encodeToString(event)}]""")
+            // Break the transport underneath the reader, without calling RelayConnection.close().
+            (field(connection(f, url), "ws") as WebSocket).cancel()
+            val result = withTimeoutOrNull(3_000) { page.await().single() }
+            assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url, 0), result)
+            assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
+        }
+    }
+
+    @Test fun `closing a replaced socket releases only its own page`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://page-replaced.test"
+            prepare(f, url)
+            val old = connection(f, url)
+            val original = async { f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject {}, "old") }
+            f.until { f.requests.size == 1 }
+            // Model a new owner installed before the old reader finishes draining.
+            val pooled = field(field(f.pool, "connectionRegistry"), "pooled") as MutableMap<*, *>
+            assertSame(old, pooled.remove(url))
+            try {
+                prepare(f, url)
+                f.until { f.opens[url]?.get() == 2 && connection(f, url).isConnected }
+                val next = async { f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject {}, "new") }
+                f.until { f.requests.size == 2 }
+                val id = f.requests.last().second[1].jsonPrimitive.content
+                old.close()
+                assertEquals(0, withTimeoutOrNull(3_000) { original.await().single().completedPages })
+                assertFalse(next.isCompleted)
+                throughListener(f, url, """["EOSE","$id"]""")
+                assertEquals(1, withTimeout(3_000) { next.await().single().completedPages })
+            } finally {
+                old.close()
+            }
+        }
+    }
+
     @Test fun `late event after page cancellation cannot change the page or enter the store`() = runBlocking {
         Fixture().use { f ->
             val url = "wss://page-late.test"

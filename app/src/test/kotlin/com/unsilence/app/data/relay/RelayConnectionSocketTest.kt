@@ -99,8 +99,7 @@ class RelayConnectionSocketTest {
             assertFalse("reader cannot see close behind blocked message", f.clientClosing.isDone)
             withTimeout(5_000) { frames.forEach { assertEquals(it, f.connection.messages.receive()) } }
             assertEquals(1000, f.clientClosing.get(5, TimeUnit.SECONDS))
-            // Existing RelayConnection does not respond in onClosing; the owner closes it.
-            // Preserve that lifecycle and do not claim remote close bypasses a held reader.
+            // The owner can still close idempotently after the reader sees the peer close.
             f.connection.close()
             assertEquals(1000, f.serverClosed.get(5, TimeUnit.SECONDS))
             assertEquals(1000, f.clientClosed.get(5, TimeUnit.SECONDS))

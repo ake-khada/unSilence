@@ -105,6 +105,17 @@ private const val MUTE_EMPTY_EVIDENCE_RELAYS_PER_CLASS = 2
 internal const val FOLLOW_REFRESH_FRESH_MS = 60_000L
 internal const val FOLLOW_REFRESH_RETRY_MS = 15_000L
 
+/** Never expose an author's pubkey fragment or a caller-provided subscription ID. */
+internal fun pageRequestFamily(prefix: String): String = when (prefix) {
+    "notif-hist", "notif-poll-hist", "connections-followers", "connections-verify",
+    "relay-monitor", "prof-fb" -> prefix
+    else -> when {
+        prefix.startsWith("prof-gap-") -> "prof-gap"
+        prefix.startsWith("prof-") -> "prof"
+        else -> "other"
+    }
+}
+
 internal fun reconnectPriority(purposes: Set<ConnectionPurpose>): Int = when {
     ConnectionPurpose.FEED_SUB in purposes -> 0
     ConnectionPurpose.PERSISTENT in purposes -> 1
@@ -2422,6 +2433,14 @@ class RelayPool @Inject constructor(
             notificationReplay.cancel()
             // Remote termination drains buffered frames first; now release socket contracts.
             conn.requests.clear()
+            // Buffered events and EOSE have had their turn. A replacement socket at
+            // this URL cannot finish a page sent on the old connection.
+            for ((id, page) in _activePages) {
+                if (page.connection === conn && page.endedWithEose.complete(false)) {
+                    Log.w(TAG, "paginatedFetch: socket closed on ${conn.url} " +
+                        "family=${pageRequestFamily(id.substringBeforeLast('-'))} events=${page.eventCount.get()}")
+                }
+            }
             // Skip the reconnect decision if we're being cancelled (scope teardown).
             // A `return` here would swallow the propagating CancellationException, so
             // gate with `if (isActive)` and use NO `return` statements in this block.
@@ -3631,7 +3650,10 @@ class RelayPool @Inject constructor(
             if (gotEose == true || pageCount > 0) onPage(totalPages, pageCount)
 
             if (gotEose == null) {
-                Log.w(TAG, "paginatedFetch: timeout on page $totalPages of ${conn.url}")
+                val elapsed = timeoutMs - (deadline - System.currentTimeMillis())
+                Log.w(TAG, "paginatedFetch: timeout on page $totalPages of ${conn.url} " +
+                    "family=${pageRequestFamily(subIdPrefix)} events=$pageCount " +
+                    "elapsed=${elapsed}ms budget=${timeoutMs}ms tor=${conn.usesTorTimeouts}")
             }
             if (gotEose != true || pageCount < 450) break
         }
