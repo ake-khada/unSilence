@@ -104,6 +104,7 @@ class RelayManagementViewModel @Inject internal constructor(
     val directoryBuilding: kotlinx.coroutines.flow.StateFlow<Boolean> = relayPool.directoryBuilding
 
     val ownerPubkey: String? get() = keyManager.getPublicKeyHex()
+    private val imageOwner = ownerPubkey
 
     /** Kind 10002 read/write relays. */
     val readWriteRelays: Flow<List<RelayConfig>> =
@@ -329,7 +330,7 @@ class RelayManagementViewModel @Inject internal constructor(
         if (!_uploadingRelaySetImage.compareAndSet(false, true)) return
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                val url = blossomImageUploader.upload(uri, maxDimension = 512)
+                val url = blossomImageUploader.upload(uri, expectedOwner = imageOwner, maxDimension = 512)
                 imageResults.send(EditorImageResult.Uploaded(url))
             } catch (cancelled: CancellationException) {
                 throw cancelled

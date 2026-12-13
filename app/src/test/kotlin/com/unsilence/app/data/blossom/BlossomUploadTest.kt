@@ -33,6 +33,7 @@ class BlossomUploadTest {
     private val context = object : ContextWrapper(null) {}
     private val keys = KeyManager(FakeSecretRecordStore()).apply { check(savePrivateKey("11".repeat(32))) }
     private val signer = BlossomAuthSigner(SigningManager(keys, object : ContentResolver(context) {}))
+    private val target = BlossomUploadTarget("https://upload.example", requireNotNull(keys.getPublicKeyHex()))
     private val url = "https://cdn.example/image.png"
     private val descriptor = """{"url":"$url","size":12,"nip94":[["dim","80x60"]]}"""
 
@@ -41,7 +42,7 @@ class BlossomUploadTest {
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
                 .code(code).message("fixture").header("X-Reason", "untrusted diagnostic").body(body).build()
         }.build()
-        BlossomClient(client, signer).upload(folder.newFile(), "image/png", "https://upload.example")
+        BlossomClient(client, signer).upload(folder.newFile(), "image/png", target)
     }
 
     @Test fun rejectedUploadDoesNotConsumeOrExposeServerText() {
@@ -106,7 +107,7 @@ class BlossomUploadTest {
     @Test fun transportMessageIsNeverShown() = runBlocking {
         val client = OkHttpClient.Builder().addInterceptor { throw IOException("private address") }.build()
         val failure = BlossomClient(client, signer)
-            .upload(folder.newFile(), "image/png", "https://upload.example").exceptionOrNull()
+            .upload(folder.newFile(), "image/png", target).exceptionOrNull()
         assertEquals("Couldn’t reach the upload server.", failure?.message)
     }
 
@@ -126,11 +127,19 @@ class BlossomUploadTest {
         assertEquals("Upload failed. Try again.", IllegalStateException("private address").uploadFailureMessage())
     }
 
+    private fun offlineClient() = BlossomClient(object : Call.Factory {
+        override fun newCall(request: Request): Call = error("Unexpected network call")
+    }, signer)
+
     @Test fun missingAuthorizationDoesNotStartANetworkCall() = runBlocking {
-        val client = BlossomClient(object : Call.Factory {
-            override fun newCall(request: Request): Call = error("Unexpected network call")
-        }, signer)
-        val result = client.upload(folder.newFile(), "image/png", "https://upload.example", "22".repeat(32))
+        val result = offlineClient().upload(folder.newFile(), "image/png", target.copy(owner = "22".repeat(32)))
+        assertEquals("Couldn’t sign upload.", result.exceptionOrNull()?.uploadFailureMessage())
+    }
+
+    @Test fun changingAccountsAfterSelectionCannotAuthorizeTheOldUpload() = runBlocking {
+        check(keys.clear() && keys.savePrivateKey("22".repeat(32)))
+        assertNotEquals(target.owner, keys.getPublicKeyHex())
+        val result = offlineClient().upload(folder.newFile(), "image/png", target)
         assertEquals("Couldn’t sign upload.", result.exceptionOrNull()?.uploadFailureMessage())
     }
 
@@ -143,7 +152,7 @@ class BlossomUploadTest {
             throw IOException("cancelled")
         }.build()
         val request = launch {
-            BlossomClient(client, signer).upload(folder.newFile(), "image/png", "https://upload.example")
+            BlossomClient(client, signer).upload(folder.newFile(), "image/png", target)
             fail("Cancellation must propagate")
         }
         try {

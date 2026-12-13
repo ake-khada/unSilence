@@ -69,7 +69,7 @@ class ProfileEditorViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val maxDim = if (isBanner) 1600 else 512
-                val url = blossomImageUploader.upload(uri, maxDimension = maxDim)
+                val url = blossomImageUploader.upload(uri, expectedOwner = pubkeyHex, maxDimension = maxDim)
                 imageResults.send(EditorImageResult.Uploaded(url, isBanner))
             } catch (cancelled: CancellationException) {
                 throw cancelled

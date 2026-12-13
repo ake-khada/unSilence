@@ -77,11 +77,10 @@ class BlossomClient @Inject constructor(
      * Upload a file to a Blossom server — streams content without loading into memory.
      * Used for large files (video).
      */
-    suspend fun upload(
+    internal suspend fun upload(
         file: File,
         mimeType: String,
-        serverUrl: String,
-        expectedPubkey: String? = null,
+        target: BlossomUploadTarget,
     ): Result<BlossomBlob> = withContext(Dispatchers.IO) {
         try {
             val sha256hex = sha256Streaming(file)
@@ -98,7 +97,7 @@ class BlossomClient @Inject constructor(
                     }
                 }
             }
-            Result.success(executeUpload(body, sha256hex, mimeType, file.length(), serverUrl, expectedPubkey))
+            Result.success(executeUpload(body, sha256hex, mimeType, file.length(), target))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -111,12 +110,11 @@ class BlossomClient @Inject constructor(
         sha256hex: String,
         mimeType: String,
         sizeBytes: Long,
-        serverUrl: String,
-        expectedPubkey: String?,
+        target: BlossomUploadTarget,
     ): BlossomBlob {
-        val uploadUrl = serverUrl.trimEnd('/') + "/upload"
+        val uploadUrl = target.serverUrl.trimEnd('/') + "/upload"
 
-        val authHeader = authSigner.authHeader(sha256Hex = sha256hex, expectedPubkey = expectedPubkey)
+        val authHeader = authSigner.authHeader(sha256Hex = sha256hex, expectedPubkey = target.owner)
             ?: throw UploadFailure("Couldn’t sign upload.")
 
         val request = Request.Builder()

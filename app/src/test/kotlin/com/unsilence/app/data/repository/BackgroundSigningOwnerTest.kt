@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.auth.SigningManager
 import com.unsilence.app.data.blossom.BlossomServersStore
+import com.unsilence.app.data.blossom.BlossomUploadTarget
+import com.unsilence.app.data.blossom.UploadFailure
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.model.ReportType
 import com.unsilence.app.data.relay.EventDto
@@ -134,6 +136,39 @@ class BackgroundSigningOwnerTest {
 
     private fun servers(scope: CoroutineScope, prefs: Prefs = Prefs()) =
         BlossomServersStore(lazyOf(prefs), signing, memory, scope, ::record).apply { selectOwner(owner) }
+
+    @Test fun anUploadCanOnlyUseTheSelectingAccountsServer() = runTest {
+        val other = "bb".repeat(32)
+        val prefs = Prefs().apply {
+            value = preferencesOf(
+                stringSetPreferencesKey("${owner}_servers") to setOf("https://a.invalid"),
+                stringSetPreferencesKey("${other}_servers") to setOf("https://b.invalid"),
+            )
+        }
+        val store = servers(this, prefs)
+        suspend fun refused(expected: String?) {
+            assertTrue(runCatching { store.requireUploadTarget(expected) }.exceptionOrNull() is UploadFailure)
+        }
+        refused(null)
+        assertEquals(BlossomUploadTarget("https://a.invalid", owner), store.requireUploadTarget(owner))
+        assertEquals(BlossomUploadTarget("https://a.invalid", owner), store.requireUploadTarget(owner.uppercase()))
+        store.selectOwner(other)
+        assertEquals(BlossomUploadTarget("https://b.invalid", other), store.requireUploadTarget(other))
+        refused(owner)
+        store.clearActiveOwner()
+        refused(other)
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test fun changingOwnerDuringPreferenceReadAbortsThePendingUpload() = runTest {
+        val prefs = Prefs()
+        val store = servers(this, prefs)
+        prefs.onRead = { store.selectOwner("bb".repeat(32)) }
+        val result = runCatching { store.requireUploadTarget(owner) }
+        assertTrue(result.exceptionOrNull() is UploadFailure)
+        assertTrue(store.selectedServer.value.isEmpty())
+        assertTrue(sent.isEmpty())
+    }
 
     @Test fun serverListOwnedByAnotherAccountIsNeitherStoredNorDispatched() = runTest {
         val store = servers(this)

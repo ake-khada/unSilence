@@ -857,9 +857,8 @@ class ComposeViewModel @Inject constructor(
             }
             val isVideo = sourceMime.startsWith("video/")
             if (!isVideo) updateUploadProgress(idle.id, AttachmentUploadPhase.Uploading, null)
-            val server = blossomServersStore.selectedServer.value
             val blob = if (isVideo) {
-                uploadVideo(idle.id, idle.uri, server, idle.quality) { progress ->
+                uploadVideo(idle.id, idle.uri, idle.quality) { progress ->
                     updateUploadProgress(
                         id = idle.id,
                         phase = AttachmentUploadPhase.Transcoding,
@@ -867,7 +866,7 @@ class ComposeViewModel @Inject constructor(
                     )
                 }
             } else {
-                uploadImage(idle.uri, sourceMime, server, idle.quality)
+                uploadImage(idle.uri, sourceMime, idle.quality)
             }
             updateAttachmentState(idle.id) {
                 AttachmentState.Uploaded(
@@ -933,7 +932,6 @@ class ComposeViewModel @Inject constructor(
     private suspend fun uploadImage(
         uri: Uri,
         sourceMime: String,
-        server: String,
         quality: AttachmentQuality,
     ): BlossomBlob {
         val (maxDim, jpegQuality) = quality.imageSettings()
@@ -942,8 +940,7 @@ class ComposeViewModel @Inject constructor(
             val blob = blossomClient.upload(
                 file = prepared.file,
                 mimeType = prepared.mimeType,
-                serverUrl = server,
-                expectedPubkey = pubkeyHex,
+                target = blossomServersStore.requireUploadTarget(pubkeyHex),
             ).getOrThrow()
             return blob.copy(dimensions = blob.dimensions ?: prepared.dimensions)
         } finally {
@@ -954,7 +951,6 @@ class ComposeViewModel @Inject constructor(
     private suspend fun uploadVideo(
         id: String,
         uri: Uri,
-        server: String,
         quality: AttachmentQuality,
         onTranscodeProgress: (Int) -> Unit,
     ): BlossomBlob {
@@ -972,8 +968,7 @@ class ComposeViewModel @Inject constructor(
             val blob = blossomClient.upload(
                 file = transcoded.file,
                 mimeType = transcoded.mimeType,
-                serverUrl = server,
-                expectedPubkey = pubkeyHex,
+                target = blossomServersStore.requireUploadTarget(pubkeyHex),
             ).getOrThrow()
             return blob.copy(
                 durationMs = transcoded.durationMs,

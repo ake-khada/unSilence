@@ -13,16 +13,14 @@ class BlossomImageUploader @Inject constructor(
 ) {
     suspend fun upload(
         uri: Uri,
+        expectedOwner: String?,
         maxDimension: Int,
         quality: Int = 85,
     ): String {
-        blossomServersStore.initialize()
-        val server = blossomServersStore.selectedServer.value
-            .takeIf { it.isNotBlank() }
-            ?: throw UploadFailure("No Blossom server configured")
+        val target = blossomServersStore.requireUploadTarget(expectedOwner)
         val prepared = imageCompressor.prepareImage(uri, "image/jpeg", maxDimension, quality)
         return try {
-            blossomClient.upload(prepared.file, prepared.mimeType, server).getOrThrow().url
+            blossomClient.upload(prepared.file, prepared.mimeType, target).getOrThrow().url
         } finally {
             prepared.file.delete()
         }

@@ -42,6 +42,9 @@ private val KEY_IMAGE_MAX_DIM = intPreferencesKey("image_max_dim")
 private val KEY_IMAGE_QUALITY = intPreferencesKey("image_quality")
 private val KEY_VIDEO_QUALITY = stringPreferencesKey("video_quality")
 
+/** A single upload keeps the editor's server and signing account together. */
+internal data class BlossomUploadTarget(val serverUrl: String, val owner: String)
+
 @Singleton
 class BlossomServersStore internal constructor(
     preferences: Lazy<DataStore<Preferences>>,
@@ -113,6 +116,18 @@ class BlossomServersStore internal constructor(
         initMutex.withLock {
             if (initialized || activeOwner != owner) return
             doInitialize(owner)
+        }
+    }
+
+    internal suspend fun requireUploadTarget(expectedOwner: String?): BlossomUploadTarget {
+        val owner = expectedOwner?.lowercase()
+        if (!initialized && activeOwner == owner) initialize()
+        return synchronized(this) {
+            if (owner.isNullOrBlank() || activeOwner != owner) {
+                throw UploadFailure("Couldn’t sign upload.")
+            }
+            val server = _selectedServer.value.ifBlank { throw UploadFailure("No Blossom server configured") }
+            BlossomUploadTarget(server, owner)
         }
     }
 
