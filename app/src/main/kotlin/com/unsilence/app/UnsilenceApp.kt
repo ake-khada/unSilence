@@ -24,7 +24,7 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.memory.MemoryCache
 import coil3.network.NetworkFetcher
-import coil3.network.okhttp.asNetworkClient
+import com.unsilence.app.data.media.asImageNetworkClient
 import com.unsilence.app.data.blossom.FeedAvatarFailures
 import com.unsilence.app.data.blossom.AvatarRecovery
 import com.unsilence.app.data.blossom.AvatarNetworkClient
@@ -176,7 +176,7 @@ class UnsilenceApp : Application(), SingletonImageLoader.Factory, androidx.work.
             .components {
                 add(FeedImageInterceptor())
                 add(NetworkFetcher.Factory(networkClient = {
-                    AvatarNetworkClient(imageClient.asNetworkClient(), entryPoint.feedAvatarFailures(), entryPoint.avatarRecovery()::recover)
+                    AvatarNetworkClient(imageClient.asImageNetworkClient(), entryPoint.feedAvatarFailures(), entryPoint.avatarRecovery()::recover)
                 }))
                 if (Build.VERSION.SDK_INT >= 28) {
                     add(DirectBufferAnimatedImageDecoderFactory())
