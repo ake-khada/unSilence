@@ -13,6 +13,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.auth.SigningManager
+import com.unsilence.app.data.blossom.uploadFailureMessage
 import com.unsilence.app.data.blossom.AttachmentQuality
 import com.unsilence.app.data.blossom.BlossomBlob
 import com.unsilence.app.data.blossom.BlossomClient
@@ -881,7 +882,6 @@ class ComposeViewModel @Inject constructor(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (ex: Exception) {
-            Log.e(TAG, "Upload failed for ${idle.uri}", ex)
             updateAttachmentState(idle.id) {
                 AttachmentState.Failed(
                     uri = idle.uri,
@@ -889,10 +889,7 @@ class ComposeViewModel @Inject constructor(
                     displayName = idle.displayName,
                     originalBytes = idle.originalBytes,
                     quality = idle.quality,
-                    message = when (ex) {
-                        is SecurityException, is java.io.FileNotFoundException -> "File unavailable. Remove it and choose it again."
-                        else -> ex.message ?: "Upload failed"
-                    },
+                    message = ex.uploadFailureMessage(),
                 )
             }
         }

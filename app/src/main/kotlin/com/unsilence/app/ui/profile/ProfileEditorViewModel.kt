@@ -1,10 +1,10 @@
 package com.unsilence.app.ui.profile
 
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.unsilence.app.data.auth.KeyManager
+import com.unsilence.app.data.blossom.uploadFailureMessage
 import com.unsilence.app.data.blossom.BlossomImageUploader
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.UserEntity
@@ -27,8 +27,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import com.unsilence.app.ui.shared.EditorImageResult
-
-private const val TAG = "ProfileEditorVM"
 
 sealed interface ProfileSaveState {
     data object Idle : ProfileSaveState
@@ -76,8 +74,7 @@ class ProfileEditorViewModel @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (e: Exception) {
-                Log.w(TAG, "Profile image upload failed", e)
-                imageResults.send(EditorImageResult.Failed(e.message ?: "Upload failed"))
+                imageResults.send(EditorImageResult.Failed(e.uploadFailureMessage()))
             } finally {
                 loading.value = false
             }

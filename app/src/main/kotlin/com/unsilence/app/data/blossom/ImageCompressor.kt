@@ -182,7 +182,7 @@ class ImageCompressor @Inject constructor(
         }
         var bitmap = openBoundedStream(uri).use { input ->
             BitmapFactory.decodeStream(input, null, options)
-        } ?: error("Could not decode image")
+        } ?: throw UploadFailure("Could not decode image")
 
         val longest = maxOf(bitmap.width, bitmap.height)
         if (longest > maxDimension) {
@@ -208,8 +208,8 @@ class ImageCompressor @Inject constructor(
         return try {
             val dimensions = bitmap.width to bitmap.height
             output.outputStream().buffered().use { sink ->
-                check(bitmap.compress(format, quality.coerceIn(0, 100), sink)) {
-                    "Could not compress image"
+                if (!bitmap.compress(format, quality.coerceIn(0, 100), sink)) {
+                    throw UploadFailure("Could not compress image")
                 }
             }
             PreparedImage(output, mimeType, dimensions)
@@ -237,7 +237,7 @@ class ImageCompressor @Inject constructor(
     private fun decodeBounds(uri: Uri): ImageBounds {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         openBoundedStream(uri).use { input -> BitmapFactory.decodeStream(input, null, options) }
-        if (options.outWidth <= 0 || options.outHeight <= 0) error("Could not decode image")
+        if (options.outWidth <= 0 || options.outHeight <= 0) throw UploadFailure("Could not decode image")
         return ImageBounds(
             width = options.outWidth,
             height = options.outHeight,
@@ -255,7 +255,7 @@ class ImageCompressor @Inject constructor(
     }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
     private fun openBoundedStream(uri: Uri): InputStream {
-        val input = contentResolver.openInputStream(uri) ?: error("Could not read image")
+        val input = contentResolver.openInputStream(uri) ?: throw UploadFailure("Could not read image")
         return SizeLimitedInputStream(input, MAX_IMAGE_SOURCE_BYTES)
     }
 

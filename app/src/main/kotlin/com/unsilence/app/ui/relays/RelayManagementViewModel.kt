@@ -10,6 +10,7 @@ import com.unsilence.app.ui.shared.PendingEdits
 import androidx.lifecycle.viewModelScope
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.auth.SigningManager
+import com.unsilence.app.data.blossom.uploadFailureMessage
 import com.unsilence.app.data.blossom.BlossomImageUploader
 import com.unsilence.app.data.memory.RelayHealthInfo
 import com.unsilence.app.data.memory.FavoriteEntry
@@ -333,8 +334,7 @@ class RelayManagementViewModel @Inject internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                Log.w("RelayMgmt", "Relay-set image upload failed", error)
-                imageResults.send(EditorImageResult.Failed(error.message ?: "Upload failed"))
+                imageResults.send(EditorImageResult.Failed(error.uploadFailureMessage()))
             } finally {
                 _uploadingRelaySetImage.value = false
             }

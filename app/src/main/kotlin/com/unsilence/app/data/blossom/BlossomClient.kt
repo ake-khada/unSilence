@@ -1,34 +1,39 @@
 package com.unsilence.app.data.blossom
 
+import android.util.Log
+import com.unsilence.app.data.network.readBoundedUtf8
 import com.unsilence.app.data.network.transport.ForNetwork
 import com.unsilence.app.data.network.transport.Purpose
-import android.util.Log
+import com.unsilence.app.data.relay.NostrJson
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
-import com.unsilence.app.data.relay.NostrJson
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Response
-import java.io.IOException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.Response
 import okio.BufferedSink
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 private const val TAG = "BlossomClient"
+private const val MAX_DESCRIPTOR_BYTES = 1024L * 1024
+private const val INVALID_RESPONSE = "Invalid upload response."
 
 data class BlossomBlob(
     val url: String,
@@ -41,14 +46,27 @@ data class BlossomBlob(
     val durationMs: Long? = null,
 )
 
-sealed class BlossomException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    class AuthFailed(message: String) : BlossomException(message)
-    class QuotaExceeded(message: String) : BlossomException(message)
-    class HashMismatch(expected: String, actual: String) :
-        BlossomException("SHA-256 mismatch: expected $expected, got $actual")
-    class ServerError(code: Int, body: String) : BlossomException("Server error $code: $body")
-    class NetworkError(cause: Throwable) : BlossomException("Network error: ${cause.message}", cause)
+// Only fixed app text can reach an editor or be retained in its saved state.
+internal class UploadFailure(message: String) : IOException(message)
+
+internal fun Throwable.uploadFailureMessage(): String = when (this) {
+    is UploadFailure, is ImageSourceTooLargeException, is OriginalImagePrivacyException,
+    is OriginalVideoPrivacyException -> message ?: "Upload failed"
+    is SecurityException, is FileNotFoundException -> "File unavailable. Remove it and choose it again."
+    else -> "Upload failed. Try again."
 }
+
+private fun rejection(code: Int): UploadFailure = UploadFailure(when (code) {
+    401 -> "Upload authorization failed."
+    402 -> "This server requires payment."
+    403 -> "This server doesn’t allow the upload."
+    413 -> "File too large for this server."
+    415 -> "This server doesn’t support this file type."
+    429 -> "Upload limit reached. Try later."
+    507 -> "This server is out of space."
+    in 500..599 -> "Upload server unavailable. Try later."
+    else -> "Server rejected the upload."
+})
 
 @Singleton
 class BlossomClient @Inject constructor(
@@ -80,15 +98,11 @@ class BlossomClient @Inject constructor(
                     }
                 }
             }
-            executeUpload(body, sha256hex, mimeType, file.length(), serverUrl, expectedPubkey)
+            Result.success(executeUpload(body, sha256hex, mimeType, file.length(), serverUrl, expectedPubkey))
         } catch (e: CancellationException) {
             throw e
-        } catch (e: BlossomException) {
-            Log.e(TAG, "Upload failed: ${e.message}")
-            Result.failure(e)
         } catch (e: Exception) {
-            Log.e(TAG, "Upload network error", e)
-            Result.failure(BlossomException.NetworkError(e))
+            Result.failure(e)
         }
     }
 
@@ -99,11 +113,11 @@ class BlossomClient @Inject constructor(
         sizeBytes: Long,
         serverUrl: String,
         expectedPubkey: String?,
-    ): Result<BlossomBlob> {
+    ): BlossomBlob {
         val uploadUrl = serverUrl.trimEnd('/') + "/upload"
 
         val authHeader = authSigner.authHeader(sha256Hex = sha256hex, expectedPubkey = expectedPubkey)
-            ?: return Result.failure(BlossomException.AuthFailed("Signing unavailable"))
+            ?: throw UploadFailure("Couldn’t sign upload.")
 
         val request = Request.Builder()
             .url(uploadUrl)
@@ -111,28 +125,33 @@ class BlossomClient @Inject constructor(
             .header("Authorization", authHeader)
             .build()
 
-        Log.d(TAG, "Uploading $sizeBytes bytes to $uploadUrl")
-        val (code, responseBody) = client.newCall(request).uploadResponse()
-        Log.d(TAG, "Response $code: $responseBody")
-        when {
-            code == 401 || code == 403 ->
-                return Result.failure(BlossomException.AuthFailed("Auth rejected: $code: $responseBody"))
-            code == 413 ->
-                return Result.failure(BlossomException.QuotaExceeded("File too large"))
-            code == 429 ->
-                return Result.failure(BlossomException.QuotaExceeded("Rate limited"))
-            code !in 200..299 ->
-                return Result.failure(BlossomException.ServerError(code, responseBody))
+        val responseBody = try {
+            client.newCall(request).uploadResponse()
+        } catch (e: IOException) {
+            if (e is UploadFailure || e is FileNotFoundException) throw e
+            Log.w(TAG, "Upload transport failed")
+            throw UploadFailure("Couldn’t reach the upload server.")
         }
+        return try {
+            parseDescriptor(responseBody, sha256hex, mimeType, sizeBytes)
+        } catch (_: IllegalArgumentException) {
+            throw UploadFailure(INVALID_RESPONSE)
+        }
+    }
 
+    private fun parseDescriptor(responseBody: String, sha256hex: String, mimeType: String, sizeBytes: Long): BlossomBlob {
         val json = NostrJson.parseToJsonElement(responseBody).jsonObject
-        val blobUrl = json["url"]?.jsonPrimitive?.content ?: ""
+        val blobUrl = requireNotNull(json["url"]?.jsonPrimitive?.content)
+        val parsed = requireNotNull(blobUrl.toHttpUrlOrNull())
+        require(blobUrl.startsWith("${parsed.scheme}://", ignoreCase = true))
+        require(parsed.username.isEmpty() && parsed.password.isEmpty())
+        require(blobUrl.none { it.isWhitespace() || it.isISOControl() })
         val blobSha256 = json["sha256"]?.jsonPrimitive?.content ?: ""
         val blobSize = json["size"]?.jsonPrimitive?.long ?: sizeBytes
         val blobType = json["type"]?.jsonPrimitive?.content ?: mimeType
 
         if (blobSha256.isNotEmpty() && blobSha256 != sha256hex) {
-            Log.w(TAG, "Server returned different SHA-256 (server may re-encode): expected $sha256hex, got $blobSha256")
+            Log.w(TAG, "Upload server returned a different file hash")
         }
 
         // Extract NIP-94 metadata from response (nested under "nip94" array)
@@ -148,17 +167,14 @@ class BlossomClient @Inject constructor(
         val blurhash = nip94["blurhash"]
         val thumbnailUrl = nip94["thumb"]
 
-        Log.d(TAG, "Upload success: $blobUrl ($blobSize bytes, dim=${dimensions}, blurhash=${blurhash != null})")
-        return Result.success(
-            BlossomBlob(
-                url = blobUrl,
-                sha256 = blobSha256.ifEmpty { sha256hex },
-                sizeBytes = blobSize,
-                mimeType = blobType,
-                dimensions = dimensions,
-                blurhash = blurhash,
-                thumbnailUrl = thumbnailUrl,
-            )
+        return BlossomBlob(
+            url = blobUrl,
+            sha256 = blobSha256.ifEmpty { sha256hex },
+            sizeBytes = blobSize,
+            mimeType = blobType,
+            dimensions = dimensions,
+            blurhash = blurhash,
+            thumbnailUrl = thumbnailUrl,
         )
     }
 
@@ -186,14 +202,22 @@ class BlossomClient @Inject constructor(
 }
 
 /** Cancelling an editor upload also closes the in-flight network call. */
-private suspend fun Call.uploadResponse(): Pair<Int, String> = suspendCancellableCoroutine { continuation ->
+private suspend fun Call.uploadResponse(): String = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
 
         override fun onResponse(call: Call, response: Response) {
             val result = try {
-                response.use { it.code to it.body.string() }
+                response.use {
+                    if (!it.isSuccessful) {
+                        Log.w(TAG, "Upload rejected with HTTP ${it.code}")
+                        throw rejection(it.code)
+                    }
+                    val body = it.body
+                    if (body.contentLength() > MAX_DESCRIPTOR_BYTES) throw UploadFailure(INVALID_RESPONSE)
+                    readBoundedUtf8(body.source(), MAX_DESCRIPTOR_BYTES) ?: throw UploadFailure(INVALID_RESPONSE)
+                }
             } catch (error: IOException) {
                 continuation.resumeWithException(error)
                 return

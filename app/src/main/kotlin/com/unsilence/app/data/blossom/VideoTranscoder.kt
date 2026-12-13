@@ -357,7 +357,7 @@ class VideoTranscoder @Inject constructor(
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 output.outputStream().buffered().use { sink -> stream.copyTo(sink) }
-            } ?: error("Could not read video")
+            } ?: throw UploadFailure("Could not read video")
             val inspection = inspectPreparedVideoLocation(output)
             if (inspection != VideoLocationInspection.CLEAN) {
                 throw UnsafeVideoPassthroughException(inspection)

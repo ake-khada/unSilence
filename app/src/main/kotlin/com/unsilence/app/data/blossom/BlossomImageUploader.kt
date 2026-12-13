@@ -19,7 +19,7 @@ class BlossomImageUploader @Inject constructor(
         blossomServersStore.initialize()
         val server = blossomServersStore.selectedServer.value
             .takeIf { it.isNotBlank() }
-            ?: error("No Blossom server configured")
+            ?: throw UploadFailure("No Blossom server configured")
         val prepared = imageCompressor.prepareImage(uri, "image/jpeg", maxDimension, quality)
         return try {
             blossomClient.upload(prepared.file, prepared.mimeType, server).getOrThrow().url
