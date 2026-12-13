@@ -1293,6 +1293,7 @@ class MemoryEventStore @Inject constructor(
 
     private val _muteListSignal = MutableStateFlow(0L)
     private val _relayConfigSignal = MutableStateFlow(0L)
+    internal val relayConfigSignalFlow: StateFlow<Long> get() = _relayConfigSignal
     private val _relaySetSignal = MutableStateFlow(0L)
     private val _wotSignal = MutableStateFlow(0L)
     private val _relayMonitorSignal = MutableStateFlow(0L)

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -89,6 +90,12 @@ class ComposePublishRetryTest {
             }
             ui.onNode(hasSetTextAction()).performTextReplacement("Local retry fixture")
             ui.onNodeWithText("Post").performClick()
+            ui.waitUntil(5_000) { ui.onAllNodesWithText("Posting to 1 relay").fetchSemanticsNodes().size == 1 }
+            ui.onNodeWithText(relay).assertDoesNotExist()
+            ui.onNodeWithText("Posting to 1 relay").performClick()
+            ui.onNodeWithText(relay).assertIsDisplayed()
+            ui.onNodeWithText("Posting to 1 relay").performClick()
+            ui.onNodeWithText(relay).assertDoesNotExist()
             ui.onNodeWithText("Cancel").performClick()
             ui.onNode(hasSetTextAction() and hasText("Local retry fixture")).assertIsDisplayed()
             assertTrue("Cancelling confirmation must leave the relay untouched", wire.isEmpty())

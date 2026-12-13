@@ -50,6 +50,7 @@ import com.unsilence.app.data.relay.toEventJson
 import com.unsilence.app.data.relay.wotLookupSnapshot
 import com.unsilence.app.data.repository.UserRepository
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -58,6 +59,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1433,6 +1435,30 @@ class ComposeViewModel @Inject constructor(
         job.start()
     }
 
+    /** Only collected on Confirm. Re-read cached lists without taking a snapshot of all authors. */
+    internal fun confirmationDestinations(tags: List<List<String>>): Flow<List<String>?> {
+        val owner = pubkeyHex ?: return flowOf(emptyList())
+        return combine(memoryEventStore.relayConfigSignalFlow, initGate.phase) { _, _ ->
+            val settled = initGate.relaysReady
+            publishDestinations(owner, tags, settled).takeIf { settled || it.isNotEmpty() }
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
+    }
+
+    private fun publishDestinations(
+        ownPk: String,
+        signedTags: List<List<String>>,
+        relayListSettled: Boolean,
+    ): List<String> = resolveComposePublishRelays(
+            configuredWriteRelays = memoryEventStore.writeRelaysFor(ownPk)
+                .mapNotNull(::normalizeRelayEndpoint),
+            relayListSettled = relayListSettled,
+            fallbackRelays = GLOBAL_RELAY_URLS,
+            signedAuthor = ownPk,
+            signedTags = signedTags,
+            cachedReadRelays = memoryEventStore::readRelaysFor,
+            blocked = memoryEventStore.getBlockedRelayUrls(ownPk).toSet(),
+        )
+
     /**
      * Shared publish-and-track: inserts the signed event locally first, then publishes
      * to own writes plus cached recipient inboxes, tracking every target for 6s.
@@ -1452,16 +1478,7 @@ class ComposeViewModel @Inject constructor(
         }
         if (keyManager.getPublicKeyHex() != ownPk) return
         val relayListSettled = initGate.relaysReady
-        val publishRelays = resolveComposePublishRelays(
-            configuredWriteRelays = memoryEventStore.writeRelaysFor(ownPk)
-                .mapNotNull(::normalizeRelayEndpoint),
-            relayListSettled = relayListSettled,
-            fallbackRelays = GLOBAL_RELAY_URLS,
-            signedAuthor = ownPk,
-            signedTags = signedTags,
-            cachedReadRelays = memoryEventStore::readRelaysFor,
-            blocked = memoryEventStore.getBlockedRelayUrls(ownPk).toSet(),
-        )
+        val publishRelays = publishDestinations(ownPk, signedTags, relayListSettled)
 
         // Record the intended own-write and recipient-inbox target set before RelayPool reports actual dispatch.
         // The readiness bit distinguishes a configured empty list from a timed-out load.

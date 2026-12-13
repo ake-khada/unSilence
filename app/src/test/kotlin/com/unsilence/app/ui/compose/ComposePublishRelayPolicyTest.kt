@@ -8,6 +8,30 @@ import org.junit.Test
 class ComposePublishRelayPolicyTest {
 
     @Test
+    fun `confirmation uses cached recipient lists only after outbox readiness and applies current blocks`() {
+        val author = "a".repeat(64)
+        val recipient = "b".repeat(64)
+        val tags = listOf(listOf("p", recipient), listOf("p", author), listOf("p", recipient))
+        fun resolve(ready: Boolean, blocked: Set<String>) = resolveComposePublishRelays(
+            configuredWriteRelays = emptyList(),
+            relayListSettled = ready,
+            fallbackRelays = listOf("own.example", "wss://blocked.example"),
+            signedAuthor = author,
+            signedTags = tags,
+            cachedReadRelays = {
+                assertEquals(recipient, it)
+                listOf("wss://own.example/", "wss://blocked.example/", "ws://localhost:4869", "reader.example/inbox")
+            },
+            blocked = blocked,
+        )
+        val blocked = setOf("wss://blocked.example")
+        assertTrue(resolve(false, blocked).isEmpty())
+        val preview = resolve(true, blocked)
+        assertEquals(listOf("wss://own.example", "wss://reader.example/inbox"), preview)
+        assertEquals(listOf("wss://own.example"), resolve(true, blocked + "reader.example/inbox"))
+    }
+
+    @Test
     fun `settled relay list uses configured write relays`() {
         val configured = listOf("wss://nos.lol", "wss://nostr.mom")
 

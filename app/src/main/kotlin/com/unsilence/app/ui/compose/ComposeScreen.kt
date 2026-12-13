@@ -52,6 +52,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Add
@@ -75,6 +77,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -760,6 +763,10 @@ fun ComposeScreen(
                             .weight(1f)
                             .verticalScroll(rememberScrollState()),
                     ) {
+                        val destinations by remember(viewModel, state.payload.tags) {
+                            viewModel.confirmationDestinations(state.payload.tags)
+                        }.collectAsStateWithLifecycle(initialValue = null)
+                        PublishDestinations(destinations)
                         state.payload.threadedReplyTargetId()?.let {
                             val replyPubkey = when (val target = state.payloadState.target) {
                                 is PublishTarget.Reply -> target.parentPubkey
@@ -1122,6 +1129,52 @@ private fun DraftContext.ArticleComment.toArticleCommentTarget(): ArticleComment
     )
 
 // ── Notify-whom toggle ──────────────────────────────────────────────────
+
+@Composable
+private fun PublishDestinations(relays: List<String>?) {
+    var expanded by remember { mutableStateOf(false) }
+    val count = relays?.size
+    val canExpand = !relays.isNullOrEmpty()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                enabled = canExpand,
+                role = Role.Button,
+                onClickLabel = if (expanded) "Hide relay addresses" else "Show relay addresses",
+            ) { expanded = !expanded }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = Spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = when (count) {
+                null -> "Checking relays…"
+                0 -> "No available relays"
+                1 -> "Posting to 1 relay"
+                else -> "Posting to $count relays"
+            },
+            style = AppTextStyles.bodySmall,
+            color = TextSecondary,
+        )
+        if (canExpand) {
+            Icon(
+                imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+    if (expanded && canExpand) {
+        Text(
+            text = relays.joinToString("\n"),
+            style = AppTextStyles.caption,
+            color = TextSecondary,
+            modifier = Modifier.padding(horizontal = Spacing.medium).padding(bottom = Spacing.small),
+        )
+    }
+}
 
 @Composable
 private fun NotifyToggleRow(
