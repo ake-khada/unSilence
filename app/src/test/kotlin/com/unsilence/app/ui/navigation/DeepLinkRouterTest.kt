@@ -22,6 +22,16 @@ class DeepLinkRouterTest {
     private fun resolve(uri: String): DeepLinkTarget? =
         resolveDeepLink(uri) { payload -> decoded[payload] }
 
+    @Test fun `logout drops stale notices and allows a new signed out submission`() {
+        val router = DeepLinkRouter()
+        router.submit("nostr:invalid")
+        assertTrue(router.pendingFailure.value)
+        router.clear()
+        assertFalse(router.consumeFailure())
+        router.submit("nostr:$pubkey")
+        assertTrue(router.consume(DeepLinkTarget.Profile(pubkey)))
+    }
+
     @Test
     fun `resolver maps every navigable nip19 entity`() {
         assertEquals(DeepLinkTarget.Profile(pubkey), resolve("nostr:npub-payload"))

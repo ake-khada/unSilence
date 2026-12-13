@@ -14,18 +14,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 @HiltViewModel
 class DeepLinkNavigationViewModel @Inject constructor(
-    private val router: DeepLinkRouter,
+    internal val router: DeepLinkRouter,
     private val memoryEventStore: MemoryEventStore,
     private val relayPool: RelayPool,
     private val relayPreferencesStore: RelayPreferencesStore,
 ) : ViewModel() {
-    val pendingTarget = router.pendingTarget
-    val pendingFailure = router.pendingFailure
-
-    fun consume(target: DeepLinkTarget): Boolean = router.consume(target)
-
-    fun consumeFailure(): Boolean = router.consumeFailure()
-
     fun prefetchProfile(target: DeepLinkTarget.Profile) {
         if (target.relayHints.isNotEmpty()) {
             relayPool.fetchProfilesFromHints(mapOf(target.pubkey to target.relayHints))

@@ -14,6 +14,7 @@ import com.unsilence.app.data.blossom.BlossomServersStore
 import com.unsilence.app.data.init.InitGate
 import com.unsilence.app.data.relay.RelayPreferencesStore
 import com.unsilence.app.domain.model.AppTextSize
+import com.unsilence.app.ui.navigation.DeepLinkRouter
 import com.unsilence.app.ui.settings.DevicePreference
 import com.unsilence.app.domain.model.AppTheme
 import com.unsilence.app.data.settings.SettingsStore
@@ -39,6 +40,7 @@ class RootViewModel @Inject internal constructor(
     private val blossomServersStore: BlossomServersStore,
     private val settingsStore: SettingsStore,
     private val preferences: RelayPreferencesStore,
+    private val deepLinks: DeepLinkRouter,
 ) : ViewModel() {
 
     var isLoggedIn by mutableStateOf(false)
@@ -121,6 +123,7 @@ class RootViewModel @Inject internal constructor(
 
     fun logout() {
         if (isLoggingOut) return
+        deepLinks.clear()
         isLoggingOut = true
         viewModelScope.launch {
             // Hide account navigation while storage is cleared. If a write fails, keep the

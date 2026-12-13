@@ -116,4 +116,9 @@ class DeepLinkRouter @Inject constructor() {
 
     fun consumeFailure(): Boolean =
         _pendingFailure.compareAndSet(expect = true, update = false)
+
+    internal fun clear() {
+        _pendingTarget.value = null
+        _pendingFailure.value = false
+    }
 }

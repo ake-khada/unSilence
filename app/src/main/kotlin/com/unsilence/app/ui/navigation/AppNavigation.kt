@@ -221,6 +221,55 @@ private fun feedTypeMatches(a: FeedType, b: FeedType): Boolean = when {
 }
 
 @Composable
+internal fun DeepLinkNavigation(
+    navigator: AppNavigator,
+    router: DeepLinkRouter,
+    prefetchProfile: (DeepLinkTarget.Profile) -> Unit,
+    resolveAddress: suspend (DeepLinkTarget.Address) -> String?,
+    showSnackbar: (String) -> Unit,
+) {
+    val pendingDeepLink by router.pendingTarget.collectAsStateWithLifecycle()
+    val pendingDeepLinkFailure by router.pendingFailure.collectAsStateWithLifecycle()
+
+    LaunchedEffect(pendingDeepLinkFailure) {
+        if (pendingDeepLinkFailure && router.consumeFailure()) {
+            showSnackbar("Couldn't open link")
+        }
+    }
+
+    LaunchedEffect(pendingDeepLink) {
+        val target = pendingDeepLink ?: return@LaunchedEffect
+        // Consuming clears the effect key. Finish any suspended lookup before doing that.
+        val eventId = if (target is DeepLinkTarget.Address) resolveAddress(target) else null
+        if (!router.consume(target)) return@LaunchedEffect
+
+        when (target) {
+            is DeepLinkTarget.Profile -> {
+                prefetchProfile(target)
+                navigator.replaceAboveTabs(AppDestination.Profile(target.pubkey))
+            }
+            is DeepLinkTarget.Note -> {
+                navigator.replaceAboveTabs(AppDestination.Thread(
+                    eventId = target.eventId,
+                    relayHints = target.relayHints,
+                ))
+            }
+            is DeepLinkTarget.Address -> {
+                if (eventId == null) {
+                    showSnackbar("Couldn't open link")
+                } else {
+                    navigator.replaceAboveTabs(AppDestination.Thread(
+                        eventId = eventId,
+                        relayHints = target.relayHints,
+                        openArticleOnLoad = target.kind == 30023,
+                    ))
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun AppNavigation(
     ownPubkey: String,
     sessionKey: String,
@@ -298,8 +347,6 @@ internal fun AppNavigation(
     val hasNewTopPost by feedViewModel.showDot.collectAsStateWithLifecycle()
     val hasNewNotifications by feedViewModel.hasNewNotifications.collectAsStateWithLifecycle()
     val zapPreferences by noteActionsVm.zapPreferences.collectAsStateWithLifecycle()
-    val pendingDeepLink     by deepLinkVm.pendingTarget.collectAsStateWithLifecycle()
-    val pendingDeepLinkFailure by deepLinkVm.pendingFailure.collectAsStateWithLifecycle()
     val graphPrompt by feedViewModel.graphOnboardingPrompt.collectAsStateWithLifecycle()
     val isPowerSaveMode = rememberPowerSaveMode()
     val animatorDurationScale = rememberAnimatorDurationScale()
@@ -309,41 +356,9 @@ internal fun AppNavigation(
         if (graphPrompt.autoOpen) navigator.push(AppDestination.StartGraph)
     }
 
-    LaunchedEffect(pendingDeepLinkFailure) {
-        if (pendingDeepLinkFailure && deepLinkVm.consumeFailure()) {
-            showSnackbar("Couldn't open link")
-        }
-    }
-
-    LaunchedEffect(pendingDeepLink) {
-        val target = pendingDeepLink ?: return@LaunchedEffect
-        if (!deepLinkVm.consume(target)) return@LaunchedEffect
-
-        when (target) {
-            is DeepLinkTarget.Profile -> {
-                deepLinkVm.prefetchProfile(target)
-                navigator.replaceAboveTabs(AppDestination.Profile(target.pubkey))
-            }
-            is DeepLinkTarget.Note -> {
-                navigator.replaceAboveTabs(AppDestination.Thread(
-                    eventId = target.eventId,
-                    relayHints = target.relayHints,
-                ))
-            }
-            is DeepLinkTarget.Address -> {
-                val eventId = deepLinkVm.resolveAddress(target)
-                if (eventId == null) {
-                    showSnackbar("Couldn't open link")
-                } else {
-                    navigator.replaceAboveTabs(AppDestination.Thread(
-                        eventId = eventId,
-                        relayHints = target.relayHints,
-                        openArticleOnLoad = target.kind == 30023,
-                    ))
-                }
-            }
-        }
-    }
+    DeepLinkNavigation(
+        navigator, deepLinkVm.router, deepLinkVm::prefetchProfile, deepLinkVm::resolveAddress, showSnackbar,
+    )
 
     val density = LocalDensity.current
     val statusBarHeight = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
@@ -864,7 +879,7 @@ internal fun AppNavigation(
                     }
                     LaunchedEffect(vm) {
                         vm.landingEvents.collect { landing ->
-                            navigator.popToTabs()
+                            navigator.finishStartGraph(entry)
                             selectedTab = 0
                             when (landing) {
                                 GraphLanding.FOLLOWING -> feedViewModel.setFeedType(FeedType.Following)

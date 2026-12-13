@@ -85,8 +85,15 @@ internal class AppNavigator(
     }
 
     fun replaceAboveTabs(destination: AppDestination) {
+        // A link may arrive before or during first-run setup. Keep the same setup visit on top.
+        val setup = (backStack.last() as AppEntry).takeIf { it.destination == AppDestination.StartGraph }
         popToTabs()
         push(destination)
+        if (setup != null) backStack.add(setup)
+    }
+
+    fun finishStartGraph(entry: AppEntry) {
+        if (entry.destination == AppDestination.StartGraph) backStack.remove(entry)
     }
 }
 

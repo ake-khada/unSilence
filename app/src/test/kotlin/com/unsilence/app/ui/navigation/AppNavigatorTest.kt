@@ -151,6 +151,36 @@ class AppNavigatorTest {
         assertEquals(target, (nav.backStack.last() as AppEntry).destination)
     }
 
+    @Test fun `links arriving during setup keep the same setup visit above only the newest target`() {
+        val nav = navigator()
+        val root = nav.backStack.first()
+        nav.push(AppDestination.StartGraph)
+        val setup = nav.backStack.last()
+        nav.replaceAboveTabs(AppDestination.Profile("old"))
+        val latest = AppDestination.Thread("latest")
+        nav.replaceAboveTabs(latest)
+        assertEquals(3, nav.backStack.size)
+        assertSame(setup, nav.backStack.last())
+        nav.pop()
+        assertEquals(latest, (nav.backStack.last() as AppEntry).destination)
+        nav.pop()
+        assertSame(root, nav.backStack.single())
+    }
+
+    @Test fun `finishing setup uncovers an earlier link and never pops a new destination`() {
+        val nav = navigator()
+        val link = AppDestination.Profile("author")
+        nav.replaceAboveTabs(link)
+        nav.push(AppDestination.StartGraph)
+        val setup = nav.backStack.last() as AppEntry
+        nav.finishStartGraph(setup)
+        assertEquals(link, (nav.backStack.last() as AppEntry).destination)
+        nav.push(AppDestination.StartGraph)
+        val later = nav.backStack.last()
+        nav.finishStartGraph(setup)
+        assertSame(later, nav.backStack.last())
+    }
+
     @Test fun `serialized stack preserves visit identities hints and article intent`() {
         val nav = navigator()
         nav.push(AppDestination.Thread("note", listOf("wss://relay.example"), true))

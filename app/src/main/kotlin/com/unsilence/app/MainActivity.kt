@@ -86,7 +86,10 @@ class MainActivity : FragmentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        handleDeepLinkIntent(intent)
+        // Android restores the task's original VIEW even after the user has left that post.
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            handleDeepLinkIntent(intent)
+        }
 
         // Debug: set sensitive content mode via intent extra
         // adb shell am start -n com.unsilence.app/.MainActivity --es sensitive_mode blur
