@@ -90,7 +90,6 @@ import com.unsilence.app.ui.shared.ResumedEffect
 import com.unsilence.app.ui.shared.SensitiveContentHiddenCard
 import com.unsilence.app.ui.shared.SensitiveContentRevealCard
 import com.unsilence.app.ui.shared.SensitiveContentVisibility
-import com.unsilence.app.ui.shared.sensitiveContentVisibility
 import com.unsilence.app.ui.shared.WotInlineLabel
 import com.unsilence.app.ui.common.rememberPowerSaveMode
 import com.unsilence.app.ui.theme.Spacing
@@ -216,13 +215,8 @@ internal fun ImmersiveVideoFeed(
     val blockedByMetered = !allowVideoPlayback(
         autoplayBlocked, settledItem?.contentId == explicitVideoId && explicitVideoId != null,
     )
-    val settledItemBlocked = settledItem?.let { item ->
-        sensitiveContentVisibility(
-            mode = sensitiveMode,
-            sensitive = item.row.hasContentWarning,
-            revealed = item.contentId in revealedSensitiveIds,
-        ) != SensitiveContentVisibility.VISIBLE
-    } == true
+    val settledItemBlocked = settledItem != null &&
+        settledItem.visibility(sensitiveMode, revealedSensitiveIds) != SensitiveContentVisibility.VISIBLE
     LaunchedEffect(navigationGate.canPlay, muted, player) {
         if (navigationGate.canPlay && holder.isOwner(IMMERSIVE_OWNER_ID)) {
             player.volume = if (muted) 0f else 1f
@@ -248,6 +242,7 @@ internal fun ImmersiveVideoFeed(
         host.surface.onWotSubjectsVisible(setOf(item.authorPubkey))
         if (settledItemBlocked) {
             holder.releaseOwnership(IMMERSIVE_OWNER_ID)
+            holder.clearImmersivePreloads()
             paused = true
             startupReadyEventId = null
             return@LaunchedEffect
@@ -302,15 +297,17 @@ internal fun ImmersiveVideoFeed(
         }
     }
 
-    val preloadIndex = immersivePreloadIndex(
+    val preloadIndex = sessionItems.visiblePreloadIndex(
         currentIndex = pagerState.settledPage,
-        itemCount = sessionItems.size,
         isPowerSaveMode = isPowerSaveMode,
+        mode = sensitiveMode,
+        revealedIds = revealedSensitiveIds,
     )
     val preloadItem = preloadIndex?.let(sessionItems::getOrNull)
     ResumedEffect(
         navigationGate.canPlay,
         settledItem?.contentId,
+        settledItemBlocked,
         startupReadyEventId,
         preloadIndex,
         preloadItem?.contentId,
@@ -318,7 +315,7 @@ internal fun ImmersiveVideoFeed(
         autoplayBlocked,
     ) {
         val current = settledItem ?: return@ResumedEffect
-        if (startupReadyEventId != current.contentId) return@ResumedEffect
+        if (settledItemBlocked || startupReadyEventId != current.contentId) return@ResumedEffect
         if (
             !isPowerSaveMode && holder.canAutoplay &&
             preloadItem != null &&
@@ -362,11 +359,7 @@ internal fun ImmersiveVideoFeed(
         ) { page ->
             val item = sessionItems[page]
             val active = page == pagerState.settledPage && navigationGate.canPlay
-            val visibility = sensitiveContentVisibility(
-                mode = sensitiveMode,
-                sensitive = item.row.hasContentWarning,
-                revealed = item.contentId in revealedSensitiveIds,
-            )
+            val visibility = item.visibility(sensitiveMode, revealedSensitiveIds)
             val blocked = visibility != SensitiveContentVisibility.VISIBLE
             ImmersiveVideoPage(
                 item = item,

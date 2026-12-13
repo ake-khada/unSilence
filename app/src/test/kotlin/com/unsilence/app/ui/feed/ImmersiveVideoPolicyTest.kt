@@ -3,6 +3,7 @@ package com.unsilence.app.ui.feed
 import androidx.media3.common.Player
 import com.unsilence.app.data.memory.EventEntity
 import com.unsilence.app.data.memory.FeedRow
+import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.model.VideoRenderModel
 import com.unsilence.app.domain.model.FeedFilter
 import com.unsilence.app.domain.model.ShowType
@@ -149,6 +150,29 @@ class ImmersiveVideoPolicyTest {
         assertNull(immersivePreloadIndex(currentIndex = 2, itemCount = 3, isPowerSaveMode = false))
         assertNull(immersivePreloadIndex(currentIndex = 0, itemCount = 3, isPowerSaveMode = true))
         assertNull(immersivePreloadIndex(currentIndex = -1, itemCount = 3, isPowerSaveMode = false))
+    }
+
+    @Test
+    fun `preload checks the original warning and reveal without skipping ahead`() {
+        val repost = selectImmersiveVideoItems(
+            rows = listOf(row("wrapper", 6, rootId = "target")),
+            videoModelsFor = { listOf(video) },
+            repostTargetFor = { id -> targetEvent(id).copy(hasContentWarning = true) },
+        ).single()
+        val pages = listOf(item("current", 3), repost, item("later", 1))
+        assertNull(pages.visiblePreloadIndex(0, false, SensitiveContentMode.BLUR, emptySet()))
+        assertNull(pages.visiblePreloadIndex(0, false, SensitiveContentMode.BLUR, setOf("wrapper")))
+        assertEquals(1, pages.visiblePreloadIndex(0, false, SensitiveContentMode.BLUR, setOf("target")))
+        assertNull(pages.visiblePreloadIndex(0, false, SensitiveContentMode.HIDE, setOf("target")))
+        assertEquals(1, pages.visiblePreloadIndex(0, false, SensitiveContentMode.SHOW, emptySet()))
+    }
+
+    @Test
+    fun `ordinary successors keep the single item and battery limits`() {
+        val pages = listOf(item("current", 2), item("next", 1))
+        assertEquals(1, pages.visiblePreloadIndex(0, false, SensitiveContentMode.HIDE, emptySet()))
+        assertNull(pages.visiblePreloadIndex(0, true, SensitiveContentMode.SHOW, emptySet()))
+        assertNull(pages.visiblePreloadIndex(1, false, SensitiveContentMode.SHOW, emptySet()))
     }
 
     @Test

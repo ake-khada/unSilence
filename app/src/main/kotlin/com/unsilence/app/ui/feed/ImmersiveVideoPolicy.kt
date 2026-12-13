@@ -3,9 +3,12 @@ package com.unsilence.app.ui.feed
 import androidx.media3.common.Player
 import com.unsilence.app.data.memory.EventEntity
 import com.unsilence.app.data.memory.FeedRow
+import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.model.VideoRenderModel
 import com.unsilence.app.domain.model.FeedFilter
 import com.unsilence.app.domain.model.ShowType
+import com.unsilence.app.ui.shared.SensitiveContentVisibility
+import com.unsilence.app.ui.shared.sensitiveContentVisibility
 
 private val IMMERSIVE_VIDEO_KINDS = setOf(1, 21, 22, 34235, 34236)
 private val REPOST_KINDS = setOf(6, 16)
@@ -25,6 +28,9 @@ internal data class ImmersiveVideoItem(
 
 internal fun FeedFilter.isImmersiveVideoMode(): Boolean =
     showTypes == setOf(ShowType.VIDEO)
+
+internal fun ImmersiveVideoItem.visibility(mode: SensitiveContentMode, revealedIds: Set<String>) =
+    sensitiveContentVisibility(mode, row.hasContentWarning, contentId in revealedIds)
 
 internal fun shouldClearRenderedFrame(reason: Int): Boolean =
     reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT
@@ -103,6 +109,16 @@ internal fun immersivePreloadIndex(
 ): Int? {
     if (isPowerSaveMode || currentIndex !in 0 until itemCount) return null
     return (currentIndex + 1).takeIf { it < itemCount }
+}
+
+/** A covered successor stops preloading. Never look past it for another video. */
+internal fun List<ImmersiveVideoItem>.visiblePreloadIndex(
+    currentIndex: Int,
+    isPowerSaveMode: Boolean,
+    mode: SensitiveContentMode,
+    revealedIds: Set<String>,
+): Int? = immersivePreloadIndex(currentIndex, size, isPowerSaveMode)?.takeIf { next ->
+    this[next].visibility(mode, revealedIds) == SensitiveContentVisibility.VISIBLE
 }
 
 /**
