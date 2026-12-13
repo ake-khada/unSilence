@@ -87,6 +87,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.CompositionLocalProvider
 import com.unsilence.app.domain.model.AppTheme
+import com.unsilence.app.ui.settings.LicencesScreen
 import com.unsilence.app.ui.settings.ThemeSettingsScreen
 import com.unsilence.app.domain.model.AppTextSize
 import com.unsilence.app.ui.settings.AppearanceSettingsScreen
@@ -765,6 +766,7 @@ internal fun AppNavigation(
                 AppDestination.Connection -> ConnectionSettingsScreen(routes)
                 is AppDestination.PrivateRoom -> PrivateRoomScreen(destination.url, onBack = navigator::pop)
                 AppDestination.Theme -> ThemeSettingsScreen(theme, onThemeChange)
+                AppDestination.Licences -> LicencesScreen()
                 AppDestination.Appearance -> AppearanceSettingsScreen(textSize, onTextSizeChange)
                 AppDestination.MediaData -> com.unsilence.app.ui.settings.MediaDataSettingsScreen(
                     onDismiss = navigator::pop,

@@ -39,6 +39,17 @@ val verifyPrivateRelayLibraries by tasks.registering {
 }
 tasks.named("preBuild") { dependsOn(buildTorLibraries, verifyPrivateRelayLibraries) }
 
+// Check the resolved release graph. Opening the catalogue needs no network or plugin.
+val verifyReleaseNotices by tasks.registering(Exec::class) {
+    val modules = configurations.named("releaseRuntimeClasspath").flatMap {
+        it.incoming.artifacts.resolvedArtifacts
+    }.map { artifacts -> artifacts.map { it.id.componentIdentifier.displayName }.distinct().sorted() }
+    inputs.property("modules", modules)
+    commandLine("python3", rootProject.file("tools/dev/verify_notices.py"))
+    doFirst { args(modules.get()) }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach { dependsOn(verifyReleaseNotices) }
+
 android {
     sourceSets.named("main") {
         jniLibs.srcDir(torLibraries)

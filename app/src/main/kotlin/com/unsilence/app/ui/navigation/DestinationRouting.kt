@@ -24,4 +24,5 @@ internal fun settingsDestination(page: SettingsPage): AppDestination = when (pag
     SettingsPage.SOCIAL_GRAPH -> AppDestination.SocialGraph
     SettingsPage.KEYS -> AppDestination.Keys
     SettingsPage.CONSOLE -> AppDestination.Console
+    SettingsPage.LICENCES -> AppDestination.Licences
 }

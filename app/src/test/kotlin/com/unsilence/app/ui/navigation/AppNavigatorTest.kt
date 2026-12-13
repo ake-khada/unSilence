@@ -40,7 +40,7 @@ class AppNavigatorTest {
             AppDestination.ZapSettings, AppDestination.StartGraph,
             AppDestination.Settings, AppDestination.EditProfile,
             AppDestination.MediaData, AppDestination.MediaUploads, AppDestination.Filters, AppDestination.Keys,
-            AppDestination.Console, AppDestination.SocialGraph, AppDestination.Drafts,
+            AppDestination.Console, AppDestination.Licences, AppDestination.SocialGraph, AppDestination.Drafts,
             AppDestination.ResumeDraft("local-draft"), AppDestination.EditRelaySet("my-set"),
             AppDestination.Article("article", listOf("wss://article.example"), "focused-comment"),
             AppDestination.Compose(articleComment = com.unsilence.app.ui.compose.ArticleCommentTarget(

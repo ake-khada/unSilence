@@ -49,6 +49,34 @@ a logging provider. The app checks both JARs against SHA-256 pins before buildin
 When updating either dependency, review its [notice](app/src/main/assets/notices/),
 version constraint and checksum together. Both MIT notices ship in the APK.
 
+## Open-source notices
+
+The [offline catalogue](app/src/main/assets/notices/third-party.json) lists
+runtime libraries, credits and source locations. The release build checks its
+coordinates against Gradle, verifies the pinned native inputs and rejects
+missing notice text. It warns about stale Android entries. You can also run
+the check on its own.
+
+```sh
+./dev -- ./gradlew :app:verifyReleaseNotices
+```
+
+When updating a dependency, review its published licence, bundled code and
+assets, including any NOTICE files inside AARs and JARs. Add or edit the
+library record using its exact coordinate. Keep source links specific to the
+shipped material where required. Reuse an existing text only if it preserves
+all applicable credits. Keep the two separate transport notices in sync.
+
+After rebuilding the native libraries, compare the catalogue with the normal
+dependencies for all four targets using the local Cargo cache. Update any
+changed licences, including bundled C code and the Rust standard library.
+The following command prints the new native fingerprints once the crate list
+matches. Review those changes before updating the catalogue's `native` field.
+
+```sh
+./dev -- python3 tools/dev/verify_notices.py --review-native
+```
+
 ## Native Tor library
 
 The Arti bridge uses the Android API 26 NDK toolchain. On Linux x86_64 the following commands provision the pinned Rust compiler, Android target libraries and NDK, then build all four Android ABIs.

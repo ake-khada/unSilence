@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Security
@@ -79,7 +80,7 @@ import com.unsilence.app.ui.theme.Text4
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.appSp
 
-enum class SettingsPage { APPEARANCE, THEME, CONNECTION, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE }
+enum class SettingsPage { APPEARANCE, THEME, CONNECTION, RELAYS, MEDIA_UPLOADS, MEDIA_DATA, ZAPS, FILTERS, DRAFTS, EMOJIS, SOCIAL_GRAPH, KEYS, CONSOLE, LICENCES }
 
 @Composable
 internal fun SettingsScreen(
@@ -208,6 +209,7 @@ internal fun SettingsScreen(
                 GroupLabel("Advanced")
                 SettingsRow(Icons.Filled.Key, "Keys", "Public key, signer, and recovery") { onOpen(SettingsPage.KEYS) }
                 SettingsRow(Icons.Filled.Code, "Console", "Relay, store, and log diagnostics") { onOpen(SettingsPage.CONSOLE) }
+                SettingsRow(Icons.Filled.Info, "Open-source licences", "Libraries, credits and source links") { onOpen(SettingsPage.LICENCES) }
 
                 // ── Danger zone ────────────────────────────────────────────────
                 Column(modifier = Modifier.padding(horizontal = AppType.card.relative(18.dp)).padding(top = Spacing.large)) {

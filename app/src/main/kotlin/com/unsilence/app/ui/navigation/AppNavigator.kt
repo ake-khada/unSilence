@@ -42,6 +42,7 @@ internal sealed interface AppDestination {
     @Serializable data object Filters : AppDestination
     @Serializable data object Keys : AppDestination
     @Serializable data object Console : AppDestination
+    @Serializable data object Licences : AppDestination
     @Serializable data object SocialGraph : AppDestination
     @Serializable data object Drafts : AppDestination
     @Serializable data class Connections(
