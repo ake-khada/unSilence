@@ -27,9 +27,14 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import java.security.MessageDigest
 
 class ThreadScoreOpeningTest {
     @get:Rule val ui = createAndroidComposeRule<MainActivity>()
+
+    // The activity shares its event store with other thread tests in this process.
+    private fun eventId(label: String) = MessageDigest.getInstance("SHA-256")
+        .digest("ThreadScoreOpeningTest:$label".encodeToByteArray()).toHexString()
 
     @Test fun knownScoresArriveWithTheFirstCardAndFirstReplyBatch() {
         val activity = ui.activity
@@ -39,12 +44,12 @@ class ThreadScoreOpeningTest {
             .apply { isAccessible = true }.get(vm) as MemoryEventStore
         val prefs = activity.relayPreferencesStore
         val previousOwner = store.ownPubkey
-        val event = EventDto(id = "a".repeat(64), pubkey = "b".repeat(64), kind = 1,
+        val event = EventDto(id = eventId("root"), pubkey = "b".repeat(64), kind = 1,
             content = "Cached post at the threshold", createdAt = 100, tags = emptyList(), sig = "0".repeat(128)).toNostrEvent("")
         val owner = "c".repeat(64)
         val provider = store.activeWotProvider().providerPubkey
         fun reply(id: String, author: String) = event.copy(
-            id = id.repeat(64), pubkey = author, content = "Reply $id", rootId = event.id, replyToId = event.id,
+            id = eventId(id), pubkey = author, content = "Reply $id", rootId = event.id, replyToId = event.id,
             tags = listOf(listOf("e", event.id, "", "root")),
         )
         val accepted = reply("1", event.pubkey)
