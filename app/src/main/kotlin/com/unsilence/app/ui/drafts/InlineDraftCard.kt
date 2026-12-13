@@ -108,10 +108,12 @@ internal fun DraftAuthorHeader(
     profile: UserEntity?,
     showDraftMark: Boolean,
     modifier: Modifier = Modifier,
+    avatar: (@Composable (Modifier) -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        if (pubkey != null) AvatarImage(pubkey, profile?.picture, Modifier.size(Sizing.avatar))
+        if (avatar != null) avatar(Modifier.size(Sizing.avatar))
+        else if (pubkey != null) AvatarImage(pubkey, profile?.picture, Modifier.size(Sizing.avatar))
         Spacer(Modifier.width(AppType.card.gap))
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             AuthorNameRow(

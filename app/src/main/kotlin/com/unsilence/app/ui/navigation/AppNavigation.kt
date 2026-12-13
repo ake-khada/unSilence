@@ -69,7 +69,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartDisplay
-import androidx.compose.material.icons.outlined.EditNote
+import com.unsilence.app.ui.compose.NewNoteButton
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Notifications
@@ -600,21 +600,7 @@ internal fun AppNavigation(
                                     bottom = Sizing.bottomNavHeight + navBarHeight + Spacing.medium + 14.dp,
                                 ),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(56.dp)
-                                    .background(BrandDeep, CircleShape)
-                                    .clip(CircleShape)
-                                    .clickable { navigator.push(AppDestination.Compose()) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector        = Icons.Outlined.EditNote,
-                                    contentDescription = "New note",
-                                    tint               = OnAccent,
-                                    modifier           = Modifier.size(28.dp),
-                                )
-                            }
+                            NewNoteButton { navigator.push(AppDestination.Compose()) }
                         }
                     }
 
@@ -795,7 +781,10 @@ internal fun AppNavigation(
                     navigationOwnsBack = true,
                 )
                 AppDestination.Connection -> ConnectionSettingsScreen(routes)
-                is AppDestination.PrivateRoom -> PrivateRoomScreen(destination.url, onBack = navigator::pop)
+                is AppDestination.PrivateRoom -> PrivateRoomScreen(
+                    destination.url, onBack = navigator::pop, sourceExpanded = showFeedSheet,
+                    onSourceClick = { showFeedSheet = true }, motionEnabled = headerMotionEnabled,
+                )
                 AppDestination.Theme -> ThemeSettingsScreen(theme, onThemeChange)
                 AppDestination.Licences -> LicencesScreen()
                 AppDestination.Appearance -> AppearanceSettingsScreen(textSize, onTextSizeChange)
@@ -925,6 +914,7 @@ internal fun AppNavigation(
 
             // ── Feed selector bottom sheet ───────────────────────────────────
             if (showFeedSheet) {
+                val room = ((navigator.backStack.last() as AppEntry).destination as? AppDestination.PrivateRoom)?.url
                 val relayManagementVm: RelayManagementViewModel = hiltViewModel(key = "relay-sheet-$sessionKey")
                 FeedSelectorSheet(
                     feedType        = feedType,
@@ -933,7 +923,12 @@ internal fun AppNavigation(
                     userSets        = userSets,
                     pinnedRelays    = pinnedRelays,
                     viewModel       = relayManagementVm,
+                    selectedRoom    = room,
                     onFeedChanged   = { type ->
+                        if (room != null) {
+                            navigator.popToTabs()
+                            selectedTab = 0
+                        }
                         feedViewModel.setFeedType(type)
                         showFeedSheet = false
                     },
@@ -942,7 +937,10 @@ internal fun AppNavigation(
                     onRelaySettings = { showFeedSheet = false; navigator.push(AppDestination.RelaySettings) },
                     onOpenPrivateRoom = { url ->
                         showFeedSheet = false
-                        navigator.push(AppDestination.PrivateRoom(url))
+                        if (room != url) {
+                            if (room != null) navigator.pop()
+                            navigator.push(AppDestination.PrivateRoom(url))
+                        }
                     },
                     onDeleteSet     = { dTag ->
                         relayManagementVm.deleteRelaySet(dTag)
@@ -1196,6 +1194,7 @@ private fun FeedSelectorSheet(
     onRemoveFavorite: (String) -> Unit,
     onNewRelaySet: () -> Unit,
     onRelaySettings: () -> Unit,
+    selectedRoom: String?,
     onOpenPrivateRoom: (String) -> Unit,
     onDeleteSet: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -1204,7 +1203,7 @@ private fun FeedSelectorSheet(
     val sheetState = rememberModalBottomSheetState()
     var confirmDeleteDTag by remember { mutableStateOf<String?>(null) }
 
-    fun isSelected(type: FeedType): Boolean = feedTypeMatches(type, feedType)
+    fun isSelected(type: FeedType): Boolean = selectedRoom == null && feedTypeMatches(type, feedType)
 
     @Composable
     fun SheetItem(label: String, type: FeedType, dTag: String? = null) {
@@ -1322,7 +1321,7 @@ private fun FeedSelectorSheet(
                 Text("New Relay Set", color = Brand, style = AppTextStyles.bodyLarge)
             }
 
-            PrivateRelayShortcuts(onOpenPrivateRoom) { SectionLabel("Private relays") }
+            PrivateRelayShortcuts(onOpenPrivateRoom, selectedRoom = selectedRoom) { SectionLabel("Private relays") }
 
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = Surface1, thickness = 1.dp)

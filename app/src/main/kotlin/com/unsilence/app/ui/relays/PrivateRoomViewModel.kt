@@ -43,7 +43,7 @@ internal data class RoomSend(val id: String?, val boost: Boolean, val retry: Eve
 /** One instance per navigation entry. Never change its destination, even across signer handoffs. */
 @HiltViewModel
 internal class PrivateRoomViewModel internal constructor(
-    private val owner: String,
+    val owner: String,
     private val store: PrivateRelayStore,
     private val routes: NetworkRouteOwner,
     private val transport: PrivateRelayTransport,
@@ -70,6 +70,10 @@ internal class PrivateRoomViewModel internal constructor(
     val cards = MutableStateFlow<List<RoomNote>>(emptyList())
     val notices = Channel<String>(Channel.BUFFERED)
 
+    var composing by mutableStateOf(false)
+        private set
+    var refreshing by mutableStateOf(false)
+        private set
     var editor by mutableStateOf(RoomDraft())
         private set
     var saved by mutableStateOf<RoomDraft?>(null)
@@ -111,6 +115,7 @@ internal class PrivateRoomViewModel internal constructor(
                     return
                 }
                 saved = restored.draft
+                composing = saved != null
                 editor = saved ?: RoomDraft()
                 address = target
             }
@@ -187,11 +192,46 @@ internal class PrivateRoomViewModel internal constructor(
         }
     }
 
+    fun cachedAuthor() = memory.getUserEntity(owner)
+
+    fun refresh() {
+        val live = session ?: return
+        if (refreshing || signingIn || pending != null || !access.value.canPost) return
+        refreshing = true
+        viewModelScope.launch {
+            try {
+                val complete = withContext(worker) { session === live && live.refresh() }
+                if (!complete && session === live) notices.trySend("Couldn’t refresh room")
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    fun openComposer() {
+        if (address != null && pending == null && !saving && !signingIn) composing = true
+    }
+
+    fun closeComposer() {
+        if (saving || pending != null) return
+        editor = saved ?: RoomDraft()
+        composing = false
+    }
+
     fun edit(draft: RoomDraft) {
         if (pending == null && !saving && address != null) editor = draft
     }
 
-    fun reply(row: FeedRow, quote: Boolean) = edit(editor.copy(reference = row.roomReference(quote)))
+    fun reply(row: FeedRow, quote: Boolean) {
+        openComposer()
+        if (!composing) return
+        val reference = row.roomReference(quote)
+        if (saved != null && saved?.reference != reference) {
+            notices.trySend("Finish your room draft first")
+        } else {
+            edit(editor.copy(reference = reference))
+        }
+    }
 
     suspend fun saveDraft(draft: RoomDraft?): Boolean {
         val url = address?.url ?: return false
@@ -295,6 +335,7 @@ internal class PrivateRoomViewModel internal constructor(
                         if (action.id == null) {
                             editor = RoomDraft()
                             if (saved != null) saveDraft(null)
+                            closeComposer()
                             notices.trySend("Sent to private relay")
                         }
                         return@launch

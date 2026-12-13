@@ -43,6 +43,58 @@ import java.util.concurrent.CopyOnWriteArrayList
 class PrivateRelayUiTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun roomHeaderAndSelectionKeepPrivateNamesOutOfPublicTypes() {
+        val onion = "ws://" + "a".repeat(54) + "yd.onion:8080/room"
+        val local = "ws://127.0.0.1:8080"
+        assertEquals("Onion", roomLabel(onion))
+        assertEquals("Local", roomLabel(local))
+        assertEquals("umbrel", roomLabel("ws://umbrel:4848/read"))
+        val entries = listOf(PrivateRelayEntry(onion), PrivateRelayEntry(local))
+        val opened = mutableListOf<String>()
+        ui.setContent {
+            UnsilenceTheme {
+                Column {
+                    PrivateRelayShortcutRows(entries, NetworkRoute.Direct, opened::add, local) {}
+                }
+            }
+        }
+        ui.onNodeWithText(local).assert(hasContentDescription("Selected"))
+        ui.onNodeWithText(onion).assertIsNotEnabled()
+        ui.onNodeWithText(local).performClick()
+        ui.runOnIdle { assertEquals(listOf(local), opened) }
+    }
+
+    @Test fun roomTextRemainsEditableAndOnlyConfirmationShowsTheFullAddress() {
+        val url = "ws://127.0.0.1:8080/private"
+        var reviewing by mutableStateOf(false)
+        var body by mutableStateOf("")
+        val notices = mutableListOf<String>()
+        ui.setContent {
+            UnsilenceTheme {
+                CompositionLocalProvider(LocalShowSnackbar provides { notices.add(it) }) {
+                    Column {
+                        RoomDestination(url, reviewing)
+                        if (!reviewing) RoomText(body) { body = it }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("Only to Local").assertIsDisplayed()
+        ui.onNodeWithText("Only to $url").assertDoesNotExist()
+        val editor = ui.onNode(hasSetTextAction())
+        editor.performTextInput("https://example.org/a.jpg")
+        editor.performTextInput(" stays as text")
+        editor.performTextReplacement("x".repeat(20_001))
+        ui.runOnIdle {
+            assertEquals(listOf("This post is too long"), notices)
+            assertEquals("https://example.org/a.jpg stays as text", body)
+            reviewing = true
+        }
+        ui.onNodeWithText("Only to $url").assertIsDisplayed()
+        ui.runOnIdle { reviewing = false }
+        editor.assertTextEquals(body)
+    }
+
     @Test fun androidParsesOnlySupportedAddresses() {
         for (text in listOf("localhost:4869", "127.0.0.1:4869", "[::1]:4869", "room-server", "100.72.0.1:8080",
             "[fd7a:115c:a1e0::3]:8181")) {

@@ -97,6 +97,7 @@ fun TextBlock(
     modifier: Modifier = Modifier,
     initialSelection: TextRange? = null,
     onSelectionChange: (TextRange) -> Unit = {},
+    acceptText: (String) -> Boolean = { true },
 ) {
     val focusRequester = remember { FocusRequester() }
     val bringIntoViewRequester = remember { BringIntoViewRequester() }
@@ -136,7 +137,10 @@ fun TextBlock(
     BasicTextField(
         value = textValue,
         onValueChange = { value ->
-            if (value.text != textValue.text) onTextChange(value.text)
+            if (value.text != textValue.text) {
+                if (!acceptText(value.text)) return@BasicTextField
+                onTextChange(value.text)
+            }
             textValue = value
             onSelectionChange(value.selection)
         },

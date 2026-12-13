@@ -4,14 +4,12 @@ import com.unsilence.app.ui.theme.AppColors
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
-import com.unsilence.app.ui.theme.appSp
 
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,10 +43,8 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.outlined.SentimentSatisfied
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -110,12 +104,10 @@ import com.unsilence.app.ui.drafts.CloseDraftSheet
 import com.unsilence.app.ui.feed.ComposePreviewCard
 import com.unsilence.app.ui.feed.NoteActionsViewModel
 import com.unsilence.app.ui.feed.eventCardServices
-import com.unsilence.app.ui.theme.AppType
 import com.unsilence.app.ui.theme.BorderFaint
 import com.unsilence.app.ui.theme.BrandDeep
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Mint
-import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Warn
@@ -346,51 +338,24 @@ fun ComposeScreen(
                 .fillMaxSize()
                 .statusBarsPadding(),
         ) {
-            // ── Top bar ───────────────────────────────────────────────────────
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(Sizing.topBarHeight)
-                    .padding(start = Spacing.medium, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = when {
-                        isSigning -> "Signing"
-                        isPublishing -> "Publishing"
-                        isFailed -> "Publish status"
-                        isConfirming -> "Confirm"
-                        isReply -> "Replying"
-                        isQuote -> "Quoting"
-                        pollDraft.enabled -> "New poll"
-                        else    -> "New note"
-                    },
-                    color = if (isFailed) Like else TextSecondary,
-                    style = AppTextStyles.body,
-                    letterSpacing = 0.5.appSp,
-                )
-
-                Spacer(Modifier.weight(1f))
-
-                if (initialized && draftKey != null && sendState is SendState.Composing) {
-                    IconButton(onClick = { deletion = DraftDeletion.CONFIRM }, enabled = !saving) {
-                        Icon(Icons.Outlined.Delete, contentDescription = "Delete draft", tint = TextSecondary)
-                    }
-                }
-                // No close button during Publishing — event already broadcast
-                if (!isPublishing) {
-                    IconButton(onClick = {
-                        requestDismiss()
-                    }) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Close",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-            }
+            ComposerTopBar(
+                title = when {
+                    isSigning -> "Signing"
+                    isPublishing -> "Publishing"
+                    isFailed -> "Publish status"
+                    isConfirming -> "Confirm"
+                    isReply -> "Replying"
+                    isQuote -> "Quoting"
+                    pollDraft.enabled -> "New poll"
+                    else    -> "New note"
+                },
+                onClose = if (isPublishing) null else ::requestDismiss,
+                onDelete = if (initialized && draftKey != null && sendState is SendState.Composing) {
+                    { deletion = DraftDeletion.CONFIRM }
+                } else null,
+                saving = saving,
+                failed = isFailed,
+            )
 
             // ── Reply context strip (cyan left border) ────────────────────────
             if (isReply && replyToRow != null && !isConfirming) {
@@ -461,12 +426,7 @@ fun ComposeScreen(
             when (val state = sendState) {
                 is SendState.Composing -> {
                     // The expanded draft keeps the same author header and text insets as the reading card.
-                    Column(
-                        modifier = Modifier.fillMaxWidth().weight(1f).draftBounds(draftOrigin)
-                            .background(Background).verticalScroll(rememberScrollState())
-                            .padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
-                        verticalArrangement = Arrangement.spacedBy(AppType.card.gap),
-                    ) {
+                    ComposerBody(Modifier.fillMaxWidth().weight(1f).draftBounds(draftOrigin)) {
                         DraftAuthorHeader(pubkeyHex, userEntity, showDraftMark = initialDraft != null)
                         val readyForFocus = rememberDraftReadyForFocus(draftOrigin)
                         val focusId = viewModel.editorFocusId ?: blocks.lastOrNull { it is ComposeBlock.Text }?.id
@@ -598,16 +558,7 @@ fun ComposeScreen(
                     }
 
                     // ── Action row (pinned bottom, keyboard-aware) ──────────
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(
-                                WindowInsets.ime.union(WindowInsets.navigationBars)
-                            )
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    ComposerActions {
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -710,31 +661,7 @@ fun ComposeScreen(
                             )
                         }
 
-                        // Post pill
-                        Button(
-                            onClick = { viewModel.requestPublish(isReply) },
-                            enabled = canPublish && !saving,
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BrandDeep,
-                                contentColor = OnAccent,
-                                disabledContainerColor = BrandDeep.copy(alpha = 0.3f),
-                                disabledContentColor = OnAccent.copy(alpha = 0.5f),
-                            ),
-                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "Post",
-                                style = AppTextStyles.body,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Filled.ArrowUpward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
+                        ComposerButton("Post", canPublish && !saving) { viewModel.requestPublish(isReply) }
                     }
                 }
 
@@ -842,58 +769,7 @@ fun ComposeScreen(
                         onToggle = { viewModel.toggleNotify(it) },
                     )
 
-                    // ── Confirm + Cancel row ───────────────────────────────
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(
-                                WindowInsets.ime.union(WindowInsets.navigationBars)
-                            )
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        // Cancel pill (outline)
-                        Surface(
-                            onClick = { viewModel.cancelSend() },
-                            shape = RoundedCornerShape(24.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.dp, BrandDeep),
-                            modifier = Modifier.height(36.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 22.dp),
-                            ) {
-                                Text("Cancel", color = BrandDeep, style = AppTextStyles.body, fontWeight = FontWeight.Medium)
-                            }
-                        }
-
-                        Spacer(Modifier.weight(1f))
-
-                        // Confirm pill (filled)
-                        Button(
-                            onClick = { viewModel.confirmPublish() },
-                            shape = RoundedCornerShape(24.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = BrandDeep,
-                                contentColor = OnAccent,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "Confirm",
-                                style = AppTextStyles.body,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Filled.ArrowUpward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
+                    ConfirmActions(onCancel = viewModel::cancelSend, onConfirm = viewModel::confirmPublish)
                 }
 
                 SendState.Signing -> {

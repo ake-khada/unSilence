@@ -11,6 +11,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -22,6 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -91,10 +93,11 @@ internal fun MyRelaysPage(
 internal fun PrivateRelayShortcuts(
     onOpen: (String) -> Unit,
     viewModel: PrivateRelaysViewModel = privateRelaysViewModel(),
+    selectedRoom: String? = null,
     heading: @Composable () -> Unit,
 ) {
     val entries by viewModel.entries.collectAsStateWithLifecycle(initialValue = emptyList())
-    PrivateRelayShortcutRows(entries, viewModel.readyRoute(), onOpen, heading)
+    PrivateRelayShortcutRows(entries, viewModel.readyRoute(), onOpen, selectedRoom, heading)
 }
 
 @Composable
@@ -102,6 +105,7 @@ internal fun PrivateRelayShortcutRows(
     entries: List<PrivateRelayEntry>,
     route: NetworkRoute?,
     onOpen: (String) -> Unit,
+    selectedRoom: String? = null,
     heading: @Composable () -> Unit,
 ) {
     if (entries.none { it.saved }) return
@@ -112,7 +116,7 @@ internal fun PrivateRelayShortcutRows(
                 entry, route, onOpen,
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
                     .clip(RoundedCornerShape(12.dp)),
-                shortcut = true,
+                shortcut = true, selected = selectedRoom == entry.url,
             )
         }
     }
@@ -125,6 +129,7 @@ private fun PrivateRelayLink(
     onOpen: (String) -> Unit,
     modifier: Modifier,
     shortcut: Boolean = false,
+    selected: Boolean = false,
 ) {
     val required = remember(entry.url) { PrivateRelayAddress.parse(entry.url)?.route }
     val enabled = entry.saved && route != null && route == required
@@ -137,7 +142,8 @@ private fun PrivateRelayLink(
         else -> "Open room"
     }
     Row(
-        modifier.clickable(enabled = enabled, onClickLabel = "Open private room") { onOpen(entry.url) }
+        modifier.background(if (selected) Brand.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(enabled = enabled, onClickLabel = "Open private room") { onOpen(entry.url) }
             .heightIn(min = 48.dp)
             .padding(horizontal = if (shortcut) 16.dp else 0.dp, vertical = Spacing.medium),
         verticalAlignment = Alignment.CenterVertically,
@@ -147,9 +153,10 @@ private fun PrivateRelayLink(
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(entry.url, color = TextPrimary, style = AppTextStyles.body)
+            Text(entry.url, color = if (selected) Brand else TextPrimary, style = AppTextStyles.body)
             Text(status, style = AppTextStyles.bodySmall, color = if (enabled) Brand else TextSecondary)
         }
+        if (selected) Icon(Icons.Filled.Check, "Selected", Modifier.size(18.dp), tint = Brand)
     }
 }
 

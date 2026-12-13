@@ -33,6 +33,9 @@ import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.EventTemplate
 import com.vitorpamplona.quartz.nip19Bech32.entities.NEvent
 
+internal fun roomPhoto(url: String?) = url?.takeIf { it.length <= 4096 }
+    ?.let { RoomMedia.parse(it, "image/*") }?.takeUnless { it.video }
+
 internal data class RoomNote(
     val row: FeedRow,
     val model: EventModel,
@@ -56,8 +59,7 @@ internal class PrivateRoomNotes(
 
     // Keep only the presentation fields of a profile. Its URL must never reach the public card loader.
     private class Author(val name: String?, val display: String?, picture: String?, val createdAt: Long) {
-        val avatar = picture?.takeIf { it.length <= 4096 }?.let { RoomMedia.parse(it, "image/*") }
-            ?.takeUnless { it.video }
+        val avatar = roomPhoto(picture)
     }
 
     fun missingAuthors() = authors.asSequence().filter { it.value == null }.map { it.key }

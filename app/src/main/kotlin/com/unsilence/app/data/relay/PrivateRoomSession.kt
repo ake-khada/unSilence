@@ -39,6 +39,9 @@ internal class PrivateRoomSession(
     private val pending = AtomicReference<Pending?>()
     private val requestedAuthors = mutableSetOf<String>()
     private var profileBatch = 0
+    private var newestNote = 0L
+    private var refreshNumber = 0
+    private var refreshing: CompletableDeferred<Boolean>? = null
     @Volatile private var subscribed = false
     private var authClosures = 0
     private var access = RoomAccess.Open
@@ -64,11 +67,26 @@ internal class PrivateRoomSession(
         if (connection.send(request)) requestedAuthors.addAll(keys)
     }
 
+    /** A short catch-up on the authenticated socket. Leave the live read alone. */
+    suspend fun refresh(timeoutMs: Long = 10_000): Boolean {
+        if (!subscribed || !access.canPost || refreshing != null || pending.get() != null) return false
+        val id = "room-refresh-${++refreshNumber}"
+        val done = CompletableDeferred<Boolean>()
+        refreshing = done
+        try {
+            if (!connection.send(request(id, (newestNote - 60).coerceAtLeast(0)))) return false
+            return withTimeoutOrNull(timeoutMs) { done.await() } == true
+        } finally {
+            if (connection.requests.request(id) != null) connection.send("""["CLOSE","$id"]""")
+            refreshing = null
+        }
+    }
+
     suspend fun read(onConnected: () -> Unit, onEvents: (List<NostrEvent>) -> Unit) {
         try {
             connection.connect()
             connection.awaitConnected(if (connection.usesTorTimeouts) RECONNECT_HANDSHAKE_TIMEOUT_MS else 10_000L)
-            if (!connection.send(REQUEST)) return
+            if (!connection.send(request(SUB))) return
             subscribed = true
             onConnected()
             for (raw in connection.messages) {
@@ -80,7 +98,12 @@ internal class PrivateRoomSession(
                         frame.startsWith("[\"EVENT\"") -> {
                             val own = pending.get()
                             if (own == null || own.id != extractEventIdFromRaw(frame)) {
-                                processor.parseAndVerify(frame, connection)?.let(batch::add)
+                                processor.parseAndVerify(frame, connection)?.let { event ->
+                                    if (event.kind == 1 && event.createdAt > newestNote &&
+                                        event.createdAt <= System.currentTimeMillis() / 1000
+                                    ) newestNote = event.createdAt
+                                    batch.add(event)
+                                }
                             }
                         }
                         frame.startsWith("[\"AUTH\"") -> offerSignIn(frame)
@@ -92,6 +115,10 @@ internal class PrivateRoomSession(
                                     if (frame.startsWith("[\"EOSE\"")) connection.send("""["CLOSE","$sub"]""")
                                     else connection.requests.close(it)
                                 }
+                            } else if (refreshing != null && sub == "room-refresh-$refreshNumber") {
+                                val complete = frame.startsWith("[\"EOSE\"")
+                                if (!complete) connection.requests.request(sub)?.let(connection.requests::close)
+                                refreshing?.complete(complete)
                             } else if (sub == SUB && frame.startsWith("[\"CLOSED\"")) {
                                 connection.requests.request(SUB)?.let(connection.requests::close)
                                 val reason = control(frame)?.stringAt(2).orEmpty()
@@ -162,7 +189,7 @@ internal class PrivateRoomSession(
         val reason = message.stringAt(3).orEmpty()
         if (attempt.auth) {
             if (attempt.accepted.isCompleted) return null
-            val ok = accepted && connection.send(REQUEST)
+            val ok = accepted && connection.send(request(SUB))
             if (ok) {
                 requestedAuthors.clear()
                 challenge = null
@@ -201,6 +228,7 @@ internal class PrivateRoomSession(
     fun close() {
         subscribed = false
         challenge = null
+        refreshing?.complete(false)
         pending.getAndSet(null)?.accepted?.complete(false)
         connection.close()
     }
@@ -208,6 +236,9 @@ internal class PrivateRoomSession(
     private companion object {
         const val SUB = "room"
         const val PROFILES = "room-profiles-"
-        const val REQUEST = """["REQ","$SUB",{"kinds":[1],"limit":$ROOM_PAGE_SIZE},{"kinds":[5,6,7,16],"limit":200}]"""
+        fun request(id: String, since: Long = 0): String {
+            val cursor = if (since > 0) ""","since":$since""" else ""
+            return """["REQ","$id",{"kinds":[1],"limit":$ROOM_PAGE_SIZE$cursor},{"kinds":[5,6,7,16],"limit":200$cursor}]"""
+        }
     }
 }

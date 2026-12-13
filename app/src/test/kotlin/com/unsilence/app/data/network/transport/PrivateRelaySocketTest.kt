@@ -87,6 +87,78 @@ class PrivateRelaySocketTest {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun roomRefreshAndComposerUseTheSameIsolatedSessionAndDraft() = runBlocking {
+        direct()
+        val frames = CopyOnWriteArrayList<String>()
+        fun note(at: Long) = EventTemplate<Event>(at, 1, emptyArray(), "message $at")
+        val first = sender.signer.sign(note(100))
+        val next = sender.signer.sign(note(120))
+        val delta = CompletableDeferred<WebSocket>()
+        val peer = server(frames, onFrame = { socket, text ->
+            when {
+                text.startsWith("""["REQ","room",""") -> {
+                    socket.send("""["EVENT","room",${toEventJson(first)}]""")
+                    socket.send("""["EOSE","room"]""")
+                }
+                text.startsWith("""["REQ","room-refresh-1",""") -> {
+                    delta.complete(socket)
+                }
+                text.startsWith("""["REQ","room-refresh-2",""") ->
+                    socket.send("""["CLOSED","room-refresh-2","restricted: no"]""")
+            }
+        })
+        val target = requireNotNull(PrivateRelayAddress.parse("127.0.0.1:${peer.port}/private/"))
+        entries.add(sender.pubkey, target)
+        Dispatchers.setMain(Dispatchers.Unconfined)
+        val vm = PrivateRoomViewModel(sender.pubkey, entries, routes, transport,
+            EventProcessor(store, SignatureVerifier()), store, MutableStateFlow(SensitiveContentMode.BLUR)) { _, _ ->
+            error("Opening, editing and refreshing must never sign")
+        }
+        suspend fun until(done: () -> Boolean) = withTimeout(5_000) {
+            while (!done()) delay(10)
+        }
+        val visiting = launch { vm.visit(target.url) }
+        try {
+            until { vm.cards.value.size == 1 }
+            val row = vm.cards.value.single().row
+            vm.reply(row, quote = false)
+            assertTrue(vm.composing)
+            assertEquals(first.id, vm.editor.reference?.id)
+            vm.edit(vm.editor.copy(text = "draft"))
+            assertTrue(vm.saveDraft(vm.editor))
+            vm.closeComposer()
+            assertFalse(vm.composing)
+            vm.reply(row, quote = true)
+            assertTrue(vm.composing)
+            assertEquals("draft", vm.editor.text)
+            assertEquals(false, vm.editor.reference?.quote)
+            assertEquals("Finish your room draft first", withTimeout(1_000) { vm.notices.receive() })
+            vm.closeComposer()
+            vm.refresh()
+            val active = withTimeout(3_000) { delta.await() }
+            vm.refresh()
+            active.send("""["EVENT","room-refresh-1",${toEventJson(next)}]""")
+            active.send("""["EOSE","room-refresh-1"]""")
+            until { vm.cards.value.size == 2 && !vm.refreshing && """["CLOSE","room-refresh-1"]""" in frames }
+            val refresh = frames.single { it.startsWith("""["REQ","room-refresh-1",""") }
+            assertEquals(2, refresh.split(""""since":40""").size - 1)
+            assertEquals(1, frames.count { it.startsWith("""["REQ","room-refresh-""") })
+            vm.refresh()
+            until { !vm.refreshing }
+            assertEquals("Couldn’t refresh room", withTimeout(1_000) { vm.notices.receive() })
+            assertEquals(RoomStatus.Online, vm.status.value)
+            assertEquals(1, peer.requestCount)
+            assertTrue(frames.none { "draft" in it || it.startsWith("""["EVENT"""") || it.startsWith("""["AUTH"""") })
+            assertNull(store.getNostrEvent(first.id))
+            assertNull(store.getNostrEvent(next.id))
+        } finally {
+            visiting.cancelAndJoin()
+            peer.shutdown()
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test fun loginReopensOnlyThatRoomAndARejectedPostStillRequiresRetry() = loginAndRetry(cached = true)
 
     @Test fun missingOwnProfileAddsExactlyOnePrivateReadAfterAcceptance() = loginAndRetry(cached = false)

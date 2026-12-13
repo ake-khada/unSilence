@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.GppBad
 import androidx.compose.material.icons.outlined.GppGood
 import androidx.compose.material3.Icon
@@ -143,6 +144,7 @@ internal fun FeedSourcePill(
     onion: Boolean? = null,
     expanded: Boolean = false,
     motionEnabled: Boolean = false,
+    privateRoom: Boolean = false,
 ) {
     var previousLens by remember { mutableStateOf(lens) }
     val tintSpec = remember(lens, motionEnabled) {
@@ -159,6 +161,7 @@ internal fun FeedSourcePill(
     HeaderControl(
         description = "Feed source",
         selection = when {
+            privateRoom -> "$label, Private room"
             onion == true -> "$label, Onion service"
             lens != null -> "$label, ${globalLensDescription(lens)}"
             else -> label
@@ -173,7 +176,7 @@ internal fun FeedSourcePill(
             leadingIcon = when (lens) {
                 GlobalFeedLens.TRUSTED -> Icons.Outlined.GppGood
                 GlobalFeedLens.RAW -> Icons.Outlined.GppBad
-                null -> null
+                null -> if (privateRoom) Icons.Filled.Lock else null
             },
             accent = shieldColor,
             onion = onion,
