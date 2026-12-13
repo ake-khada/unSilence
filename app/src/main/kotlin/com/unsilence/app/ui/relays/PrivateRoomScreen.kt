@@ -2,13 +2,13 @@ package com.unsilence.app.ui.relays
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -32,6 +34,7 @@ import com.unsilence.app.ui.navigation.HeaderFrame
 import com.unsilence.app.ui.common.AvatarLazyColumn
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.ui.common.LogoMark
 import com.unsilence.app.ui.theme.*
 
 internal fun roomLabel(url: String): String {
@@ -47,7 +50,6 @@ internal fun roomLabel(url: String): String {
 @Composable
 internal fun PrivateRoomScreen(
     url: String,
-    onBack: () -> Unit,
     sourceExpanded: Boolean,
     onSourceClick: () -> Unit,
     motionEnabled: Boolean,
@@ -104,9 +106,13 @@ internal fun PrivateRoomScreen(
             HeaderFrame(
                 accent = Brand, isRefreshing = viewModel.refreshing, motionEnabled = motionEnabled,
                 start = {
-                    IconButton(onClick = onBack, enabled = pending == null) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = TextPrimary)
-                    }
+                    LogoMark(
+                        sizeDp = Spacing.xxl,
+                        static = !motionEnabled,
+                        modifier = Modifier
+                            .semantics { contentDescription = "Scroll feed to top" }
+                            .clickable { scroll.requestScrollToItem(0) },
+                    )
                 },
                 center = {
                     FeedSourcePill(

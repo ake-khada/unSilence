@@ -788,7 +788,7 @@ internal fun AppNavigation(
                 )
                 AppDestination.Connection -> ConnectionSettingsScreen(routes)
                 is AppDestination.PrivateRoom -> PrivateRoomScreen(
-                    destination.url, onBack = navigator::pop, sourceExpanded = showFeedSheet,
+                    destination.url, sourceExpanded = showFeedSheet,
                     onSourceClick = { showFeedSheet = true }, motionEnabled = headerMotionEnabled,
                 )
                 AppDestination.Theme -> ThemeSettingsScreen(theme, onThemeChange)
