@@ -307,16 +307,16 @@ class RelayConnection(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val wasPending = pendingUpgrade.compareAndSet(this, null)
-            val alreadyClosed = terminated.isCompleted
-            if (!alreadyClosed && dialUrl != url) {
+            // Cancelling a pending upgrade also triggers onFailure. Keep the local close final.
+            if (terminated.isCompleted) return
+            if (dialUrl != url) {
                 val status = response?.code
                 onionUpgradeRefused = refusedOnionUpgrade(status)
                 rejectOnion(transient = !onionUpgradeRefused)
             }
-            if (!alreadyClosed) Log.w(TAG, "Failure on $url: ${t.message}")
-            // A callback after local termination adds no new evidence about the destination.
+            Log.w(TAG, "Failure on $url: ${t.message}")
             if (dialUrl == url) capabilitiesStore?.recordSocketOutcome(
-                url, webSocket, t, response, trackTorHandshake = wasPending && !alreadyClosed,
+                url, webSocket, t, response, trackTorHandshake = wasPending,
             )
             _state.value = RelayState.FAILED
             connected.set(false)

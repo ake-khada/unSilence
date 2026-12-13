@@ -42,6 +42,45 @@ class RelayHandshakeTest {
         }
     }
 
+    @Test fun cancellingPendingUpgradeDoesNotPenalizeRelay() {
+        Fixture().use { f ->
+            f.server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val drained = CompletableFuture<Unit>()
+            f.base.dispatcher.idleCallback = Runnable { drained.complete(Unit) }
+            val connection = f.connection()
+            connection.connect()
+            assertNotNull(f.server.takeRequest(3, TimeUnit.SECONDS))
+            connection.close()
+            // Wait for OkHttp to deliver its cancellation callback, not just for close() to return.
+            drained.get(3, TimeUnit.SECONDS)
+            assertEquals(0, f.capabilities.strikesFor(connection.url))
+            assertEquals(RelayState.DISCONNECTED, connection.state.value)
+
+            f.server.enqueue(MockResponse().setResponseCode(503))
+            val replacement = f.connection()
+            replacement.connect()
+            runBlocking { withTimeout(3_000) { replacement.state.first { it == RelayState.FAILED } } }
+            assertEquals(1, f.capabilities.strikesFor(connection.url))
+        }
+    }
+
+    @Test fun losingEstablishedDirectSocketStillCounts() = runBlocking<Unit> {
+        Fixture().use { f ->
+            f.server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {}))
+            lateinit var transport: WebSocket
+            val sockets = WebSocket.Factory { request, listener ->
+                f.relaySockets.newWebSocket(request, listener).also { transport = it }
+            }
+            val url = f.server.url("/").newBuilder().host("127.0.0.1").build().toString()
+            val connection = RelayConnection(url, sockets, f.capabilities)
+            connection.connect()
+            connection.awaitConnected()
+            transport.cancel() // Underlying socket lost without an app close.
+            withTimeout(3_000) { connection.state.first { it == RelayState.FAILED } }
+            assertEquals(1, f.capabilities.strikesFor(connection.url))
+        }
+    }
+
     @Test fun `native deadline isolates silent healthy and queued sockets`() = runBlocking<Unit> {
         // Independent servers/clients run concurrently to exercise the shipping
         // deadline without paying three consecutive wall-clock waits in the gate.
