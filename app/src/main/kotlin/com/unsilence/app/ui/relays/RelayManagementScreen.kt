@@ -50,7 +50,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
@@ -121,7 +120,6 @@ import kotlinx.coroutines.launch
 
 private enum class RelayCategory(val label: String, val icon: ImageVector, val description: String) {
     Mine("My relays", Icons.Filled.Dns, "where your notes are published & read"),
-    Private("Private relays", Icons.Filled.Lock, "On this phone or a mesh VPN · Direct only"),
     Index("Index", Icons.Filled.PersonSearch, "where unSilence looks up profiles & follow lists"),
     Search("Search", Icons.Filled.Search, "relays used for full-text search"),
     Sets("Sets", Icons.Filled.Layers, "your saved relay groupings"),
@@ -135,7 +133,7 @@ private enum class RelayCategory(val label: String, val icon: ImageVector, val d
 @Composable
 private fun RelayCategoryRail(
     selectedIndex: Int,
-    count: Int?,
+    count: Int,
     onSelect: (Int) -> Unit,
 ) {
     Column {
@@ -191,7 +189,7 @@ private fun RelayCategoryRail(
                 lineHeight = 16.appSp,
                 modifier = Modifier.weight(1f),
             )
-            if (count != null) Text(
+            Text(
                 text = count.toString(),
                 color = Text3,
                 fontSize = 10.appSp,
@@ -273,15 +271,11 @@ fun RelayManagementScreen(
                 RelayCategory.Search -> searchRelays
                 RelayCategory.Favorites -> favoriteRelays.filter { it.setRef == null }.mapNotNull { it.url }
                 RelayCategory.Blocked -> blockedRelays
-                RelayCategory.Private, RelayCategory.Sets -> emptyList()
+                RelayCategory.Sets -> emptyList()
             }
             RelayCategoryRail(
                 selectedIndex = pagerState.currentPage,
-                count = when (category) {
-                    RelayCategory.Sets -> relaySets.size
-                    RelayCategory.Private -> null
-                    else -> activeRelayUrls.size
-                },
+                count = if (category == RelayCategory.Sets) relaySets.size else activeRelayUrls.size,
                 onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
             )
 
@@ -306,7 +300,7 @@ fun RelayManagementScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             ) { page ->
                 when (RelayCategory.entries[page]) {
-                    RelayCategory.Mine -> LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    RelayCategory.Mine -> MyRelaysPage(onOpenPrivateRoom) {
                         item {
                             AddRelayInput(placeholder = "wss://relay.example.com") { url ->
                                 viewModel.addReadWriteRelay(url)
@@ -323,10 +317,7 @@ fun RelayManagementScreen(
                                 onOpenDetail   = { onOpenDetail(relay.url) },
                             )
                         }
-                        item { Spacer(Modifier.height(Spacing.xl)) }
                     }
-
-                    RelayCategory.Private -> PrivateRelaysTab(onOpenPrivateRoom)
 
                     RelayCategory.Index -> LazyColumn(modifier = Modifier.fillMaxSize()) {
                         item {

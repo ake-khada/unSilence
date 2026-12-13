@@ -17,8 +17,8 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
-// Opened only from Private relays. Neither public draft recovery nor relay-list
-// publication can enumerate these addresses, drafts or reply targets.
+// Only private room controls read this store, including the shortcuts in the feed menu.
+// The public relay list and draft recovery never enumerate these addresses or drafts.
 private val Context.privateRelayData by preferencesDataStore("private_relays")
 
 @Serializable

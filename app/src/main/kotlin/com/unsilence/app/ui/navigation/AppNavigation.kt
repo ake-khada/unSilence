@@ -35,6 +35,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -161,6 +163,7 @@ import com.unsilence.app.ui.relays.RelaySetEditorScreen
 import com.unsilence.app.ui.relays.RelayDetailScreen
 import com.unsilence.app.ui.relays.RelayDiscoveryScreen
 import com.unsilence.app.ui.relays.PrivateRoomScreen
+import com.unsilence.app.ui.relays.PrivateRelayShortcuts
 import com.unsilence.app.ui.relays.RelayManagementScreen
 import com.unsilence.app.ui.relays.RelayManagementViewModel
 import com.unsilence.app.ui.search.SearchScreen
@@ -904,6 +907,10 @@ internal fun AppNavigation(
                     onRemoveFavorite = { url -> relayManagementVm.removeFavoriteRelay(url) },
                     onNewRelaySet   = { showFeedSheet = false; navigator.push(AppDestination.CreateRelaySet) },
                     onRelaySettings = { showFeedSheet = false; navigator.push(AppDestination.RelaySettings) },
+                    onOpenPrivateRoom = { url ->
+                        showFeedSheet = false
+                        navigator.push(AppDestination.PrivateRoom(url))
+                    },
                     onDeleteSet     = { dTag ->
                         relayManagementVm.deleteRelaySet(dTag)
                         if (feedType is FeedType.RelaySet && (feedType as FeedType.RelaySet).dTag == dTag) {
@@ -1156,6 +1163,7 @@ private fun FeedSelectorSheet(
     onRemoveFavorite: (String) -> Unit,
     onNewRelaySet: () -> Unit,
     onRelaySettings: () -> Unit,
+    onOpenPrivateRoom: (String) -> Unit,
     onDeleteSet: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1225,7 +1233,7 @@ private fun FeedSelectorSheet(
             )
         },
     ) {
-        Column(modifier = Modifier.padding(bottom = 28.dp)) {
+        Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
             // ── Core feeds ──
             SectionLabel("Feeds")
             SheetItem("Following", FeedType.Following)
@@ -1307,6 +1315,8 @@ private fun FeedSelectorSheet(
                 Spacer(Modifier.width(14.dp))
                 Text("Manage relays", color = com.unsilence.app.ui.theme.TextSecondary, style = AppTextStyles.body)
             }
+
+            PrivateRelayShortcuts(onOpenPrivateRoom) { SectionLabel("Private relays") }
         }
     }
 
