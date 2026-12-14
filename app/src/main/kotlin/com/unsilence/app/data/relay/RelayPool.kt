@@ -4,6 +4,7 @@ import android.util.Log
 import com.unsilence.app.data.blossom.FeedAvatarFailures
 import com.unsilence.app.data.network.transport.TOR_EPHEMERAL_HANDSHAKE_MS
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineStart
@@ -2005,6 +2006,14 @@ class RelayPool @Inject constructor(
         }
     }
 
+    private suspend fun retryInboxOpen(lastOpen: AtomicLong): Boolean {
+        val previous = lastOpen.get()
+        val remaining = MIN_EPHEMERAL_GAP_NS - (System.nanoTime() - previous)
+        if (remaining > 0) delay(remaining.nanoseconds)
+        val now = System.nanoTime()
+        return now - previous >= MIN_EPHEMERAL_GAP_NS && lastOpen.compareAndSet(previous, now)
+    }
+
     /**
      * Open an ephemeral WebSocket, send REQs, collect events until all sub-IDs
      * receive EOSE or timeout, then close. Never touches [connections],
@@ -2035,16 +2044,15 @@ class RelayPool @Inject constructor(
         if (eligibleReqs.isEmpty()) return
         // Rate limit: min 50ms gap per URL
         val lastOpen = ephemeralLastOpenNanos.computeIfAbsent(url) { AtomicLong(0) }
-        val now = System.nanoTime()
         val prev = lastOpen.get()
-        if (now - prev < MIN_EPHEMERAL_GAP_NS) {
-            Log.d(TAG, "Ephemeral rate-limited: $url")
-            subIds.forEach { recordOneShotRelayCoverage(it, url, OneShotOutcome.SKIPPED) }
-            return
-        }
-        if (!lastOpen.compareAndSet(prev, now)) {
-            subIds.forEach { recordOneShotRelayCoverage(it, url, OneShotOutcome.SKIPPED) }
-            return // CAS race — another caller won
+        val now = System.nanoTime()
+        if (now - prev < MIN_EPHEMERAL_GAP_NS || !lastOpen.compareAndSet(prev, now)) {
+            // Separate sender and recipient lookups may share a cold indexer. Wait for the
+            // remaining gap once, without holding a socket permit or joining their filters.
+            if (subIds.singleOrNull()?.startsWith(INBOX_SUB_PREFIX) != true || !retryInboxOpen(lastOpen)) {
+                subIds.forEach { recordOneShotRelayCoverage(it, url, OneShotOutcome.SKIPPED) }
+                return
+            }
         }
 
         ephemeralSemaphore.acquire()

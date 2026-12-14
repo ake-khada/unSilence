@@ -48,6 +48,12 @@ class ThreadReplyDeliveryTest {
         assertNull(ReplyPlan(audience, theirs, mine).problem)
     }
 
+    @Test fun anInterruptedInboxCheckOffersRetryBeforeSigning() {
+        assertEquals("Couldn’t check this person’s private inbox. Try again.", ReplyPlan(audience, null, mine).problem)
+        assertEquals("Couldn’t check your private inbox. Try again.", ReplyPlan(audience, theirs, null).problem)
+        assertEquals("Couldn’t find your private inbox.", ReplyPlan(audience, theirs, emptyList()).problem)
+    }
+
     @Test fun sessionChangeStopsDeliveryAndLateAcceptanceCannotComplete() = runTest {
         var active = false
         assertFalse(sendConfirmedReply(copies, { active }) { _, _ -> error("stale") })

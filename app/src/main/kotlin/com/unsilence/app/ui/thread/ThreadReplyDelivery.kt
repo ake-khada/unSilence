@@ -14,14 +14,18 @@ import kotlinx.coroutines.withContext
 
 internal class ReplyPlan(
     val audience: ReplyAudience,
-    val recipientInbox: List<String>,
-    val senderInbox: List<String>,
+    recipientInbox: List<String>?,
+    senderInbox: List<String>?,
 ) {
-    val problem: String? get() = when {
+    val problem: String? = when {
+        recipientInbox == null -> "Couldn’t check this person’s private inbox. Try again."
         recipientInbox.isEmpty() -> "Couldn’t find this person’s private inbox."
+        senderInbox == null -> "Couldn’t check your private inbox. Try again."
         senderInbox.isEmpty() -> "Couldn’t find your private inbox."
         else -> null
     }
+    val recipientInbox = recipientInbox.orEmpty()
+    val senderInbox = senderInbox.orEmpty()
 }
 
 internal suspend fun sendConfirmedReply(

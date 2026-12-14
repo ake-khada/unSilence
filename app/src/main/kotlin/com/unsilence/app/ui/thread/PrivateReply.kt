@@ -122,7 +122,7 @@ internal fun PrivateReplyEditor(
             reviewing -> ConfirmActions(onCancel = onEdit, onConfirm = onConfirm)
             else -> ComposerActions {
                 Spacer(Modifier.weight(1f))
-                ComposerButton("Post", text.isNotBlank()) { keyboard?.hide(); onReview() }
+                ComposerButton(if (error == null) "Post" else "Retry", text.isNotBlank()) { keyboard?.hide(); onReview() }
             }
         }
     }

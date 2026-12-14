@@ -68,6 +68,21 @@ class PrivateReplyDeviceTest {
         ui.runOnIdle { assertTrue(opened && dismissed) }
     }
 
+    @Test fun failedInboxCheckCanOnlyRetryTheLookup() {
+        var checks = 0
+        ui.setContent {
+            UnsilenceTheme {
+                PrivateReplyEditor(other, null, message, false, false, false,
+                    "Couldn’t check your private inbox. Try again.",
+                    {}, { checks++ }, { fail() }, { fail("Unexpected send") }, { fail() })
+            }
+        }
+        ui.onNodeWithText("Retry").performClick()
+        ui.onNode(hasSetTextAction()).assertTextContains(message)
+        ui.onNodeWithText("Confirm").assertDoesNotExist()
+        ui.runOnIdle { assertEquals(1, checks) }
+    }
+
     @Test fun confirmationOnlyNamesRecipientCancelKeepsBodyRetryCannotEdit() {
         var text by mutableStateOf("")
         var review by mutableStateOf(false)

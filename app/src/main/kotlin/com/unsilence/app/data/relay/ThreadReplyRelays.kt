@@ -74,12 +74,13 @@ internal class ThreadReplyRelays @Inject constructor(
     private val store: MemoryEventStore,
     private val preferences: RelayPreferencesStore,
 ) {
-    internal suspend fun discover(author: String, active: () -> Boolean): List<String> {
+    /** Null means the lookup was inconclusive. Only a completed search can report no usable inbox. */
+    internal suspend fun discover(author: String, active: () -> Boolean): List<String>? {
         val blocked = pool.getBlockedUrls()
         fun sources(urls: List<String>) = urls.mapNotNull(::normalizeRelayUrl).distinct()
             .filterNot(blocked::contains).take(2)
         val targets = (sources(preferences.indexerRelayUrlsSnapshot()) + sources(store.writeRelaysFor(author))).distinct()
-        if (targets.isEmpty() || !active()) return emptyList()
+        if (targets.isEmpty() || !active()) return null
         val id = INBOX_SUB_PREFIX + UUID.randomUUID()
         val request = threadRequest(id, NostrFilter(kinds = listOf(10050), authors = listOf(author), limit = 1))
         val list = InboxList(author)
@@ -90,9 +91,11 @@ internal class ThreadReplyRelays @Inject constructor(
         }
         processor.registerTap(tap)
         return try {
-            pool.fetchOneShotOutcomes(id, targets, request, 5_000, includeActiveFeedRelay = true)
-            if (!active()) emptyList()
-            else list.addresses(pool.getBlockedUrls())
+            val outcomes = pool.fetchOneShotOutcomes(id, targets, request, 5_000, includeActiveFeedRelay = true)
+            if (!active()) return null
+            list.addresses(pool.getBlockedUrls()).takeIf { addresses ->
+                addresses.isNotEmpty() || targets.all { outcomes[it] == OneShotOutcome.EOSE }
+            }
         } finally {
             processor.unregisterTap(tap)
         }
@@ -133,7 +136,7 @@ internal class ThreadReplyRelays @Inject constructor(
         active: () -> Boolean,
     ): InboxPage? {
         val urls = discover(signer.pubKey, active)
-        if (urls.isEmpty() || !active()) return null
+        if (urls.isNullOrEmpty() || !active()) return null
         val budget = InboxBudget()
         var completed = 0
         withTimeoutOrNull(15_000) {
