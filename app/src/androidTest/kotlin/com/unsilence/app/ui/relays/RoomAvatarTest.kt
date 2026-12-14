@@ -24,7 +24,9 @@ import com.unsilence.app.data.network.transport.RoomMedia
 import com.unsilence.app.data.network.transport.TransportClients
 import com.unsilence.app.data.network.transport.roomMediaCalls
 import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.theme.UnsilenceTheme
+import com.unsilence.app.ui.thread.CachedReplyAvatar
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -70,7 +72,11 @@ class RoomAvatarTest {
         it[it.width / 2, it.height / 2]
     }
 
-    @Test fun ownCachedPhotoAppearsWithoutARequest() = withLoader { loader ->
+    @Test fun ownCachedPhotoAppearsWithoutARequest() = cachedPhoto(false)
+
+    @Test fun privateReplyUsesCachedPhotoOrIdenticonWithoutARequest() = cachedPhoto(true)
+
+    private fun cachedPhoto(privateReply: Boolean) = withLoader { loader ->
         val url = "https://photos.example/${"12".repeat(32)}.png"
         val ownerPhoto = checkNotNull(RoomMedia.parse(url, null))
         val disk = checkNotNull(loader.diskCache)
@@ -84,10 +90,18 @@ class RoomAvatarTest {
         editor.commit()
         try {
             val photos = RoomPhotos()
-            ui.setContent { UnsilenceTheme {
-                RoomAvatar(author, ownerPhoto, photos, Modifier.size(44.dp).testTag("mine"))
-            } }
+            ui.setContent {
+                UnsilenceTheme {
+                    val avatar = Modifier.size(44.dp)
+                    if (privateReply) Column {
+                        CachedReplyAvatar(author, url, avatar.testTag("mine"))
+                        CachedReplyAvatar(author, "https://photos.example/uncached.png", avatar.testTag("missing"))
+                        IdentIcon(author, avatar.testTag("fallback"))
+                    } else RoomAvatar(author, ownerPhoto, photos, avatar.testTag("mine"))
+                }
+            }
             ui.waitUntil(5_000) { center("mine").green > 0.95f }
+            if (privateReply) ui.waitUntil(5_000) { center("missing") == center("fallback") }
             assertTrue(requests.isEmpty())
         } finally {
             disk.remove(url)

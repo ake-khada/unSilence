@@ -185,6 +185,10 @@ class ThreadViewModel @Inject constructor(
     internal val privateReplies get() = replyDelivery.get()
     internal val reader = PrivateReplyReader(viewModelScope)
 
+    // Keep private authors out of the public card cache. Only visible rows collect local changes.
+    internal fun privateProfileFlow(pubkey: String) =
+        CardDataFlow(memoryEventStore.userEntityFlow(pubkey)) { memoryEventStore.getUserEntity(pubkey) }
+
     internal fun loadPrivateReplies(focusedId: String): String? {
         val account = pubkeyHex ?: return LOCAL_SIGNER_REQUIRED
         if (!privateReplies.local(account)) return LOCAL_SIGNER_REQUIRED

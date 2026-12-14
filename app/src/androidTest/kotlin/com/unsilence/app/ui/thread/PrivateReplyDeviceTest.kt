@@ -7,19 +7,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unsilence.app.data.memory.SensitiveContentMode
+import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.WotLookup
+import com.unsilence.app.data.network.Nip05VerificationController
 import com.unsilence.app.data.relay.InboxPage
 import com.unsilence.app.data.relay.InboxThread
 import com.unsilence.app.data.relay.ThreadRumor
 import com.unsilence.app.data.relay.WotScoreFilter
+import com.unsilence.app.ui.common.LocalNip05VerificationController
+import com.unsilence.app.ui.common.NoOpNip05VerificationController
 import com.unsilence.app.ui.common.SecureWindow
 import com.unsilence.app.ui.feed.PostActionsBottomSheet
+import com.unsilence.app.ui.shared.CardDataFlow
 import com.unsilence.app.ui.theme.UnsilenceTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -160,6 +167,41 @@ class PrivateReplyDeviceTest {
         ui.onNodeWithText("Retry").performClick()
         ui.onNodeWithText(second).assertIsOff()
         ui.runOnIdle { assertEquals(listOf(setOf(second), emptySet(), setOf(second)), attempts) }
+    }
+
+    @Test fun profileArrivingAfterLoadUpdatesThePrivateSender() {
+        val profile = MutableStateFlow<UserEntity?>(null)
+        val note = ThreadRumor("private", other, 50L, 1, listOf(listOf("e", "root")), message)
+        val rows = InboxPage(listOf(note), true).forThread("root", emptyList(), "me", null, emptySet()) { WotLookup.Pending }
+        val verifier = object : Nip05VerificationController by NoOpNip05VerificationController {
+            override fun requestIfEligible(pubkey: String, nip05: String) = fail("Private sender verification")
+        }
+        var showing by mutableStateOf(true)
+        ui.setContent {
+            UnsilenceTheme {
+                CompositionLocalProvider(LocalNip05VerificationController provides verifier) {
+                    if (showing) Column(Modifier.widthIn(max = 320.dp)) {
+                        rows.Below("root", 0, WotScoreFilter(), SensitiveContentMode.BLUR) { key ->
+                            assertEquals(other, key)
+                            CardDataFlow(profile) { profile.value }
+                        }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithText("ababab…abab").assertIsDisplayed()
+        ui.runOnIdle { profile.value = UserEntity(other, name = "mira", displayName = "Mira Chen", nip05 = "mira@example.org") }
+        ui.waitUntil(5_000) { ui.onAllNodesWithText("Mira Chen").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Mira Chen").assertIsDisplayed().assertHasNoClickAction()
+        ui.onNodeWithText("ababab…abab").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Private reply").assertIsDisplayed()
+        ui.onNodeWithText(message).assertIsDisplayed().assertHasNoClickAction()
+        ui.onNodeWithContentDescription("Actions unavailable for private replies")
+            .assertIsDisplayed().assertIsNotEnabled().assertHasNoClickAction()
+        ui.onAllNodes(hasClickAction() or SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).assertCountEquals(0)
+        ui.runOnIdle { showing = false }
+        ui.waitUntil(5_000) { profile.subscriptionCount.value == 0 }
+        ui.onNodeWithText("Mira Chen").assertDoesNotExist()
     }
 
     @Test fun loadRequiresConfirmationHidesOnDisposeAndNeverCreatesPublicActions() {

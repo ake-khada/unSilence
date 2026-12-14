@@ -58,11 +58,12 @@ internal class RoomPhotos {
 internal fun RoomAvatar(
     pubkey: String,
     photo: RoomMedia,
-    photos: RoomPhotos,
+    photos: RoomPhotos?,
     modifier: Modifier,
     onMiss: (() -> Unit)? = null,
 ) {
-    val bytes = photos[photo]
+    // A caller without a room photo session can only read an already cached avatar.
+    val bytes = photos?.get(photo)
     val base = rememberAvatarImageRequest(photo.url.toString(), Sizing.avatar, pubkey)
     val request = remember(base, bytes) {
         if (bytes == null) base.cachedRoomPhoto()

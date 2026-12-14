@@ -349,9 +349,8 @@ fun ThreadScreen(
                                 }
                                 FeedDivider()
                                 if (!hiddenByWot(note)) {
-                                    viewModel.reader.replies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode) {
-                                        viewModel.privateReplies.recipientProfile(it)
-                                    }
+                                    viewModel.reader.replies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode,
+                                        feedWotDisplayMode, viewModel::privateProfileFlow)
                                 }
                                 InlineReplyDrafts(replyDrafts[note.id], actionsViewModel.currentPubkey,
                                     viewModel::profileFlow, "root", 1, onResumeDraft)
@@ -430,9 +429,8 @@ fun ThreadScreen(
                                 if (threadItem is ReplyListItem.Reply && !threadItem.depthRow.muted) {
                                     val id = threadItem.depthRow.row.id
                                     if (!hiddenByWot(threadItem.depthRow.row)) {
-                                        viewModel.reader.replies?.Below(id, depth, scoreFilter.policy, sensitiveMode) {
-                                            viewModel.privateReplies.recipientProfile(it)
-                                        }
+                                        viewModel.reader.replies?.Below(id, depth, scoreFilter.policy, sensitiveMode,
+                                            feedWotDisplayMode, viewModel::privateProfileFlow)
                                     }
                                     InlineReplyDrafts(replyDrafts[id], actionsViewModel.currentPubkey,
                                         viewModel::profileFlow, id, depth + 1, onResumeDraft)

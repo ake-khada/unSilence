@@ -2,20 +2,30 @@ package com.unsilence.app.ui.thread
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.memory.UserEntity
+import com.unsilence.app.data.network.transport.RoomMedia
+import com.unsilence.app.data.relay.FeedWotDisplayMode
 import com.unsilence.app.data.relay.WotScoreFilter
 import com.unsilence.app.ui.common.IdentIcon
+import com.unsilence.app.ui.common.LocalNip05VerificationController
 import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.ui.common.NoOpNip05VerificationController
 import com.unsilence.app.ui.common.SecureWindow
 import com.unsilence.app.ui.drafts.DraftAuthorHeader
-import com.unsilence.app.ui.feed.relativeTime
+import com.unsilence.app.ui.feed.ActionTint
+import com.unsilence.app.ui.relays.RoomAvatar
 import com.unsilence.app.ui.shared.*
 import com.unsilence.app.ui.theme.*
 
@@ -70,7 +80,8 @@ internal fun PrivateReplies.Below(
     depth: Int,
     policy: WotScoreFilter?,
     sensitiveMode: SensitiveContentMode,
-    profile: (String) -> UserEntity?,
+    scoreMode: FeedWotDisplayMode = FeedWotDisplayMode.NUMBERS,
+    profile: (String) -> CardDataFlow<UserEntity?>?,
 ) {
     val replies = children[parent] ?: return
     var expanded by remember(this, parent) { mutableStateOf(emptySet<String>()) }
@@ -96,16 +107,26 @@ internal fun PrivateReplies.Below(
                             filter.hides(row) -> WotHiddenReply(row, filter)
                             visibility == SensitiveContentVisibility.REVEALABLE ->
                                 TextButton(onClick = { viewed = true }) { Text("Sensitive content · Show text", color = BrandDeep) }
-                            else -> Column(Modifier.padding(horizontal = AppType.card.side, vertical = AppType.card.gap)) {
-                                DraftAuthorHeader(
-                                    row.pubkey, remember(row.pubkey) { profile(row.pubkey) }, false,
-                                    avatar = { IdentIcon(row.pubkey, it) },
-                                ) {
-                                    Icon(Icons.Filled.Lock, "Private reply", tint = BrandDeep, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(Spacing.small))
-                                    Text(relativeTime(row.createdAt), style = AppTextStyles.footnote, color = TextSecondary)
+                            else -> {
+                                val sender = remember(this@Below, row.pubkey) { profile(row.pubkey) }
+                                    ?.collectCardDataAsState()?.value
+                                CompositionLocalProvider(LocalNip05VerificationController provides NoOpNip05VerificationController) {
+                                    DraftAuthorHeader(
+                                        row.pubkey, sender, false,
+                                        modifier = Modifier.padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
+                                        avatar = { CachedReplyAvatar(row.pubkey, sender?.picture, it) },
+                                    ) {
+                                        Spacer(Modifier.width(AppType.card.inlineGap))
+                                        Icon(Icons.Filled.Lock, "Private reply", tint = BrandDeep, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(AppType.card.inlineGap))
+                                        WotFeedMetaTimestamp(scores[row.pubkey], scoreMode, row.createdAt,
+                                            timestampFontSize = AppType.footnote)
+                                    }
                                 }
-                                Text(row.content, color = TextPrimary, style = AppTextStyles.bodyLarge)
+                                Text(row.content, color = TextPrimary, style = AppTextStyles.bodyLarge,
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = AppType.card.side)
+                                        .padding(bottom = AppType.card.gap))
+                                DisabledReplyActions()
                             }
                         }
                         FeedDivider()
@@ -113,5 +134,34 @@ internal fun PrivateReplies.Below(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun CachedReplyAvatar(pubkey: String, picture: String?, modifier: Modifier) {
+    val photo = remember(picture) {
+        picture?.let { RoomMedia.parse(it, "image/*") }?.takeUnless { it.video }
+    }
+    if (photo == null) IdentIcon(pubkey, modifier)
+    else RoomAvatar(pubkey, photo, photos = null, modifier = modifier)
+}
+
+/** Match the public action slots without giving a private rumor ID to any public action. */
+@Composable
+private fun DisabledReplyActions() {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = AppType.card.gap).height(48.dp).semantics {
+            disabled()
+            contentDescription = "Actions unavailable for private replies"
+        },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val slot = Modifier.weight(1f).size(Sizing.actionIcon)
+        val tint = ActionTint.copy(alpha = 0.38f)
+        Icon(Icons.Outlined.ChatBubbleOutline, null, slot, tint)
+        Icon(Icons.Filled.Repeat, null, slot, tint)
+        Icon(Icons.Filled.FavoriteBorder, null, slot, tint)
+        Icon(Icons.Filled.ElectricBolt, null, slot, tint)
+        Icon(Icons.Filled.ExpandMore, null, slot, tint)
     }
 }
