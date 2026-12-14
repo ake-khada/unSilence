@@ -8,6 +8,7 @@ import android.os.Bundle;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.UUID;
 
 /** Runs in the test APK's own process, which has only platform dependencies. */
@@ -21,19 +22,55 @@ public final class DraftGrantFixtureActivity extends Activity {
             if (getIntent().getBooleanExtra("remove", false)) {
                 result.putExtra("removed", file.delete());
             } else {
-                try (FileOutputStream output = new FileOutputStream(file)) {
-                    Bitmap bitmap = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
-                    bitmap.recycle();
+                String type = getIntent().getStringExtra("type");
+                try {
+                    writeMedia(file, type);
                 } catch (IOException error) {
                     throw new IllegalStateException(error);
                 }
-                result.setData(new Uri.Builder().scheme("content")
-                    .authority(getPackageName() + ".draft-fixture").appendPath(name).build());
-                result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                Uri.Builder uri = new Uri.Builder().scheme("content")
+                    .authority(getPackageName() + ".draft-fixture").appendPath(name);
+                if (type != null) uri.appendQueryParameter("type", type);
+                result.setData(uri.build());
+                result.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (!getIntent().getBooleanExtra("temporary", false)) {
+                    result.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                }
             }
             setResult(RESULT_OK, result);
         }
         finish();
+    }
+
+    private void writeMedia(File file, String type) throws IOException {
+        boolean jpeg = "image/jpeg".equals(type);
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            if ("video/mp4".equals(type)) {
+                try (InputStream input = getAssets().open("thumbnail-4k.mp4")) {
+                    byte[] buffer = new byte[8192];
+                    for (int n; (n = input.read(buffer)) != -1;) output.write(buffer, 0, n);
+                }
+                return;
+            }
+            if ("invalid".equals(type)) {
+                output.write(1);
+                return;
+            }
+            Bitmap bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+            bitmap.compress(jpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG, 100, output);
+            bitmap.recycle();
+            if ("oversize".equals(type)) {
+                output.getChannel().position(30L * 1024 * 1024);
+                output.write(1);
+            }
+        }
+        if (jpeg) {
+            android.media.ExifInterface exif = new android.media.ExifInterface(file.getPath());
+            exif.setAttribute("GPSLatitude", "1/1,2/1,3/1");
+            exif.setAttribute("GPSLatitudeRef", "N");
+            exif.setAttribute("GPSLongitude", "4/1,5/1,6/1");
+            exif.setAttribute("GPSLongitudeRef", "E");
+            exif.saveAttributes();
+        }
     }
 }

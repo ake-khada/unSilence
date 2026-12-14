@@ -81,6 +81,7 @@ internal fun captureComposeEditor(
     poll: PollDraft,
     isSensitive: Boolean,
     selectedEmojiUrls: Map<String, String>,
+    sharedMediaId: String? = null,
 ): SavedComposeEditor = SavedComposeEditor(
     blocks = blocks.map { block ->
         when (block) {
@@ -90,7 +91,15 @@ internal fun captureComposeEditor(
             )
             is ComposeBlock.Attachment -> SavedComposeBlock(
                 id = block.id,
-                attachment = block.state.toSavedAttachment(),
+                attachment = block.state.toSavedAttachment().let { saved ->
+                    // A temporary SEND grant may be gone after process death. Preserve edits
+                    // without restoring a dead URI or silently making a caption publishable.
+                    when {
+                        block.id != sharedMediaId -> saved
+                        saved.blob != null -> saved.copy(uri = saved.blob.url)
+                        else -> saved.copy(uri = "", status = SavedAttachmentStatus.FAILED, failureMessage = MEDIA_UNAVAILABLE)
+                    }
+                },
             )
         }
     },
@@ -200,6 +209,7 @@ private fun SavedComposeAttachment.toAttachmentState(id: String): AttachmentStat
             originalBytes = originalBytes,
             quality = parsedQuality,
             message = failureMessage ?: "Upload failed",
+            needsReselection = uri.isEmpty(),
         )
     }
 }

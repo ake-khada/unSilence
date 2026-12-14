@@ -306,7 +306,7 @@ class ImageCompressor @Inject constructor(
     }
 }
 
-private class SizeLimitedInputStream(
+internal class SizeLimitedInputStream(
     input: InputStream,
     private val byteLimit: Long,
 ) : FilterInputStream(input) {

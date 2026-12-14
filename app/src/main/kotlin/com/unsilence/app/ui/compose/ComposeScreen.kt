@@ -1,6 +1,7 @@
 package com.unsilence.app.ui.compose
 
 import com.unsilence.app.ui.theme.AppColors
+import com.unsilence.app.ui.navigation.SharedMedia
 import com.unsilence.app.ui.theme.TextPrimary
 import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
@@ -126,7 +127,7 @@ internal fun composerBackAction(
 }
 
 @Composable
-fun ComposeScreen(
+internal fun ComposeScreen(
     onDismiss: () -> Unit,
     navigationOwnsBack: Boolean = false,
     replyToEventId: String? = null,
@@ -141,6 +142,7 @@ fun ComposeScreen(
     ),
     draftOrigin: String? = null,
     sharedText: String? = null,
+    sharedMedia: SharedMedia? = null,
     highlightId: String? = null,
 ) {
     val pubkeyHex      = viewModel.pubkeyHex
@@ -305,7 +307,7 @@ fun ComposeScreen(
     LaunchedEffect(composeSessionKey) {
         val beginsNewSession = viewModel.beginComposeSession(composeSessionKey)
         if (beginsNewSession) {
-            viewModel.reset(sharedText)
+            viewModel.reset(sharedText, sharedMedia)
         }
         // Reference models are cheap to rebind and are not stored in saved state.
         if (effectiveReplyToEventId != null) viewModel.loadReplyTo(effectiveReplyToEventId)

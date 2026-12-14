@@ -46,10 +46,12 @@ internal fun ComposeBlock.toDraftBlock(): DraftBlock = when (this) {
     }
 }
 
+internal const val MEDIA_UNAVAILABLE = "File unavailable. Remove it and choose it again."
+
 internal fun DraftBlock.LocalMedia.restoreMedia(hasAccess: Boolean): AttachmentState {
     val source = uri.toUri()
     val selected = AttachmentQuality.entries.find { it.name == quality } ?: AttachmentQuality.ORIGINAL
-    val message = if (hasAccess) failure else "File unavailable. Remove it and choose it again."
+    val message = if (hasAccess) failure else MEDIA_UNAVAILABLE
     return if (message == null) AttachmentState.Idle(source, id, displayName, originalBytes, selected)
     else AttachmentState.Failed(source, id, displayName, originalBytes, selected, message)
 }

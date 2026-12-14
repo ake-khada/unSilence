@@ -16,6 +16,8 @@ class TransportOwnershipTest {
         val implicitPlayerNetwork = Regex("""\bDefaultMediaSourceFactory\s*\(\s*(?:context|\w+Context)\b""", RegexOption.IGNORE_CASE)
         val imageLoader = Regex("""\bImageLoader(?:\.Builder)?\s*\(""")
         val localMedia = mapOf(
+            // The granted content is already open. Only the AssetFileDescriptor overload is local here.
+            "ui/navigation/SharedMedia.kt" to setOf("extractor.setDataSource(asset)"),
             "ui/feed/VideoThumbnailCache.kt" to setOf(
                 "retriever.setDataSource(context, input.raw.toUri())",
                 "retriever.setDataSource(input.raw)",

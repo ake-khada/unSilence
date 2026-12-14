@@ -46,6 +46,26 @@ class DeepLinkNavigationTest {
         }
     }
 
+    @Test fun mediaShareCannotDisplaceAPrivateReplyRoomOrDraft() {
+        beginLookup()
+        val source = SharedMedia(android.net.Uri.parse("content://fixture/photo"), "image/png")
+        for (destination in listOf(
+            AppDestination.PrivateReply("a".repeat(64)), AppDestination.PrivateRoom("local"),
+            AppDestination.Compose(), AppDestination.ResumeDraft("draft"),
+        )) {
+            ui.runOnIdle {
+                navigator.push(destination)
+                router.submit(SharedItem(text = "Caption", media = source))
+            }
+            ui.runOnIdle {
+                assertNull(router.pendingTarget.value)
+                assertEquals(destination, (navigator.backStack.last() as AppEntry).destination)
+                assertEquals("Finish editing first.", notices.last())
+                navigator.pop()
+            }
+        }
+    }
+
     @Test fun aShareCanOnlyOpenOnceAndKeepsFirstRunSetupOnTop() {
         beginLookup()
         ui.runOnIdle {

@@ -13,6 +13,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.auth.SigningManager
+import com.unsilence.app.ui.navigation.SharedMedia
 import com.unsilence.app.data.blossom.uploadFailureMessage
 import com.unsilence.app.data.blossom.AttachmentQuality
 import com.unsilence.app.data.blossom.BlossomBlob
@@ -202,6 +203,7 @@ sealed interface AttachmentState {
         override val originalBytes: Long,
         override val quality: AttachmentQuality,
         val message: String,
+        val needsReselection: Boolean = false,
     ) : AttachmentState
 }
 
@@ -287,6 +289,7 @@ class ComposeViewModel @Inject constructor(
             cancelPendingSigning()
             cancelAttachmentUploads()
             highlight = null
+            incomingBlocks = null
             savedStateHandle.remove<String>(ACTIVE_SESSION_KEY)
             savedStateHandle.remove<Bundle>(EDITOR_STATE_KEY)
         }
@@ -572,7 +575,7 @@ class ComposeViewModel @Inject constructor(
         savedStateHandle.setSavedStateProvider(EDITOR_STATE_KEY) {
             Bundle().apply {
                 // Do not recover a share that the user never edited.
-                val untouchedShare = incomingBlock != null && _blocks.value.singleOrNull() === incomingBlock &&
+                val untouchedShare = _blocks.value == incomingBlocks &&
                     !_pollDraft.value.enabled && !_isSensitive.value
                 if (composeSessionGate.activeSessionKey != null && !untouchedShare && highlight == null) {
                     editorSelection?.let { (id, range) ->
@@ -586,6 +589,7 @@ class ComposeViewModel @Inject constructor(
                             poll = _pollDraft.value,
                             isSensitive = _isSensitive.value,
                             selectedEmojiUrls = _selectedEmojiUrls.value,
+                            sharedMediaId = (incomingBlocks?.firstOrNull() as? ComposeBlock.Attachment)?.id,
                         ),
                     )?.let { putString(EDITOR_JSON_KEY, it) }
                 }
@@ -819,7 +823,7 @@ class ComposeViewModel @Inject constructor(
                 if (
                     block is ComposeBlock.Attachment &&
                     block.state.id == id &&
-                    block.state is AttachmentState.Failed
+                    block.state is AttachmentState.Failed && !block.state.needsReselection
                 ) {
                     val f = block.state
                     block.copy(
@@ -991,7 +995,8 @@ class ComposeViewModel @Inject constructor(
     }
 
     /** Reset state for reuse — ViewModel is activity-scoped, survives recomposition. */
-    private var incomingBlock: ComposeBlock.Text? = null
+    private var incomingBlocks: List<ComposeBlock>? = null
+    private val incomingBlock get() = incomingBlocks?.singleOrNull() as? ComposeBlock.Text
     internal var highlight by mutableStateOf<HighlightEdit?>(null)
         private set
 
@@ -1027,7 +1032,7 @@ class ComposeViewModel @Inject constructor(
         )
     }
 
-    fun reset(sharedText: String? = null) {
+    internal fun reset(sharedText: String? = null, sharedMedia: SharedMedia? = null) {
         savedStateHandle.set<String?>(SAVED_DRAFT_KEY, null)
         savedStateHandle.remove<String>(STANDALONE_KEY)
         editorSelection = null
@@ -1049,10 +1054,21 @@ class ComposeViewModel @Inject constructor(
         _pendingEmojiInsert.value = null
         _selectedEmojiUrls.value = emptyMap()
         _isSensitive.value = false
-        val first = ComposeBlock.Text(sharedText.orEmpty())
         highlight = null
-        incomingBlock = first.takeIf { sharedText != null }
-        _blocks.value = listOf(first)
+        val text = ComposeBlock.Text(sharedText.orEmpty())
+        val initial = if (sharedMedia == null) listOf(text) else {
+            val extension = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(sharedMedia.mime)
+            val attachment = AttachmentState.Idle(
+                uri = sharedMedia.uri,
+                id = UUID.randomUUID().toString(),
+                displayName = extension?.let { "shared.$it" } ?: "attachment",
+                originalBytes = sharedMedia.size,
+                quality = if (sharedMedia.video) defaultVideoQuality() else defaultImageQuality(),
+            )
+            listOf(ComposeBlock.Attachment(attachment), text)
+        }
+        incomingBlocks = initial.takeIf { sharedText != null || sharedMedia != null }
+        _blocks.value = initial
         _pollDraft.value = PollDraft()
         _savedDraftFingerprint.value = null
     }

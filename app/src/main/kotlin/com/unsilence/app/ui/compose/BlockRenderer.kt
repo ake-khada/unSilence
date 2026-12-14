@@ -182,6 +182,7 @@ fun AttachmentBlock(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val showNotice = LocalShowSnackbar.current
+    val hasSource = state !is AttachmentState.Failed || !state.needsReselection
     var opening by remember(state.id) { mutableStateOf(false) }
     var preview by remember(state.id) { mutableStateOf<AttachmentPreviewSource?>(null) }
     preview?.let { AttachmentPreview(it, onDismiss = { preview = null }) }
@@ -199,7 +200,7 @@ fun AttachmentBlock(
                     .size(60.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MediaScrim.copy(alpha = 0.4f))
-                    .clickable(enabled = !opening, onClickLabel = "Preview attachment") {
+                    .clickable(enabled = hasSource && !opening, onClickLabel = "Preview attachment") {
                         opening = true
                         scope.launch {
                             try {
@@ -212,7 +213,7 @@ fun AttachmentBlock(
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                AsyncImage(
+                if (hasSource) AsyncImage(
                     model = state.uri,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
@@ -243,7 +244,7 @@ fun AttachmentBlock(
                     }
                     else -> {}
                 }
-                Icon(
+                if (hasSource) Icon(
                     imageVector = Icons.Filled.Fullscreen,
                     contentDescription = "Preview ${state.displayName}",
                     tint = OnMedia,
@@ -387,24 +388,26 @@ fun AttachmentBlock(
                             color = Like,
                             style = AppTextStyles.caption,
                         )
-                        Spacer(Modifier.height(4.dp))
-                        QualityPills(
-                            current = state.quality,
-                            enabled = true,
-                            onSelect = onQualityChange,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        TextButton(
-                            onClick = onRetry,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                text = "Retry",
-                                color = BrandDeep,
-                                style = AppTextStyles.footnote,
-                                fontWeight = FontWeight.Medium,
+                        if (hasSource) {
+                            Spacer(Modifier.height(4.dp))
+                            QualityPills(
+                                current = state.quality,
+                                enabled = true,
+                                onSelect = onQualityChange,
                             )
+                            Spacer(Modifier.height(4.dp))
+                            TextButton(
+                                onClick = onRetry,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = "Retry",
+                                    color = BrandDeep,
+                                    style = AppTextStyles.footnote,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
                         }
                     }
                 }

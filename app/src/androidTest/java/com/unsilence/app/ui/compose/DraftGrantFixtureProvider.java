@@ -19,7 +19,12 @@ public final class DraftGrantFixtureProvider extends ContentProvider {
         return new File(getContext().getCacheDir(), UUID.fromString(uri.getLastPathSegment()).toString());
     }
 
-    @Override public String getType(Uri uri) { return "image/png"; }
+    @Override public String getType(Uri uri) {
+        String type = uri.getQueryParameter("type");
+        if ("image/jpeg".equals(type)) return "image/jpeg";
+        if ("video/mp4".equals(type) || "fake-video".equals(type)) return "video/mp4";
+        return "image/png";
+    }
 
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] args, String order) {
         File source = file(uri);

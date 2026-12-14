@@ -11,6 +11,7 @@ import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import android.os.Bundle
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -232,6 +233,7 @@ internal fun DeepLinkNavigation(
 ) {
     val pendingDeepLink by router.pendingTarget.collectAsStateWithLifecycle()
     val pendingDeepLinkFailure by router.pendingFailure.collectAsStateWithLifecycle()
+    val context = LocalContext.current.applicationContext
 
     LaunchedEffect(pendingDeepLinkFailure) {
         if (pendingDeepLinkFailure && router.consumeFailure()) {
@@ -250,9 +252,10 @@ internal fun DeepLinkNavigation(
         val target = when (request) {
             is DeepLinkTarget -> request
             is SharedItem -> request.link ?: run {
-                if (!router.consume(request)) return@LaunchedEffect
-                if (request.text == null) showSnackbar("Couldn’t open share")
-                else navigator.replaceAboveTabs(AppDestination.Compose(share = request))
+                val share = request.checkedForEditor(context)
+                if (protectEditor() || !router.consume(request)) return@LaunchedEffect
+                if (share?.text == null) showSnackbar("Couldn’t open share")
+                else navigator.replaceAboveTabs(AppDestination.Compose(share = share))
                 return@LaunchedEffect
             }
         }
@@ -759,6 +762,7 @@ internal fun AppNavigation(
                     quoteEventId = destination.quoteEventId,
                     articleCommentTarget = destination.articleComment,
                     sharedText = destination.share?.text,
+                    sharedMedia = destination.share?.media,
                     highlightId = destination.highlightId,
                     onDismiss = navigator::pop,
                     actionsViewModel = noteActionsVm,
