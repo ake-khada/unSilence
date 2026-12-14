@@ -2691,7 +2691,7 @@ class MemoryEventStore @Inject constructor(
             ZapReceiptDecision.PendingOwnAuthority -> null
         }
         val outcome = when (decision) {
-            is ZapReceiptDecision.Accepted -> if (requestFailure == null) "accepted" else "anonymous"
+            is ZapReceiptDecision.Accepted -> if (requestFailure == null) "accepted" else "unverified"
             is ZapReceiptDecision.Rejected -> "rejected:${decision.reason}"
             ZapReceiptDecision.PendingOwnAuthority -> "pending"
         }
