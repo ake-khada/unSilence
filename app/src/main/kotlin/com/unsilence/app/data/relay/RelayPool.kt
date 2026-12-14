@@ -1943,6 +1943,7 @@ class RelayPool @Inject constructor(
         req: String,
         timeoutMs: Long,
         includeActiveFeedRelay: Boolean = false,
+        onOutcome: (String, OneShotOutcome) -> Unit = { _, _ -> },
     ): Map<String, OneShotOutcome> = oneShotOutcomes.fetch(
         subId = subId,
         relays = relays,
@@ -1953,6 +1954,7 @@ class RelayPool @Inject constructor(
         },
         cleanup = { cleanupOneShotSub(subId) },
         admissionTimeoutMs = ENGAGEMENT_ADMISSION_TIMEOUT_MS,
+        onOutcome = onOutcome,
     )
 
     /** One bounded page, owned by the caller's Following lifecycle. No new sockets
@@ -3888,13 +3890,15 @@ class RelayPool @Inject constructor(
 
     private val wotDiscovery = WotRelayDiscovery(::wotSignerWriteRelays, ::relayServesWotScores)
 
-    private suspend fun wotSignerWriteRelays(signer: String): List<String> {
+    private suspend fun wotSignerWriteRelays(signer: String): WotWriteRelays {
         val indexers = relayPreferencesStore.get().indexerRelayUrlsSnapshot()
         val targets = (indexers.take(3) + WOT_REGISTRY_LOOKUP_RELAYS).distinct()
-        val signed = readWotProviderEvent(signer, 10002, targets).event
-        return if (signed != null) parseNip65RelayTags(signed.tags)
+        val read = readWotProviderEvent(signer, 10002, targets)
+        val signed = read.event
+        val urls = if (signed != null) parseNip65RelayTags(signed.tags)
             .filter { it.marker != "read" }.map { it.url }
         else memoryEventStore.get().writeRelaysFor(signer)
+        return WotWriteRelays(urls, complete = signed != null || read.eose)
     }
 
     private data class WotProviderRead(val event: NostrEvent?, val eose: Boolean)
@@ -3934,7 +3938,7 @@ class RelayPool @Inject constructor(
             val outcomes = withTimeoutOrNull(5_000L) {
                 fetchOneShotOutcomes(subId, relays, req, 5_000L, includeActiveFeedRelay = true)
             }
-            return WotProviderRead(newest.get(), outcomes?.containsValue(OneShotOutcome.EOSE) == true)
+            return WotProviderRead(newest.get(), relays.all { outcomes?.get(it) == OneShotOutcome.EOSE })
         } finally {
             processor.unregisterTap(tap)
         }
@@ -3948,11 +3952,13 @@ class RelayPool @Inject constructor(
      * regular idle sweep (or background teardown) removes it. Each chunk is marked queried only
      * after its own real EOSE, preserving the MES Pending vs Absent distinction.
      */
-    suspend fun fetchWotAssertions(
+    internal suspend fun fetchWotAssertions(
         providerPubkey: String,
         relayHint: String,
         subjects: Collection<String>,
         prioritySubjects: Collection<String> = emptyList(),
+        refresh: WotRefresh = WotRefresh.Automatic,
+        reportIssue: (WotSyncIssue) -> Unit = {},
     ): Boolean {
         if (socketTransportSuspended.get()) return false
         val provider = normalizeWotPubkey(providerPubkey) ?: return false
@@ -3966,22 +3972,50 @@ class RelayPool @Inject constructor(
         try {
             // At most one rediscovery per batch. A failed route must not confirm an empty page.
             repeat(if (allowDiscovery) 2 else 1) {
-                val url = wotDiscovery.resolve(owner, provider, hint, allowDiscovery, rejected) {
+                val url = wotDiscovery.resolve(owner, provider, hint, allowDiscovery, rejected, refresh) {
                     store.useWotQueryRelay(owner, provider, hint, it, allowDiscovery)
-                } ?: return false
+                } ?: run {
+                    reportIssue(if (relayCapabilitiesStore.usingTor) WotSyncIssue.NoRelayOverTor else WotSyncIssue.NoRelay)
+                    return false
+                }
                 var inventory: Boolean? = null
                 suspend fun hasScores() = inventory ?: (relayServesWotScores(provider, url) == true).also { inventory = it }
+                var skipped = false
+                var matched = false
+                var pending: MutableList<Pair<List<String>, Long>>? = null
+                suspend fun request(subjects: List<String>, page: Int): OneShotOutcome {
+                    val reply = fetchWotChunk(url, provider, subjects, page, owner)
+                    if (reply == null) {
+                        skipped = true
+                        return OneShotOutcome.SKIPPED
+                    }
+                    // A mirror can have unrelated ranks for this signer. Hold only the leading
+                    // empty pages until an exact subject matches, keeping their original times.
+                    val covered = reply.outcome == OneShotOutcome.EOSE && when {
+                        reply.events.isNotEmpty() -> { matched = true; true }
+                        url == hint -> hasScores()
+                        matched -> true
+                        else -> {
+                            if (pending == null) pending = mutableListOf()
+                            pending?.add(subjects to reply.startedAt)
+                            false
+                        }
+                    }
+                    store.insertWotAssertionChunk(provider, reply.events, if (covered) subjects else emptyList(),
+                        reply.startedAt, owner, url)
+                    if (store.ownPubkey != owner || store.wotQueryRelay != url) return OneShotOutcome.CANCELLED
+                    return if (inventory == false) OneShotOutcome.FAILED else reply.outcome
+                }
                 val complete = runWotChunkBatch(chunks) { chunk, page, total ->
                     if (inventory == false) return@runWotChunkBatch false
                     try {
-                        suspend fun request(subjects: List<String>) = fetchWotChunk(url, provider, subjects, page, owner, ::hasScores)
-                        val result = request(chunk)
+                        val result = request(chunk, page)
                         if (result == OneShotOutcome.EOSE) true
                         else if (chunk.size > 1 && (result == OneShotOutcome.TIMEOUT || result == OneShotOutcome.CLOSED) && hasScores()) {
                             // A relay can stream valid ranks and still exceed the page deadline.
                             // Retry this page once in smaller requests, retaining signed partial results.
                             runWotChunkBatch(chunk.chunked((chunk.size + 1) / 2)) { part, _, _ ->
-                                request(part) == OneShotOutcome.EOSE
+                                request(part, page) == OneShotOutcome.EOSE
                             }
                         } else false
                     } catch (e: CancellationException) {
@@ -3991,7 +4025,14 @@ class RelayPool @Inject constructor(
                         false
                     }
                 }
-                if (complete || inventory == true || !allowDiscovery || store.ownPubkey != owner || store.wotQueryRelay != url) return complete
+                if (pending != null && !matched) {
+                    if (complete) reportIssue(WotSyncIssue.Unconfirmed)
+                    return false
+                }
+                pending?.forEach { (subjects, startedAt) ->
+                    store.insertWotAssertionChunk(provider, emptyList(), subjects, startedAt, owner, url)
+                }
+                if (complete || skipped || inventory == true || !allowDiscovery || store.ownPubkey != owner || store.wotQueryRelay != url) return complete
                 rejected = url
             }
         } catch (e: CancellationException) {
@@ -4002,27 +4043,28 @@ class RelayPool @Inject constructor(
         return false
     }
 
+    private class WotPage(val outcome: OneShotOutcome, val events: List<NostrEvent>, val startedAt: Long)
+
     private suspend fun fetchWotChunk(
         relayUrl: String,
         provider: String,
         chunk: List<String>,
         page: Int,
         queryOwner: String?,
-        confirmEmpty: suspend () -> Boolean,
-    ): OneShotOutcome {
+    ): WotPage? {
         if (memoryEventStore.get().ownPubkey != queryOwner || memoryEventStore.get().wotQueryRelay != relayUrl ||
             relayUrl in blockedUrls || relayCapabilitiesStore.shouldSkip(relayUrl)
-        ) return OneShotOutcome.SKIPPED
+        ) return null
         // Admit the provider to the unpurposed warm pool. Repeated viewport batches reuse it,
         // while the ordinary sweep/background lifecycle still bounds its lifetime.
         if (getOrCreateConnection(relayUrl, RelayRequestClass.GENERAL) == null) {
             Log.w(TAG, "WoT fetch connect failed on $relayUrl")
-            return OneShotOutcome.SKIPPED
+            return null
         }
 
         val queryStartedAt = System.currentTimeMillis()
         val subId = "${WOT_ASSERTION_SUB_PREFIX}${relayUrl.hashCode().toUInt()}-${System.nanoTime()}-$page"
-        val filter = wotAssertionFilter(provider, chunk) ?: return OneShotOutcome.SKIPPED
+        val filter = wotAssertionFilter(provider, chunk) ?: return null
         val req = buildJsonArray {
             add(JsonPrimitive("REQ"))
             add(JsonPrimitive(subId))
@@ -4040,24 +4082,26 @@ class RelayPool @Inject constructor(
             }
         }
         processor.registerTap(evidenceTap)
+        var undispatched = false
         val outcome = try {
             fetchOneShotOutcomes(subId, listOf(relayUrl), req, WOT_FETCH_TIMEOUT_MS,
-                includeActiveFeedRelay = true)[relayUrl] ?: OneShotOutcome.SKIPPED
+                includeActiveFeedRelay = true) { url, result ->
+                // Check before cleanup releases the slot. Queue/handshake time is not a
+                // failed score page and must not trigger a split or another discovery.
+                if (result == OneShotOutcome.TIMEOUT || result == OneShotOutcome.FAILED) {
+                    undispatched = synchronized(socketLifecycleLock) {
+                        !relayOneShotOwners.containsKey(RelayOneShotOwnerKey(subId, url))
+                    }
+                }
+            }[relayUrl] ?: OneShotOutcome.SKIPPED
         } finally {
             processor.unregisterTap(evidenceTap)
         }
 
-        val covered = outcome == OneShotOutcome.EOSE && (verifiedEvents.isNotEmpty() || confirmEmpty())
-        memoryEventStore.get().insertWotAssertionChunk(
-            providerPubkey = provider,
-            events = verifiedEvents.values.toList(),
-            queriedSubjects = if (covered) chunk else emptyList(),
-            queryStartedAt = queryStartedAt,
-            queryOwner = queryOwner,
-            queryRelay = relayUrl,
-        )
-        if (memoryEventStore.get().ownPubkey != queryOwner || memoryEventStore.get().wotQueryRelay != relayUrl) return OneShotOutcome.CANCELLED
-        return if (!covered && outcome == OneShotOutcome.EOSE) OneShotOutcome.FAILED else outcome
+        if (outcome == OneShotOutcome.SKIPPED || outcome == OneShotOutcome.CANCELLED ||
+            (undispatched && verifiedEvents.isEmpty())
+        ) return null
+        return WotPage(outcome, verifiedEvents.values.toList(), queryStartedAt)
     }
 
     /**

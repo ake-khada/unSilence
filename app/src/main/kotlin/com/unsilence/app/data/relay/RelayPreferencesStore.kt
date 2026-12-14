@@ -272,7 +272,7 @@ class RelayPreferencesStore internal constructor(
         owner: String,
         provider: WotProviderDescriptor,
         isCurrentProvider: () -> Boolean,
-        fetchTargetsHash: suspend () -> String?,
+        fetchTargetsHash: suspend (reportIssue: (WotSyncIssue) -> Unit) -> String?,
     ): Boolean {
         val attempt = WotSyncAttempt(owner, provider)
         while (true) {
@@ -293,8 +293,9 @@ class RelayPreferencesStore internal constructor(
         }
 
         var result: Boolean? = null
+        var issue = WotSyncIssue.Incomplete
         try {
-            val hash = fetchTargetsHash()
+            val hash = fetchTargetsHash { issue = it }
             result = hash != null && setLastWotFetch(owner, System.currentTimeMillis(), hash) {
                 currentSync.value === attempt && isCurrentProvider()
             }
@@ -306,7 +307,7 @@ class RelayPreferencesStore internal constructor(
             result = false
             return false
         } finally {
-            val next = if (result == false) WotSyncAttempt(owner, provider, incomplete = true) else null
+            val next = if (result == false) WotSyncAttempt(owner, provider, issue) else null
             currentSync.compareAndSet(attempt, next)
             attempt.result.complete(result)
         }

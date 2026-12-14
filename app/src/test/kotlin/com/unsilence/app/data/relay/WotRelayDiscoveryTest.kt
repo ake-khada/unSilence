@@ -14,15 +14,48 @@ class WotRelayDiscoveryTest {
     private val signer = "a".repeat(64)
     private val target = "b".repeat(64)
 
+    @Test fun anEmptyAnswerAndAnInterruptedProbeCannotCertifyAMiss() = runTest {
+        val moved = "wss://moved.test"
+        for (interrupted in listOf(DEFAULT_WOT_RELAY, moved)) {
+            val probes = mutableListOf<String>()
+            var ready = false
+            val resolver = WotRelayDiscovery({ WotWriteRelays(listOf(moved)) }, { _, url ->
+                probes += url
+                if (!ready && url == interrupted) null else ready && url == moved
+            }, { 10L })
+            suspend fun lookup() = resolver.resolve(target, signer, DEFAULT_WOT_RELAY, true) { true }
+            assertNull(lookup())
+            ready = true
+            assertEquals(moved, lookup())
+            assertEquals(moved, lookup())
+            assertEquals(listOf(DEFAULT_WOT_RELAY, moved, DEFAULT_WOT_RELAY, moved), probes)
+        }
+    }
+
     @Test fun anInterruptedInventoryCanBeRetriedImmediatelyAndAConfirmedRouteStaysCached() = runTest {
         var calls = 0
-        val resolver = WotRelayDiscovery({ emptyList() }, { _, _ -> if (++calls == 1) null else true }, { 10L })
+        val resolver = WotRelayDiscovery({ WotWriteRelays(emptyList()) }, { _, _ -> if (++calls == 1) null else true }, { 10L })
         val relay = "wss://scores.test"
         suspend fun lookup() = resolver.resolve(null, "provider", relay, true) { true }
         assertNull(lookup())
         assertEquals(relay, lookup())
         assertEquals(relay, lookup())
         assertEquals(2, calls)
+    }
+
+    @Test fun simultaneousPassiveLookupsShareAnInconclusivePassWithoutBlockingTheNextRequest() = runTest {
+        var probes = 0
+        val resolver = WotRelayDiscovery({ WotWriteRelays(emptyList()) }, { _, _ ->
+            delay(10)
+            if (++probes == 1) null else true
+        })
+        suspend fun lookup() = resolver.resolve(target, signer, DEFAULT_WOT_RELAY, true) { true }
+        val joining = async { lookup() }
+        assertNull(lookup())
+        assertNull(joining.await())
+        assertEquals(1, probes)
+        assertEquals(DEFAULT_WOT_RELAY, lookup())
+        assertEquals(2, probes)
     }
 
     @Test fun sameSignerOnNewRelayRetriesAnOldMiss() {
@@ -52,7 +85,7 @@ class WotRelayDiscoveryTest {
         val resolver = WotRelayDiscovery({
             discoveries++
             delay(10)
-            listOf(first, second)
+            WotWriteRelays(listOf(first, second))
         }, { key, url ->
             assertEquals(signer, key)
             probes.add(url)
@@ -74,7 +107,7 @@ class WotRelayDiscoveryTest {
         var clock = 0L
         val candidates = (1..6).map { "wss://relay$it.test" }
         val probes = mutableListOf<String>()
-        val resolver = WotRelayDiscovery({ candidates }, { _, url ->
+        val resolver = WotRelayDiscovery({ WotWriteRelays(candidates) }, { _, url ->
             probes += url
             url == candidates.last()
         }, { clock })
@@ -89,7 +122,7 @@ class WotRelayDiscoveryTest {
     @Test fun failedDiscoveryHasABoundedCooldownAndCustomRelaysStayPinned() = runTest {
         var clock = 0L
         var attempts = 0
-        val resolver = WotRelayDiscovery({ emptyList() }, { _, _ -> attempts++; false }, { clock })
+        val resolver = WotRelayDiscovery({ WotWriteRelays(emptyList()) }, { _, _ -> attempts++; false }, { clock })
         suspend fun resolve(discover: Boolean) =
             resolver.resolve(target, signer, DEFAULT_WOT_RELAY, discover) { true }
         assertNull(resolve(true))
@@ -99,6 +132,34 @@ class WotRelayDiscoveryTest {
         assertNull(resolve(true))
         assertEquals(DEFAULT_WOT_RELAY, resolve(false))
         assertEquals(2, attempts)
+    }
+
+    @Test fun consecutiveInterruptionsLimitBackgroundWorkUntilTheExistingRetryWindowExpires() = runTest {
+        var clock = 0L
+        var attempts = 0
+        val resolver = WotRelayDiscovery({ WotWriteRelays(emptyList()) }, { _, _ -> attempts++; null }, { clock })
+        suspend fun lookup() = resolver.resolve(target, signer, DEFAULT_WOT_RELAY, true) { true }
+        repeat(8) { assertNull(lookup()) }
+        assertEquals(2, attempts)
+        clock += 59_999
+        assertNull(lookup())
+        assertEquals(2, attempts)
+        clock++
+        assertNull(lookup())
+        assertEquals(3, attempts)
+    }
+
+    @Test fun explicitRetryBypassesOnlyTheNegativeEntry() = runTest {
+        var probes = 0
+        val resolver = WotRelayDiscovery({ WotWriteRelays(emptyList()) }, { _, _ -> ++probes > 1 }, { 0L })
+        suspend fun lookup(refresh: WotRefresh = WotRefresh.Automatic) =
+            resolver.resolve(target, signer, DEFAULT_WOT_RELAY, true, refresh = refresh) { true }
+        assertNull(lookup())
+        assertNull(lookup())
+        assertEquals(1, probes)
+        assertEquals(DEFAULT_WOT_RELAY, lookup(WotRefresh.Manual))
+        assertEquals(DEFAULT_WOT_RELAY, lookup(WotRefresh.Manual))
+        assertEquals(2, probes)
     }
 
     @Test fun lateEmptyFromOldRelayCannotReinstateAMiss() {

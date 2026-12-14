@@ -13,9 +13,12 @@ internal const val WOT_ASSERTION_SUB_PREFIX = "wot-30382-"
 internal fun isWotFetchRequest(id: String) =
     id.startsWith(WOT_DISCOVERY_SUB_PREFIX) || id.startsWith(WOT_ASSERTION_SUB_PREFIX)
 
+internal data class WotWriteRelays(val urls: List<String>, val complete: Boolean = true)
+internal enum class WotRefresh { Automatic, Manual, Rediscover }
+
 /** Only the relay address is discovered. Every probe and score request uses the selected signer. */
 internal class WotRelayDiscovery(
-    private val writeRelays: suspend (String) -> List<String>,
+    private val writeRelays: suspend (String) -> WotWriteRelays,
     // null means no matching terminal answer; only false establishes an empty inventory.
     private val servesScores: suspend (String, String) -> Boolean?,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -29,30 +32,42 @@ internal class WotRelayDiscovery(
         val nextCandidate: Int,
     )
     private val mutex = Mutex()
-    private var cached: Route? = null
+    @Volatile private var cached: Route? = null
 
     suspend fun resolve(
         owner: String?, signer: String, hint: String, allowDiscovery: Boolean, rejected: String? = null,
+        refresh: WotRefresh = WotRefresh.Automatic,
         activate: (String) -> Boolean,
     ): String? {
         if (!allowDiscovery) return hint.takeIf(activate)
+        val observed = cached
         return mutex.withLock {
-            val previous = cached?.takeIf { it.owner == owner && it.signer == signer && it.hint == hint }
-            if (previous != null && nowMs() < previous.expires &&
-                (rejected == null || previous.url != rejected)
-            ) return@withLock previous.url?.takeIf(activate)
+            // Only explicit Retry after an unconfirmed mirror starts again at the declared hint.
+            val previous = cached?.takeIf {
+                it.owner == owner && it.signer == signer && it.hint == hint && refresh != WotRefresh.Rediscover
+            }
+            if (previous != null && (rejected == null || previous.url != rejected)) {
+                // Passive callers already waiting on this pass share even an interrupted result.
+                val joined = refresh == WotRefresh.Automatic && previous !== observed
+                val reusable = previous.url != null || refresh == WotRefresh.Automatic
+                if (joined || (reusable && nowMs() < previous.expires)) {
+                    return@withLock previous.url?.takeIf(activate)
+                }
+            }
 
-            var answered = false
+            var conclusive = rejected == null
             suspend fun foundScores(url: String): Boolean {
                 val result = servesScores(signer, url)
-                if (result != null) answered = true
+                if (result == null) conclusive = false
                 return result == true
             }
             val preferred = listOfNotNull(previous?.url, hint).distinct().filter { it != rejected }
             var selected = preferred.firstOrNull { foundScores(it) }
             var nextCandidate = 0
             if (selected == null) {
-                val candidates = writeRelays(signer).mapNotNull(::normalizeRelayUrl)
+                val writes = writeRelays(signer)
+                if (!writes.complete) conclusive = false
+                val candidates = writes.urls.mapNotNull(::normalizeRelayUrl)
                     .filter { it != rejected && it !in preferred }.distinct()
                 // Bound each retry, and give longer signed lists a turn after the cooldown.
                 if (candidates.isNotEmpty()) {
@@ -68,10 +83,11 @@ internal class WotRelayDiscovery(
                     if (selected == null) nextCandidate = index
                 }
             }
-            // Preserve the probe cursor after transport failures without suppressing the next lookup.
+            // Allow one immediate recovery after interruption. Repeated failures must also
+            // pace lookups on healthy indexers while the unreachable relay is cooling down.
             val ttl = when {
                 selected != null -> WOT_STALENESS_MS
-                answered -> WOT_DISCOVERY_RETRY_MS
+                conclusive || (previous != null && previous.url == null) -> WOT_DISCOVERY_RETRY_MS
                 else -> 0L
             }
             cached = Route(owner, signer, hint, selected, nowMs() + ttl, nextCandidate)

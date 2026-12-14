@@ -27,6 +27,7 @@ import com.unsilence.app.data.relay.parseEncryptedWotProviderTagsJson
 import com.unsilence.app.data.relay.toEventJson
 import com.unsilence.app.data.relay.refreshFollowScores
 import com.unsilence.app.data.relay.WotSyncAttempt
+import com.unsilence.app.data.relay.WotSyncIssue
 import com.unsilence.app.data.repository.UserRepository
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
@@ -354,7 +355,12 @@ class SocialGraphViewModel @Inject constructor(
             customPubkeyInput = local.customPubkeyInput,
             customRelayInput = local.customRelayInput,
             customError = local.customError,
-            statusMessage = local.statusMessage,
+            statusMessage = local.statusMessage ?: when (attempt?.issue) {
+                WotSyncIssue.NoRelayOverTor -> "Couldn’t reach a scoring relay over Tor. Try again."
+                WotSyncIssue.NoRelay -> "Couldn’t find a scoring relay. Try again."
+                WotSyncIssue.Unconfirmed -> "The fallback relay returned no matching scores. Try again."
+                else -> null
+            },
         )
     }
 
@@ -407,7 +413,7 @@ class SocialGraphViewModel @Inject constructor(
         refreshJob = viewModelScope.launch(Dispatchers.IO) {
             setBusy(false, null)
             val targets = memoryEventStore.getFollows(own).orEmpty() + own
-            refreshFollowScores(own, provider, targets, relayPreferencesStore, memoryEventStore, relayPool)
+            refreshFollowScores(own, provider, targets, relayPreferencesStore, memoryEventStore, relayPool, retry = true)
         }
     }
 

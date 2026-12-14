@@ -29,8 +29,10 @@ class SocialGraphCoverageTest {
         ui.onNodeWithText("1 of 2 follows scored").assertIsDisplayed()
         ui.onNode(hasClickAction()).assertIsNotEnabled()
 
-        ui.runOnIdle { state.value = base.copy(scoreSync = ScoreSyncStatus.Incomplete) }
+        val issue = "Couldn’t reach a scoring relay over Tor. Try again."
+        ui.runOnIdle { state.value = base.copy(scoreSync = ScoreSyncStatus.Incomplete, statusMessage = issue) }
         ui.onNodeWithText("Sync incomplete", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(issue).assertIsDisplayed()
         ui.onNodeWithText("Retry").performClick()
         ui.runOnIdle {
             assertEquals(1, taps)
@@ -38,6 +40,7 @@ class SocialGraphCoverageTest {
         }
 
         ui.onNodeWithText("Synced just now", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(issue).assertDoesNotExist()
         ui.onNodeWithText("1 of 2 follows scored").assertIsDisplayed()
         ui.onNodeWithContentDescription("Refresh").assertIsDisplayed()
     }

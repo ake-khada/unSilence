@@ -13,6 +13,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.lifecycle.viewModelScope
+import com.unsilence.app.data.WOT_REGISTRY_LOOKUP_RELAYS
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.unsilence.app.data.auth.*
 import com.unsilence.app.data.blossom.FeedAvatarFailures
@@ -309,6 +310,31 @@ class RelayRequestPacingTest {
         return owner.children.firstOrNull { it !in before }
     }
 
+    @Test fun `repeated score batches during a Tor cooldown also bound healthy indexer requests`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val hint = "wss://unreachable.test"
+            val indexer = "wss://indexer.test"
+            val keys = ZapCryptoTestFixture()
+            val signer = keys.sender.pubkey
+            f.store.setActiveWotProvider(signer, hint)
+            f.pool.onBlockedRelaysChanged(WOT_REGISTRY_LOOKUP_RELAYS.toSet())
+            f.preferences.setIndexerUrls(listOf(indexer))
+            f.until { f.preferences.indexerRelayUrlsSnapshot() == listOf(indexer) }
+            f.pool.connect(listOf(indexer))
+            f.until { indexer in f.pool.connectedRelayUrls() }
+            seedTorTimeouts(f, hint, INTEGRAL_ESCALATION_THRESHOLD)
+            assertTrue(f.capabilities.shouldSkip(hint))
+            suspend fun fetch(refresh: WotRefresh = WotRefresh.Automatic) =
+                f.pool.fetchWotAssertions(signer, hint, listOf(keys.recipient.pubkey), refresh = refresh)
+            repeat(8) { assertFalse(fetch()) }
+            assertEquals(2, f.requests.count { it.first == indexer })
+            assertFalse(fetch(WotRefresh.Manual))
+            assertEquals(3, f.requests.count { it.first == indexer })
+            assertTrue(f.requests.none { "#d" in it.second[2].jsonObject })
+            assertFalse(f.attempts.containsKey(hint))
+        }
+    }
+
     @Test fun `score discovery before Tor is ready cannot suppress the first online lookup`() = runBlocking {
         Fixture(tor = true).use { f ->
             val relay = "wss://score-provider.test"
@@ -324,6 +350,45 @@ class RelayRequestPacingTest {
             f.pool.resumeSocketsForForeground()
             assertTrue(f.pool.fetchWotAssertions(provider, relay, listOf(subject)))
             assertTrue(f.requests.any { (url, frame) -> url == relay && "#d" in frame[2].jsonObject })
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a score page that expires in the queue cannot evict a working relay`() = runBlocking {
+        Fixture().use { f ->
+            val relay = "wss://scores.test"
+            f.pool.onBlockedRelaysChanged(WOT_REGISTRY_LOOKUP_RELAYS.toSet())
+            val keys = ZapCryptoTestFixture()
+            val signer = keys.sender.pubkey
+            val subject = keys.recipient.pubkey
+            f.store.setActiveWotProvider(signer, relay)
+            f.remote[relay] = listOf(keys.signedEvent(keys.sender, 30382,
+                listOf(listOf("d", subject), listOf("rank", "65")), ""))
+            suspend fun fetch() = f.pool.fetchWotAssertions(signer, relay, listOf(subject))
+            f.pool.connect(listOf(relay))
+            f.until { relay in f.pool.connectedRelayUrls() }
+            assertTrue(fetch())
+            val before = f.requests.size
+            freezeRefill(f, relay)
+            tokens(f, relay).set(0)
+            val dispatcher = StandardTestDispatcher()
+            val page = async(dispatcher) { fetch() }
+            try {
+                dispatcher.scheduler.runCurrent()
+                assertEquals(1, queued(f, relay).size)
+                dispatcher.scheduler.advanceTimeBy(WOT_FETCH_TIMEOUT_MS + 1)
+                assertTrue(page.isCompleted)
+                assertFalse(page.await())
+                assertTrue(queued(f, relay).isEmpty())
+                assertEquals(before, f.requests.size)
+                tokens(f, relay).set(2)
+                assertTrue(fetch())
+                assertEquals(before + 1, f.requests.size)
+                assertTrue("#d" in f.requests.last().second[2].jsonObject)
+            } finally {
+                page.cancel()
+                dispatcher.scheduler.runCurrent()
+            }
         }
     }
 

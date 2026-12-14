@@ -478,8 +478,9 @@ class RelayCapabilitiesStore internal constructor(
         return caps[key]
     }
 
-    internal fun requiresTor(url: String): Boolean =
-        routes?.relayHistory?.value?.route != NetworkRoute.Tor && isOnionRelay(url)
+    internal val usingTor get() = routes?.relayHistory?.value?.route == NetworkRoute.Tor
+
+    internal fun requiresTor(url: String): Boolean = !usingTor && isOnionRelay(url)
 
     /** True when transport or generic capability health suppresses every REQ class. */
     override fun shouldSkip(relayUrl: String): Boolean =

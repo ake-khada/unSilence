@@ -12,11 +12,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Rule
@@ -25,6 +27,143 @@ import org.junit.rules.TemporaryFolder
 
 class WotRelaySocketTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    private fun withDiscovery(
+        test: suspend (EngagementCoverageSocketTest.Fixture, RelayPreferencesStore) -> Unit,
+    ) = runBlocking {
+        val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val data = PreferenceDataStoreFactory.create(scope = scope) { tmp.root.resolve("relay.preferences_pb") }
+        val prefs = RelayPreferencesStore(data, scope)
+        try {
+            EngagementCoverageSocketTest.Fixture(
+                fixtureRelays = WOT_REGISTRY_LOOKUP_RELAYS.toSet(), preferences = Lazy { prefs },
+                closedReason = "error: interrupted",
+            ).use { test(it, prefs) }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test fun unresolvedWriteListDoesNotSuppressRecovery() = withDiscovery { f, _ ->
+        val keys = ZapCryptoTestFixture()
+        val hint = "wss://old.test"
+        val moved = "wss://new.test"
+        val signer = keys.sender.pubkey
+        val subject = keys.recipient.pubkey
+        f.store.ownPubkey = subject
+        f.store.setActiveWotProvider(signer, hint)
+        suspend fun fetch() = f.pool.fetchWotAssertions(signer, hint, listOf(subject))
+        val indexer = "wss://nos.lol"
+        f.closed.add(indexer)
+        assertFalse(fetch())
+        assertTrue(f.requests.any { it.first == indexer })
+        assertTrue(f.requests.none { "#d" in it.second[2].jsonObject })
+        f.closed.clear()
+        f.remote[indexer] = listOf(keys.signedEvent(keys.sender, 10002, listOf(listOf("r", moved)), ""))
+        f.remote[moved] = listOf(keys.signedEvent(keys.sender, 30382,
+            listOf(listOf("d", subject), listOf("rank", "65")), ""))
+        // Avoid conflating the pool's independent open spacing with discovery's cooldown.
+        delay(100)
+        assertTrue(fetch())
+        assertEquals(listOf(moved), f.requests.filter { "#d" in it.second[2].jsonObject }.map { it.first })
+    }
+
+    @Test fun manualRetryAfterUnconfirmedFallbackRechecksTheDeclaredService() = withDiscovery { f, prefs ->
+        val keys = ZapCryptoTestFixture()
+        val owner = keys.recipient.pubkey
+        val signer = keys.sender.pubkey
+        val hint = "wss://primary.test"
+        val alternate = "wss://alternate.test"
+        f.store.ownPubkey = owner
+        prefs.ensureWotPrefsOwner(owner)
+        prefs.setWotProvider(signer, hint, WotProviderSource.OWN_10040)
+        f.store.setActiveWotProvider(signer, hint)
+        f.pool.connect(listOf(hint))
+        f.until { hint in f.pool.connectedRelayUrls() }
+        f.remote["wss://nos.lol"] = listOf(keys.signedEvent(keys.sender, 10002,
+            listOf(listOf("r", alternate, "write")), ""))
+        f.remote[alternate] = listOf(keys.signedEvent(keys.sender, 30382,
+            listOf(listOf("d", keys.attacker.pubkey), listOf("rank", "65")), ""))
+        val provider = f.store.activeWotProvider()
+        suspend fun refresh(retry: Boolean) = refreshFollowScores(owner, provider, setOf(owner), prefs, f.store, f.pool, retry)
+        assertFalse(refresh(false))
+        assertEquals(WotSyncIssue.Unconfirmed, prefs.wotSync.value?.issue)
+        assertEquals(alternate, f.store.wotQueryRelay)
+        f.remote[hint] = listOf(keys.signedEvent(keys.sender, 30382,
+            listOf(listOf("d", owner), listOf("rank", "0")), ""))
+        val before = f.requests.size
+        assertTrue(refresh(true))
+        assertEquals(listOf(hint, hint), f.requests.drop(before).map { it.first })
+        assertEquals(hint, f.store.wotQueryRelay)
+        assertNull(prefs.wotSync.value)
+    }
+
+    @Test fun skippedPageKeepsWorkingRouteWithoutRediscovery() = withDiscovery { f, _ ->
+        val keys = ZapCryptoTestFixture()
+        val relay = "wss://scores.test"
+        val signer = keys.sender.pubkey
+        val subject = keys.recipient.pubkey
+        f.store.ownPubkey = subject
+        f.store.setActiveWotProvider(signer, relay)
+        f.remote[relay] = listOf(keys.signedEvent(keys.sender, 30382,
+            listOf(listOf("d", subject), listOf("rank", "65")), ""))
+        suspend fun fetch() = f.pool.fetchWotAssertions(signer, relay, listOf(subject))
+        assertTrue(fetch())
+        val before = f.requests.size
+        f.pool.onBlockedRelaysChanged(setOf(relay))
+        assertFalse(fetch())
+        assertEquals(before, f.requests.size)
+        f.pool.onBlockedRelaysChanged(emptySet())
+        assertTrue(fetch())
+        assertEquals(1, f.requests.size - before)
+        assertTrue("#d" in f.requests.last().second[2].jsonObject)
+    }
+
+    @Test fun unrelatedInventoryOnAnAlternateCannotCertifyEmptyPagesOrWithdrawARank() =
+        withDiscovery { f, prefs ->
+            val keys = ZapCryptoTestFixture()
+            val owner = keys.recipient.pubkey
+            val signer = keys.sender.pubkey
+            val hint = "wss://primary.test"
+            val alternate = "wss://alternate.test"
+            val targets = (1..256).map { it.toString(16).padStart(64, '0') }.toSet() + owner
+            f.store.ownPubkey = owner
+            prefs.ensureWotPrefsOwner(owner)
+            prefs.setWotProvider(signer, hint, WotProviderSource.OWN_10040)
+            f.store.setActiveWotProvider(signer, hint)
+            suspend fun score(subject: String) = keys.signedEvent(keys.sender, 30382,
+                listOf(listOf("d", subject), listOf("rank", "0")), "")
+            f.store.insertWotAssertionChunk(signer, listOf(score(owner).toNostrEvent(hint)), listOf(owner))
+            val old = f.store.wotFor(owner) as WotLookup.Scored
+            f.remote["wss://nos.lol"] = listOf(keys.signedEvent(keys.sender, 10002,
+                listOf(listOf("r", alternate, "write")), ""))
+            f.remote[alternate] = listOf(score(keys.attacker.pubkey))
+            suspend fun sync() = refreshFollowScores(owner, f.store.activeWotProvider(), targets, prefs, f.store, f.pool)
+            assertFalse(sync())
+            assertEquals(WotSyncIssue.Unconfirmed, prefs.wotSync.value?.issue)
+            val pages = f.requests.filter { "#d" in it.second[2].jsonObject }
+            assertEquals(listOf(alternate, alternate), pages.map { it.first })
+            assertEquals(listOf(200, 57), pages.map { it.second[2].jsonObject.getValue("#d").jsonArray.size })
+            assertEquals(3, f.requests.count { it.first == alternate })
+            assertEquals(old, f.store.wotFor(owner))
+            assertEquals(WotLookup.Pending, f.store.wotFor(targets.first()))
+            assertFalse(f.store.hasFreshWotCoverage(targets))
+            assertEquals(0L, prefs.lastWotFetchAt())
+            assertEquals("", prefs.lastWotTargetsHash())
+            f.remote[alternate] = listOf(score(owner))
+            assertTrue(sync())
+            assertEquals(0, (f.store.wotFor(owner) as WotLookup.Scored).assertion.rank)
+            assertEquals(WotLookup.Absent, f.store.wotFor(targets.first()))
+            assertTrue(prefs.lastWotFetchAt() > 0L)
+
+            // A match in the second page also confirms the first page's real EOSE.
+            delay(5)
+            val last = 256.toString(16).padStart(64, '0')
+            f.remote[alternate] = listOf(score(last))
+            assertTrue(sync())
+            assertEquals(WotLookup.Absent, f.store.wotFor(owner))
+            assertEquals(0, (f.store.wotFor(last) as WotLookup.Scored).assertion.rank)
+        }
 
     @Test fun cancellingBootstrapReleasesTheHeldRequestBeforeTheNextOwnerRefreshes() = runBlocking {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
