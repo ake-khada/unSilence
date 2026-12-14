@@ -1,10 +1,12 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.memory.NostrEvent
+import com.unsilence.app.data.memory.RelayMonitorEntity
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Relay Directory (Phase 1, data layer). A bounded in-memory index merging NIP-66
@@ -92,6 +94,52 @@ object RelayDirectory {
         countryStatus(entry, nowSeconds) == CountryStatus.REPORTED &&
             eyesAlliance(entry.countryCode) == EyesAlliance.NONE
 
+    private fun List<List<String>>.firstTag(name: String): String? =
+        firstOrNull { it.size >= 2 && it[0] == name }?.get(1)
+
+    /** Health keeps the monitor's raw observations. Only Discovery interprets NIP-11
+     * limitations, merges NIPs and derives geography. Neither path retains the JSON. */
+    internal fun parseMonitorHealth(event: NostrEvent): RelayMonitorEntity? =
+        parseMonitor(event.tags, event.content, event.pubkey, event.createdAt) { report, _ -> report }
+
+    private inline fun <T> parseMonitor(
+        tags: List<List<String>>,
+        content: String,
+        monitorPubkey: String,
+        createdAt: Long,
+        project: (RelayMonitorEntity, JsonObject?) -> T,
+    ): T? {
+        val url = normalizeMonitoredRelayUrl(tags.firstTag("d") ?: return null) ?: return null
+        val nips = mutableListOf<Int>()
+        val requirements = mutableListOf<String>()
+        for (tag in tags) {
+            if (tag.size < 2) continue
+            when (tag[0]) {
+                "N" -> tag[1].toIntOrNull()?.let { nips.add(it) }
+                "R" -> requirements.add(tag[1])
+            }
+        }
+        val info = if (content.isBlank()) null else try {
+            NostrJson.parseToJsonElement(content) as? JsonObject
+        } catch (_: Exception) {
+            null
+        }
+        val report = RelayMonitorEntity(
+            relayUrl = url,
+            rttOpen = tags.firstTag("rtt-open")?.toIntOrNull(),
+            rttRead = tags.firstTag("rtt-read")?.toIntOrNull(),
+            rttWrite = tags.firstTag("rtt-write")?.toIntOrNull(),
+            supportedNips = nips,
+            network = tags.firstTag("n"),
+            requirements = requirements,
+            geohash = tags.firstTag("g"),
+            iconUrl = (info?.get("icon") as? JsonPrimitive)?.contentOrNull,
+            monitorPubkey = monitorPubkey,
+            createdAt = createdAt,
+        )
+        return project(report, info)
+    }
+
     /**
      * Parse one kind-30166 event (tags + embedded NIP-11 content) into a monitor-sourced
      * [RelayDirectoryEntry]. Grounded in REAL captured schemas, not the NIP-66 draft:
@@ -106,71 +154,24 @@ object RelayDirectory {
         content: String,
         monitorPubkey: String,
         createdAt: Long,
-    ): RelayDirectoryEntry? {
-        fun firstTag(name: String): String? =
-            tags.firstOrNull { it.size >= 2 && it[0] == name }?.get(1)
-
-        val rawUrl = firstTag("d") ?: return null
-        val url = normalizeMonitoredRelayUrl(rawUrl) ?: return null
-
-        // RTT: rtt-write is rare, rtt-read sometimes absent, light monitor has none. Take
-        // the first present in open→read→write order (open is the connect-latency signal).
-        val rtt = firstTag("rtt-open")?.toIntOrNull()
-            ?: firstTag("rtt-read")?.toIntOrNull()
-            ?: firstTag("rtt-write")?.toIntOrNull()
-
-        // Network tag is `n` ("clearnet"/"tor") — NOT "network" (the legacy handler's bug).
-        val network = when (firstTag("n")?.lowercase()) {
+    ): RelayDirectoryEntry? = parseMonitor(tags, content, monitorPubkey, createdAt) { report, info ->
+        val network = when (report.network?.lowercase()) {
             "clearnet" -> RelayNetwork.CLEARNET
             "tor" -> RelayNetwork.TOR
             else -> RelayNetwork.UNKNOWN
         }
 
-        // N tags = monitor-observed supported NIPs (present in both schemas).
-        val nipsFromTags = tags
-            .filter { it.size >= 2 && it[0] == "N" }
-            .mapNotNull { it[1].toIntOrNull() }
-            .toSet()
+        // NIP-11 limitations override the monitor's R tags. Negated tags win conflicts.
+        val limits = info?.get("limitation") as? JsonObject
+        fun required(field: String, token: String): Boolean =
+            (limits?.get(field) as? JsonPrimitive)?.booleanOrNull
+                ?: (token in report.requirements && "!$token" !in report.requirements)
 
-        // R tags use `!`-negation: "auth" = required, "!auth" = NOT required (same for
-        // "payment", "writes"). The NIP-11 limitation block (rich schema) overrides these
-        // when present. Monitor NEGATIVES (a monitor's failure/down records) are ignored by
-        // design in Phase 1: if ever used, require ≥2 independent monitor pubkeys agreeing,
-        // and NEVER override this device's own transport evidence — monitors aren't behind
-        // this user's censor (A5; pairs with computeReachability's device-empirical trump).
-        val reqs = tags.filter { it.size >= 2 && it[0] == "R" }.map { it[1] }
-        fun requiredByTag(token: String): Boolean = reqs.contains(token) && !reqs.contains("!$token")
-        var auth = requiredByTag("auth")
-        var payment = requiredByTag("payment")
-        var restrictedWrites = requiredByTag("writes")
-
-        // Embedded NIP-11. Empty (light monitor) / sparse / null-laden — tolerate all.
-        var name: String? = null
-        var description: String? = null
-        var icon: String? = null
-        var software: String? = null
-        var version: String? = null
-        var nipsFromContent: Set<Int> = emptySet()
-        if (content.isNotBlank()) {
-            runCatching {
-                val obj = NostrJson.parseToJsonElement(content).jsonObject
-                fun str(k: String): String? =
-                    (obj[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
-                name = str("name")
-                description = str("description")
-                icon = str("icon")
-                software = str("software")
-                version = str("version")
-                nipsFromContent = (obj["supported_nips"] as? JsonArray)
-                    ?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() }?.toSet()
-                    ?: emptySet()
-                // limitation is the NIP-11 authority for auth/payment/restricted (overrides R tags).
-                (obj["limitation"] as? JsonObject)?.let { lim ->
-                    (lim["auth_required"] as? JsonPrimitive)?.booleanOrNull?.let { auth = it }
-                    (lim["payment_required"] as? JsonPrimitive)?.booleanOrNull?.let { payment = it }
-                    (lim["restricted_writes"] as? JsonPrimitive)?.booleanOrNull?.let { restrictedWrites = it }
-                }
-            }
+        fun str(key: String): String? =
+            (info?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
+        val nips = report.supportedNips.toMutableSet()
+        (info?.get("supported_nips") as? JsonArray)?.mapNotNullTo(nips) {
+            (it as? JsonPrimitive)?.content?.toIntOrNull()
         }
 
         // Geo (NIP-32 label pairs). The "countryCode" namespace carries three forms
@@ -180,21 +181,19 @@ object RelayDirectory {
             .filter { it.size >= 3 && it[0] == "l" && it[2] == "countryCode" }
             .mapNotNull { normalizeCountryCode(it[1]) }.distinct().take(2).toList()
         val countryCode = countries.firstOrNull()
-        val geohash = tags.firstOrNull { it.size >= 2 && it[0] == "g" }?.get(1)?.takeIf { it.isNotBlank() }
-
-        return RelayDirectoryEntry(
-            url = url,
-            name = name,
-            description = description,
-            icon = icon,
-            software = software,
-            version = version,
-            supportedNips = nipsFromTags + nipsFromContent,
+        RelayDirectoryEntry(
+            url = report.relayUrl,
+            name = str("name"),
+            description = str("description"),
+            icon = str("icon"),
+            software = str("software"),
+            version = str("version"),
+            supportedNips = nips,
             network = network,
-            auth = auth,
-            payment = payment,
-            restrictedWrites = restrictedWrites,
-            monitorRttMs = rtt,
+            auth = required("auth_required", "auth"),
+            payment = required("payment_required", "payment"),
+            restrictedWrites = required("restricted_writes", "writes"),
+            monitorRttMs = report.rttOpen ?: report.rttRead ?: report.rttWrite,
             monitorLastSeenAt = createdAt,
             nip11Source = Nip11Source.MONITOR,
             monitorPubkeys = setOf(monitorPubkey),
@@ -202,7 +201,7 @@ object RelayDirectory {
             countryObservedAt = if (countryCode != null) createdAt else 0L,
             countryMonitorPubkey = monitorPubkey.takeIf { countryCode != null },
             countryConflicting = countries.size > 1,
-            geohash = geohash,
+            geohash = report.geohash?.takeIf { it.isNotBlank() },
         )
     }
 

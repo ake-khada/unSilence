@@ -15,6 +15,7 @@ import com.unsilence.app.data.network.boundedNip05RelayHints
 import com.unsilence.app.data.network.isValidAt
 import com.unsilence.app.data.network.nip05VerificationCacheKey
 import com.unsilence.app.data.relay.NostrJson
+import com.unsilence.app.data.relay.RelayDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.BufferOverflow
@@ -3261,62 +3262,14 @@ class MemoryEventStore @Inject constructor(
     // ─── Kind 30166: NIP-66 Relay Monitor (liveness / RTT) ───────────────
 
     /** @return true iff the monitor was novel or newer than the existing entry. */
-    // LEGACY-NIP66: partial 30166 parser feeding the health UI (dots/ping/getRelayHealth
-    // read relayMonitorsByUrl). Phase 1 of the Relay Directory adds a fuller, verified
-    // firehose parser (RelayDirectory.parseMonitorEvent). Convergence plan: Phase 2 makes
-    // the directory the SINGLE 30166 parse path and health reads from it — then delete this.
     private fun handleRelayMonitor(event: NostrEvent, dirty: InsertDirty? = null): Boolean {
-        fun tag(name: String): String? = event.tags.firstOrNull {
-            it.size >= 2 && it[0] == name
-        }?.get(1)
-
-        val rawUrl = tag("d") ?: return false
-        val relayUrl = normalizeMonitoredRelayUrl(rawUrl) ?: return false
-
-        val rttOpen = tag("rtt-open")?.toIntOrNull()
-        val rttRead = tag("rtt-read")?.toIntOrNull()
-        val rttWrite = tag("rtt-write")?.toIntOrNull()
-
-        val supportedNips = event.tags
-            .filter { it.size >= 2 && it[0] == "N" }
-            .mapNotNull { it[1].toIntOrNull() }
-
-        // Network tag is `n` ("clearnet"/"tor"), NOT "network" — the latter has been silently
-        // null since shipping (real monitors publish `n`). Fixed here per directory audit (A4).
-        val network = tag("n")
-        val geohash = tag("g")
-
-        // Extract relay icon from NIP-11 JSON in event content
-        val iconUrl = try {
-            if (event.content.isNotBlank()) {
-                val obj = NostrJson.parseToJsonElement(event.content).jsonObject
-                val icon = obj["icon"]
-                if (icon != null && icon !is JsonNull && icon is JsonPrimitive) icon.content else null
-            } else null
-        } catch (_: Exception) { null }
-
-        val requirements = event.tags
-            .filter { it.size >= 2 && it[0] == "R" }
-            .map { it[1] }
-
+        val report = RelayDirectory.parseMonitorHealth(event) ?: return false
         var changed = false
-        relayMonitorsByUrl.compute(relayUrl) { _, existing ->
-            if (existing != null && existing.createdAt >= event.createdAt) existing
+        relayMonitorsByUrl.compute(report.relayUrl) { _, existing ->
+            if (existing != null && existing.createdAt >= report.createdAt) existing
             else {
                 changed = true
-                RelayMonitorEntity(
-                    relayUrl = relayUrl,
-                    rttOpen = rttOpen,
-                    rttRead = rttRead,
-                    rttWrite = rttWrite,
-                    supportedNips = supportedNips,
-                    network = network,
-                    requirements = requirements,
-                    geohash = geohash,
-                    iconUrl = iconUrl,
-                    monitorPubkey = event.pubkey,
-                    createdAt = event.createdAt,
-                )
+                report
             }
         }
         if (changed) {

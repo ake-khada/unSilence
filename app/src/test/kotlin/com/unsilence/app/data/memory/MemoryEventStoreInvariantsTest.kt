@@ -16,6 +16,8 @@ import com.unsilence.app.data.relay.FakeRelayCapabilitiesStore
 import com.unsilence.app.data.relay.FakeRelayTransport
 import com.unsilence.app.data.relay.FakeTapRegistration
 import com.unsilence.app.data.relay.NostrFilter
+import com.unsilence.app.data.relay.RelayDirectory
+import com.unsilence.app.data.relay.RelayNetwork
 import com.unsilence.app.data.relay.StubEventLoader
 import com.unsilence.app.data.relay.Subscription
 import com.unsilence.app.data.relay.TimelineRef
@@ -137,6 +139,61 @@ class MemoryEventStoreInvariantsTest {
         assertEquals(listOf(1, 11), monitor.supportedNips)
         assertEquals(listOf("auth"), monitor.requirements)
         assertEquals("https://cdn.example/icon.png", monitor.iconUrl)
+    }
+
+    @Test
+    fun `raw monitor fields and directory interpretation remain distinct`() {
+        val url = "wss://relay.example.com"
+        val report = event(
+            kind = 30166, pubkey = "observer", createdAt = 42,
+            tags = listOf(
+                listOf("d", "$url/"), listOf("rtt-open", "bad"), listOf("rtt-read", "27"),
+                listOf("rtt-write", "81"), listOf("n", "Tor"), listOf("g", "u0q"),
+                listOf("N", "11"), listOf("N"), listOf("N", "bad"), listOf("N", "11"),
+                listOf("R", "!auth"), listOf("R", "writes"), listOf("R", "payment"),
+            ),
+            content = """{"supported_nips":[42],"limitation":{"auth_required":true,"payment_required":false}}""",
+        )
+        assertTrue(store.insert(report))
+        val raw = store.getRelayMonitors().getValue(url)
+        assertEquals(
+            RelayMonitorEntity(
+                relayUrl = url, rttRead = 27, rttWrite = 81, supportedNips = listOf(11, 11),
+                network = "Tor", requirements = listOf("!auth", "writes", "payment"),
+                geohash = "u0q", monitorPubkey = report.pubkey, createdAt = 42,
+            ),
+            raw,
+        )
+        val entry = RelayDirectory.parseMonitorEvent(report.tags, report.content, report.pubkey, report.createdAt)!!
+        assertEquals(raw.relayUrl, entry.url)
+        assertEquals(raw.rttRead, entry.monitorRttMs)
+        assertEquals(setOf(11, 42), entry.supportedNips)
+        assertEquals(RelayNetwork.TOR, entry.network)
+        assertTrue(entry.auth)
+        assertFalse(entry.payment)
+        assertTrue(entry.restrictedWrites)
+
+        for (timestamp in listOf(41L, 42L)) {
+            assertFalse(store.insert(report.copy(id = "older-$timestamp", createdAt = timestamp, content = "{}")))
+        }
+        assertEquals(raw, store.getRelayMonitors().getValue(url))
+        assertNull(store.getNostrEvent(report.id))
+    }
+
+    @Test
+    fun `malformed monitor content keeps valid tags without retaining the event`() {
+        val url = "wss://relay.example.com"
+        val report = event(
+            kind = 30166, content = "{", tags = listOf(listOf("d", url), listOf("rtt-write", "21")),
+        )
+        assertTrue(store.insert(report))
+        val raw = store.getRelayMonitors().getValue(url)
+        assertNull(raw.iconUrl)
+        assertEquals(21, raw.rttWrite)
+        val entry = RelayDirectory.parseMonitorEvent(report.tags, report.content, report.pubkey, report.createdAt)!!
+        assertEquals(raw.rttWrite, entry.monitorRttMs)
+        assertNull(entry.icon)
+        assertNull(store.snapshotSize().eventsByKind[30166])
     }
 
     @Test
