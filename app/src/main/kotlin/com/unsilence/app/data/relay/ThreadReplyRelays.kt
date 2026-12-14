@@ -78,9 +78,17 @@ internal class ThreadReplyRelays @Inject constructor(
     internal suspend fun discover(author: String, active: () -> Boolean): List<String>? {
         val blocked = pool.getBlockedUrls()
         fun sources(urls: List<String>) = urls.mapNotNull(::normalizeRelayUrl).distinct()
-            .filterNot(blocked::contains).take(2)
-        val targets = (sources(preferences.indexerRelayUrlsSnapshot()) + sources(store.writeRelaysFor(author))).distinct()
-        if (targets.isEmpty() || !active()) return null
+            .filterNot(blocked::contains)
+        val indexers = sources(preferences.indexerRelayUrlsSnapshot())
+        val base = (indexers.take(2) + sources(store.writeRelaysFor(author)).take(2)).distinct()
+        if (base.isEmpty() || !active()) return null
+        // A signed self list may only be present on a later configured indexer. Keep the
+        // recipient scope and socket budget unchanged, even if an extra connection drops.
+        val reuseOnly = if (author == store.ownPubkey && indexers.size > 2) {
+            val ready = pool.healthyReadRelayUrls()
+            indexers.asSequence().drop(2).filter { it !in base && it in ready }.take(3).toSet()
+        } else emptySet()
+        val targets = if (reuseOnly.isEmpty()) base else base + reuseOnly
         val id = INBOX_SUB_PREFIX + UUID.randomUUID()
         val request = threadRequest(id, NostrFilter(kinds = listOf(10050), authors = listOf(author), limit = 1))
         val list = InboxList(author)
@@ -91,7 +99,8 @@ internal class ThreadReplyRelays @Inject constructor(
         }
         processor.registerTap(tap)
         return try {
-            val outcomes = pool.fetchOneShotOutcomes(id, targets, request, 5_000, includeActiveFeedRelay = true)
+            val outcomes = pool.fetchOneShotOutcomes(id, targets, request, 5_000,
+                includeActiveFeedRelay = true, reuseOnly = reuseOnly)
             if (!active()) return null
             list.addresses(pool.getBlockedUrls()).takeIf { addresses ->
                 addresses.isNotEmpty() || targets.all { outcomes[it] == OneShotOutcome.EOSE }

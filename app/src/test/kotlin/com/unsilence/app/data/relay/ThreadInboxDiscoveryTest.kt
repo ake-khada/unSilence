@@ -21,6 +21,7 @@ class ThreadInboxDiscoveryTest {
     private val keys = ZapCryptoTestFixture()
 
     private fun withIndexer(
+        indexers: List<String> = listOf(shared),
         test: suspend (EngagementCoverageSocketTest.Fixture, ThreadReplyRelays) -> Unit,
     ) = runBlocking {
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -34,9 +35,9 @@ class ThreadInboxDiscoveryTest {
             val routes = NetworkRouteOwner(scope, { NetworkRoute.Direct }, {}, runtime) { error("unused") }
             val data = PreferenceDataStoreFactory.create(scope = scope) { folder.root.resolve("relay.preferences_pb") }
             val prefs = RelayPreferencesStore(data, scope)
-            prefs.setIndexerUrls(listOf(shared))
+            prefs.setIndexerUrls(indexers)
             EngagementCoverageSocketTest.Fixture(preferences = Lazy { prefs }).use { f ->
-                f.until { prefs.indexerRelayUrlsSnapshot() == listOf(shared) }
+                f.until { prefs.indexerRelayUrlsSnapshot() == indexers.sorted() }
                 f.store.ownPubkey = keys.sender.pubkey
                 test(f, ThreadReplyRelays(routes, f.pool, f.processor, f.store, prefs))
             }
@@ -69,6 +70,54 @@ class ThreadInboxDiscoveryTest {
             assertEquals(1, filter.getValue("authors").jsonArray.size)
         }
     }
+
+    private val indexes = (1..8).map { "wss://index-$it.test" }
+
+    @Test fun anExtraConnectionLostBeforeDispatchNeverStartsANewSocket() = withIndexer { f, _ ->
+        val id = INBOX_SUB_PREFIX + "lost"
+        val req = threadRequest(id, NostrFilter(kinds = listOf(10050), authors = listOf(keys.sender.pubkey), limit = 1))
+        val outcomes = f.pool.fetchOneShotOutcomes(id, listOf(shared), req, 1_000, reuseOnly = setOf(shared))
+        assertEquals(OneShotOutcome.SKIPPED, outcomes[shared])
+        assertTrue(f.requests.isEmpty())
+        assertTrue(f.sockets.isEmpty())
+    }
+
+    @Test fun selfCanFindAThirdIndexerWithoutSendingTheRecipientThere() = withIndexer(indexes) { f, inbox ->
+        val warm = indexes - indexes[3]
+        f.pool.connect(warm)
+        f.until { f.pool.healthyReadRelayUrls().containsAll(warm) }
+        f.pool.onBlockedRelaysChanged(setOf(indexes[4]))
+        f.remote[indexes[1]] = listOf(keys.signedEvent(keys.recipient, 10050, listOf(listOf("relay", theirs)), ""))
+        f.remote[indexes[2]] = listOf(keys.signedEvent(keys.sender, 10050, listOf(listOf("relay", mine)), ""))
+        assertEquals(listOf(theirs), inbox.discover(keys.recipient.pubkey) { true })
+        // A restricted CLOSED suppresses later reads on that socket. Interrupt only the self lookup.
+        f.closed.add(indexes.first())
+        assertEquals(listOf(mine), inbox.discover(keys.sender.pubkey) { true })
+        fun sources(author: String) = f.requests.filter { (_, req) ->
+            req[2].jsonObject.getValue("authors").jsonArray.single().jsonPrimitive.content == author
+        }.map { it.first }.sorted()
+        assertEquals(indexes.take(3) + indexes.slice(5..6), sources(keys.sender.pubkey))
+        assertEquals(indexes.take(2), sources(keys.recipient.pubkey))
+        assertFalse(f.sockets.containsKey(indexes[3]))
+    }
+
+    @Test fun disconnectedExtraIndexerIsNeverDialledAndAGenuineWithdrawalIsRespected() =
+        withIndexer(indexes.take(3)) { f, inbox ->
+            f.pool.connect(indexes.take(2))
+            f.until { f.pool.healthyReadRelayUrls().containsAll(indexes.take(2)) }
+            val owner = keys.sender.pubkey
+            suspend fun lookup() = inbox.discover(owner) { true }
+            val list = keys.signedEvent(keys.sender, 10050, listOf(listOf("relay", mine)), "")
+            f.remote[indexes[2]] = listOf(list)
+            assertEquals(emptyList<String>(), lookup())
+            assertFalse(f.sockets.containsKey(indexes[2]))
+            f.pool.connect(listOf(indexes[2]))
+            f.until { indexes[2] in f.pool.healthyReadRelayUrls() }
+            assertEquals(listOf(mine), lookup())
+            f.remote[indexes[0]] = listOf(list)
+            f.remote[indexes[2]] = listOf(keys.signedEvent(keys.sender, 10050, emptyList(), "", list.createdAt + 1))
+            assertEquals(emptyList<String>(), lookup())
+        }
 
     @Test fun onlyCompletedLookupsCanReportAMissingInbox() = withIndexer { f, inbox ->
         f.pool.connect(listOf(shared))

@@ -1799,6 +1799,7 @@ class RelayPool @Inject constructor(
         capabilityBypassRelays: Set<String> = emptySet(),
         includeActiveFeedRelay: Boolean = false,
         requestClass: RelayRequestClass = RelayRequestClass.GENERAL,
+        reuseOnly: Set<String> = emptySet(),
         onAdmitted: ((String) -> Unit)? = null,
     ): Set<String> {
         if (socketTransportSuspended.get()) {
@@ -1843,7 +1844,7 @@ class RelayPool @Inject constructor(
         // An unpurposed pooled connection is still lookup-only, but lets the existing
         // one-shot demultiplexer reuse it until the regular sweep removes it.
         for (url in normalized) {
-            if (isBridgeFallbackRelay(url)) {
+            if (isBridgeFallbackRelay(url) && url !in reuseOnly) {
                 getOrCreateConnection(url, requestClass)
             }
         }
@@ -1852,10 +1853,10 @@ class RelayPool @Inject constructor(
         val ephemeral = mutableListOf<String>()
 
         for (url in normalized) {
-            if (connections.containsKey(url)) {
-                reused.add(url)
-            } else {
-                ephemeral.add(url)
+            when {
+                url in reuseOnly -> if (connections[url]?.isConnected == true) reused.add(url)
+                connections.containsKey(url) -> reused.add(url)
+                else -> ephemeral.add(url)
             }
         }
 
@@ -1943,6 +1944,7 @@ class RelayPool @Inject constructor(
         req: String,
         timeoutMs: Long,
         includeActiveFeedRelay: Boolean = false,
+        reuseOnly: Set<String> = emptySet(),
         onOutcome: (String, OneShotOutcome) -> Unit = { _, _ -> },
     ): Map<String, OneShotOutcome> = oneShotOutcomes.fetch(
         subId = subId,
@@ -1950,7 +1952,7 @@ class RelayPool @Inject constructor(
         timeoutMs = timeoutMs,
         dispatch = { onAdmitted ->
             sendOneShotBatch(relays, listOf(req), listOf(subId), timeoutMs,
-                includeActiveFeedRelay = includeActiveFeedRelay, onAdmitted = onAdmitted)
+                includeActiveFeedRelay = includeActiveFeedRelay, reuseOnly = reuseOnly, onAdmitted = onAdmitted)
         },
         cleanup = { cleanupOneShotSub(subId) },
         admissionTimeoutMs = ENGAGEMENT_ADMISSION_TIMEOUT_MS,
