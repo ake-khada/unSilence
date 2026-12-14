@@ -4309,6 +4309,7 @@ class RelayPool @Inject constructor(
             var totalEvents = 0
             var verifyFailed = 0
             var capped = false
+            var fresh = false
 
             // Build the directory from accumulated perUrl + seed own relays + bound,
             // then publish. Called PROGRESSIVELY after each transport returns so the
@@ -4337,34 +4338,36 @@ class RelayPool @Inject constructor(
             // each collectDirectory30166 is failure-isolated (catches internally + closes
             // its own ephemeral conn).
             coroutineScope {
-                val results = Channel<Triple<String, List<NostrEvent>, Int>>(DIRECTORY_TRANSPORT_RELAYS.size)
+                val results = Channel<DirectoryBatch>(DIRECTORY_TRANSPORT_RELAYS.size)
                 for (transport in DIRECTORY_TRANSPORT_RELAYS) {
-                    launch {
-                        val (events, failed) = collectDirectory30166(transport)
-                        results.send(Triple(transport, events, failed))
-                    }
+                    launch { results.send(collectDirectory30166(transport)) }
                 }
-                repeat(DIRECTORY_TRANSPORT_RELAYS.size) {
-                    val (transport, events, failed) = results.receive()
-                    verifyFailed += failed
+                repeat(DIRECTORY_TRANSPORT_RELAYS.size) { index ->
+                    val batch = results.receive()
+                    verifyFailed += batch.verifyFailed
                     // Per-transport breakdown — proves the redundancy is actually multi-sourced
                     // (the only field signal that a transport is silently rate-limited/empty).
-                    Log.w(TAG, "DIRECTORY: transport $transport → ${events.size} events ($failed verify-failed)")
+                    Log.w(TAG, "DIRECTORY: transport ${batch.transport} → ${batch.events.size} events " +
+                        "(${batch.verifyFailed} verify-failed, complete=${batch.complete})")
+                    var added = false
                     if (!capped) {
-                        for (ev in events) {
+                        for (ev in batch.events) {
                             totalEvents++
                             val entry = RelayDirectory.parseMonitorEvent(ev.tags, ev.content, ev.pubkey, ev.createdAt)
                                 ?: continue
                             perUrl.getOrPut(entry.url) { mutableListOf() }.add(entry)
+                            added = true
                             if (perUrl.size >= RelayDirectory.MAX_DIRECTORY_ENTRIES) { capped = true; break }
                         }
                     }
-                    rebuildAndPublish()   // progressive emit after each transport completes
+                    // An empty EOSE cannot certify another transport's partial rows.
+                    if (added && batch.complete) fresh = true
+                    if (added || index == 0) rebuildAndPublish() // Always seed configured relays once.
                 }
                 results.close()
             }
 
-            lastDirectoryBuildAt = System.currentTimeMillis()
+            if (fresh) lastDirectoryBuildAt = System.currentTimeMillis()
             val reachable = relayDirectory.values.count { it.reachability == Reachability.REACHABLE }
             val dnsBlocked = relayDirectory.values.count { it.reachability == Reachability.DNS_BLOCKED }
             Log.w(TAG, "DIRECTORY: built ${relayDirectory.size} relays from $totalEvents events " +
@@ -4488,14 +4491,18 @@ class RelayPool @Inject constructor(
         return detail
     }
 
+    private class DirectoryBatch(val transport: String) {
+        val events = mutableListOf<NostrEvent>()
+        var verifyFailed = 0
+        var complete = false
+    }
+
     /** Ephemeral, paginated (A6), VERIFIED (A1) collect of kind-30166 from one transport.
      *  Author-pinned to our trusted monitors; every event is id-hash + Schnorr verified and
-     *  author-allowlisted (relays can return anything) before it's returned. Returns
-     *  (verified events, verification-failure count). Never touches the connections map. */
-    private suspend fun collectDirectory30166(transport: String): Pair<List<NostrEvent>, Int> {
-        val url = normalizeRelayEndpoint(transport) ?: return emptyList<NostrEvent>() to 0
-        val collected = mutableListOf<NostrEvent>()
-        var verifyFailed = 0
+     *  author-allowlisted. Retain partial rows without claiming the query completed. */
+    private suspend fun collectDirectory30166(transport: String): DirectoryBatch {
+        val batch = DirectoryBatch(transport)
+        val url = normalizeRelayEndpoint(transport) ?: return batch
         val conn = relayConnectionFactory.create(url)
 
         fun reqFor(subId: String, until: Long): String = buildJsonArray {
@@ -4509,11 +4516,11 @@ class RelayPool @Inject constructor(
         }.toString()
 
         try {
-            if (!connectTrackedEphemeral(conn)) return collected to verifyFailed
+            if (!connectTrackedEphemeral(conn)) return batch
             val state = withTimeoutOrNull(2_000) {
                 conn.state.first { it == RelayState.CONNECTED || it == RelayState.FAILED || it == RelayState.DISCONNECTED }
             }
-            if (state != RelayState.CONNECTED) return collected to verifyFailed
+            if (state != RelayState.CONNECTED) return batch
 
             // ONE consumeEach for the whole transport — pagination is driven INSIDE the loop by
             // sending the next page's REQ on EOSE. consumeEach cancels the channel when it exits,
@@ -4524,7 +4531,7 @@ class RelayPool @Inject constructor(
             var subId = "dir-${System.nanoTime()}-p0"
             var pageCount = 0
             var pageOldest = Long.MAX_VALUE
-            if (!conn.send(reqFor(subId, until))) return collected to verifyFailed
+            if (!conn.send(reqFor(subId, until))) return batch
 
             // 15s per-transport ceiling — full coverage (the richest transport dumps
             // its bulk late). With the concurrent fetch + progressive publish in
@@ -4534,31 +4541,36 @@ class RelayPool @Inject constructor(
                 conn.messages.consumeEach { raw ->
                     when {
                         raw.startsWith("[\"EVENT\"") -> {
-                            val ev = processor.parseAndVerify(raw, conn) { verifyFailed++ }
+                            val ev = processor.parseAndVerify(raw, conn) { batch.verifyFailed++ }
                             when {
                                 ev == null -> Unit // Request mismatch is not a signature failure.
                                 ev.kind == 30166 && ev.pubkey in DIRECTORY_MONITOR_PUBKEYS -> {
-                                    collected.add(ev)
+                                    batch.events.add(ev)
                                     pageCount++
                                     if (ev.createdAt < pageOldest) pageOldest = ev.createdAt
                                 }
                                 // else: authentic but not a trusted monitor — silently ignore (A1)
                             }
                         }
-                        raw.startsWith("[\"EOSE\"") && extractEoseSubId(raw) == subId -> {
-                            if (conn.requests.request(subId) != null) conn.recordRead(eose = raw, subId = subId)
+                        raw.startsWith("[\"CLOSED\"") && extractSubscriptionIdFromRaw(raw) == subId ->
+                            return@withTimeoutOrNull
+                        raw.startsWith("[\"EOSE\"") && isCompleteEose(raw, subId) && conn.requests.request(subId) != null -> {
+                            conn.recordRead(eose = raw, subId = subId)
                             conn.send("""["CLOSE","$subId"]""")
                             page++
                             val done = pageCount == 0 ||
                                 pageOldest == Long.MAX_VALUE || pageOldest >= until ||
                                 page >= DIRECTORY_MAX_PAGES ||
-                                collected.size >= RelayDirectory.MAX_DIRECTORY_ENTRIES
-                            if (done) return@withTimeoutOrNull
+                                batch.events.size >= RelayDirectory.MAX_DIRECTORY_ENTRIES
+                            if (done) {
+                                batch.complete = true
+                                return@withTimeoutOrNull
+                            }
                             until = pageOldest
                             pageCount = 0
                             pageOldest = Long.MAX_VALUE
                             subId = "dir-${System.nanoTime()}-p$page"
-                            conn.send(reqFor(subId, until))   // next page on the SAME channel
+                            if (!conn.send(reqFor(subId, until))) return@withTimeoutOrNull
                         }
                     }
                 }
@@ -4569,7 +4581,7 @@ class RelayPool @Inject constructor(
         } finally {
             closeTrackedEphemeral(conn)
         }
-        return collected to verifyFailed
+        return batch
     }
 
     /**

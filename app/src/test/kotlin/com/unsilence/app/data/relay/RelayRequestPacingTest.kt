@@ -2261,6 +2261,85 @@ class RelayRequestPacingTest {
         }
     }
 
+    private fun Fixture.useDirectory(monitor: String, vararg transports: String) {
+        check(transports.all { it.endsWith(".test") })
+        fun replace(name: String, value: Any) =
+            pool.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(pool, value)
+        replace("DIRECTORY_MONITOR_PUBKEYS", setOf(monitor))
+        replace("DIRECTORY_TRANSPORT_RELAYS", transports.toList())
+    }
+
+    @Test fun `discovery empty results allow another entry and a useful complete transport earns freshness`() = runBlocking {
+        Fixture().use { f ->
+            val crypto = ZapCryptoTestFixture()
+            val source = "wss://source.test"
+            val known = "wss://known.test"
+            f.useDirectory(crypto.sender.pubkey, source, "wss://other.test")
+            val tags = listOf(listOf("d", known))
+            val report = crypto.signedEvent(crypto.sender, 30166, tags, "")
+            f.remote[source] = listOf(crypto.signedEvent(crypto.attacker, 30166, tags, ""),
+                report.copy(sig = "00".repeat(64)), crypto.signedEvent(crypto.sender, 30166, emptyList(), ""))
+            f.pool.ensureDirectoryFresh()
+            assertTrue(f.pool.directoryFlow.value.isEmpty())
+            assertEquals(0L, field(f.pool, "lastDirectoryBuildAt"))
+            f.remote[source] = listOf(report)
+            f.pool.ensureDirectoryFresh()
+            assertEquals(setOf(known), f.pool.directoryFlow.value.keys)
+            assertTrue(field(f.pool, "lastDirectoryBuildAt") as Long > 0L)
+            val sent = f.requests.size
+            f.pool.ensureDirectoryFresh()
+            assertEquals(sent, f.requests.size)
+            assertEquals(0, f.store.relayMonitorCount())
+        }
+    }
+
+    @Test fun `discovery completed empty sibling cannot certify a partial source`() = runBlocking {
+        Fixture().use { f ->
+            val crypto = ZapCryptoTestFixture()
+            val source = "wss://partial.test"
+            val known = "wss://known.test"
+            f.useDirectory(crypto.sender.pubkey, source, "wss://empty.test")
+            f.held += source
+            val build = async { f.pool.ensureDirectoryFresh() }
+            f.until { f.requests.size == 2 }
+            val id = f.requests.single { it.first == source }.second[1].jsonPrimitive.content
+            val report = crypto.signedEvent(crypto.sender, 30166, listOf(listOf("d", known)), "")
+            val peer = f.sockets.getValue(source)
+            assertTrue(peer.send("""["EVENT","$id",${NostrJson.encodeToString(report)}]"""))
+            assertTrue(peer.close(1000, "done"))
+            withTimeout(3_000) { build.await() }
+            assertEquals(setOf(known), f.pool.directoryFlow.value.keys)
+            assertEquals(0L, field(f.pool, "lastDirectoryBuildAt"))
+        }
+    }
+
+    @Test fun `discovery only a matching CLOSED ends the wait and a refused next page keeps partial rows`() = runBlocking {
+        Fixture().use { f ->
+            val crypto = ZapCryptoTestFixture()
+            val source = "wss://refusal.test"
+            val known = "wss://known.test"
+            f.useDirectory(crypto.sender.pubkey, source)
+            f.held += source
+            val build = async { f.pool.ensureDirectoryFresh() }
+            try {
+                f.until { f.requests.size == 1 }
+                val id = f.requests.single().second[1].jsonPrimitive.content
+                val peer = f.sockets.getValue(source)
+                val report = crypto.signedEvent(crypto.sender, 30166, listOf(listOf("d", known)), "")
+                assertTrue(peer.send("""["CLOSED","unknown","restricted: other"]"""))
+                assertTrue(peer.send("""["EVENT","$id",${NostrJson.encodeToString(report)}]"""))
+                assertTrue(peer.send("""["EOSE","$id"]"""))
+                f.until { f.requests.size == 2 }
+                val next = f.requests.last().second[1].jsonPrimitive.content
+                assertTrue(peer.send("""["CLOSED","$next","restricted: fixture"]"""))
+                assertEquals(Unit, withTimeoutOrNull(3_000) { build.await() })
+                assertFalse(f.pool.directoryBuilding.value)
+                assertEquals(setOf(known), f.pool.directoryFlow.value.keys)
+                assertEquals(0L, field(f.pool, "lastDirectoryBuildAt"))
+            } finally { build.cancelAndJoin() }
+        }
+    }
+
     @Test fun `page diagnostics distinguish operations without printing identifiers`() {
         assertEquals("prof-gap", pageRequestFamily("prof-gap-0123abcd"))
         assertEquals("prof", pageRequestFamily("prof-deadbeef"))
