@@ -270,14 +270,17 @@ internal fun RowScope.AuthorNameRow(
     pubkey: String,
     authorLabel: String,
     nostrAddress: NostrAddressPresentation?,
+    nameFirst: Boolean = false,
 ) {
+    val name = if (nameFirst) Modifier
+        else Modifier.weight(if (nostrAddress != null) 0.45f else 1f, fill = false)
     Text(
         text       = authorLabel,
         color      = MaterialTheme.colorScheme.onSurface,
         style = AppTextStyles.author,
         maxLines   = 1,
         overflow   = TextOverflow.Ellipsis,
-        modifier   = Modifier.weight(if (nostrAddress != null) 0.45f else 1f, fill = false).alignByBaseline(),
+        modifier   = name.alignByBaseline(),
     )
     if (nostrAddress != null) {
         Spacer(Modifier.width(4.dp))

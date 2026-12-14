@@ -109,6 +109,7 @@ internal fun DraftAuthorHeader(
     showDraftMark: Boolean,
     modifier: Modifier = Modifier,
     avatar: (@Composable (Modifier) -> Unit)? = null,
+    nameFirst: Boolean = false,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -118,6 +119,7 @@ internal fun DraftAuthorHeader(
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             AuthorNameRow(
                 pubkey = pubkey.orEmpty(),
+                nameFirst = nameFirst,
                 authorLabel = profile?.displayName?.takeIf { it.isNotBlank() }
                     ?: profile?.name?.takeIf { it.isNotBlank() }
                     ?: pubkey?.let { "${it.take(6)}…${it.takeLast(4)}" } ?: "You",

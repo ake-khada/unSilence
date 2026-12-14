@@ -115,6 +115,7 @@ internal fun PrivateReplies.Below(
                                         row.pubkey, sender, false,
                                         modifier = Modifier.padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
                                         avatar = { CachedReplyAvatar(row.pubkey, sender?.picture, it) },
+                                        nameFirst = true,
                                     ) {
                                         Spacer(Modifier.width(AppType.card.inlineGap))
                                         Icon(Icons.Filled.Lock, "Private reply", tint = BrandDeep, modifier = Modifier.size(16.dp))

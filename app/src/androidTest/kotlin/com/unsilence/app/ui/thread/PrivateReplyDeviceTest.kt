@@ -7,19 +7,25 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.memory.UserEntity
+import com.unsilence.app.data.memory.WotAssertionEntity
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.network.Nip05VerificationController
 import com.unsilence.app.data.relay.InboxPage
 import com.unsilence.app.data.relay.InboxThread
 import com.unsilence.app.data.relay.ThreadRumor
 import com.unsilence.app.data.relay.WotScoreFilter
+import com.unsilence.app.domain.model.AppTextSize
+import com.unsilence.app.ui.common.LocalMinuteClock
 import com.unsilence.app.ui.common.LocalNip05VerificationController
 import com.unsilence.app.ui.common.NoOpNip05VerificationController
 import com.unsilence.app.ui.common.SecureWindow
@@ -202,6 +208,37 @@ class PrivateReplyDeviceTest {
         ui.runOnIdle { showing = false }
         ui.waitUntil(5_000) { profile.subscriptionCount.value == 0 }
         ui.onNodeWithText("Mira Chen").assertDoesNotExist()
+    }
+
+    @Test fun smallScreenKeepsShortSenderNameBesideLockInDeepReply() {
+        val sender = MutableStateFlow(UserEntity(other, name = "Mira", nip05 = "mira@example.org"))
+        val sent = 1_700_000_000L
+        val now = mutableLongStateOf((sent + 480) * 1_000)
+        val note = ThreadRumor("private", other, sent, 1, listOf(listOf("e", "root")), message)
+        val rows = InboxPage(listOf(note), true).forThread("root", emptyList(), "me", null, emptySet()) {
+            WotLookup.Scored(WotAssertionEntity(other, "me", 95))
+        }
+        ui.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 1.3f),
+                LocalMinuteClock provides now,
+            ) {
+                UnsilenceTheme(textSize = AppTextSize.Larger) {
+                    Column(Modifier.widthIn(max = 320.dp)) {
+                        rows.Below("root", 9, WotScoreFilter(), SensitiveContentMode.BLUR) {
+                            CardDataFlow(sender) { sender.value }
+                        }
+                    }
+                }
+            }
+        }
+        ui.onNodeWithContentDescription("Private reply").assertIsDisplayed()
+        ui.onNodeWithText("95").assertIsDisplayed()
+        ui.onNodeWithText("8m").assertIsDisplayed()
+        val layout = mutableListOf<TextLayoutResult>()
+        ui.onNodeWithText("Mira").assertIsDisplayed().assertHasNoClickAction()
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
+        assertFalse("Private sender name was clipped", layout.single().isLineEllipsized(0))
     }
 
     @Test fun loadRequiresConfirmationHidesOnDisposeAndNeverCreatesPublicActions() {
