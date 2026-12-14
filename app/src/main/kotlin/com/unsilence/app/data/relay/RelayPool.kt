@@ -2566,7 +2566,7 @@ class RelayPool @Inject constructor(
         // This handler receives real wire EOSE only, never watchdog/CLOSED/skip.
         idRequestBackoff.onEose(conn, subId)
         _activePages[subId]?.let { page ->
-            if (page.connection === conn) {
+            if (page.connection === conn && isCompleteEose(raw, subId)) {
                 relayCapabilitiesStore.recordRequestSuccess(conn.url)
                 page.endedWithEose.complete(true)
             }
@@ -3628,6 +3628,7 @@ class RelayPool @Inject constructor(
         var totalEvents = 0
         var totalPages = 0
         var completedPages = 0
+        var reachedEnd = false
         var globalOldest = Long.MAX_VALUE
         val deadline = System.currentTimeMillis() + timeoutMs
 
@@ -3687,7 +3688,11 @@ class RelayPool @Inject constructor(
                     "family=${pageRequestFamily(subIdPrefix)} events=$pageCount " +
                     "elapsed=${elapsed}ms budget=${timeoutMs}ms tor=${conn.usesTorTimeouts}")
             }
-            if (gotEose != true || pageCount < 450) break
+            if (gotEose != true) break
+            if (pageCount < 450) {
+                reachedEnd = true
+                break
+            }
         }
 
         return PaginatedFetchResult(
@@ -3696,6 +3701,7 @@ class RelayPool @Inject constructor(
             oldestCreatedAt = if (globalOldest < Long.MAX_VALUE) globalOldest else 0L,
             relay = conn.url,
             completedPages = completedPages,
+            reachedEnd = reachedEnd,
         )
     }
 
@@ -4187,10 +4193,10 @@ class RelayPool @Inject constructor(
                     Log.d(TAG, "Monitor page $page: $count events")
                 },
             )
-            val monitorCount = memoryEventStore.get().getRelayMonitors().size
+            val monitorCount = memoryEventStore.get().relayMonitorCount()
             Log.d(TAG, "Relay monitors: $monitorCount in MES " +
                 "(${result.totalPages} pages, ${result.totalEvents} events)")
-            true
+            result.reachedEnd
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Monitor fetch failed: ${e.message}")

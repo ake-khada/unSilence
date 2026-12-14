@@ -62,6 +62,7 @@ class RelayRequestPacingTest {
         private val stallFirstUpgrade: Boolean = false,
         private val limitEngagementHistory: Boolean = false,
         private val followerIndexes: Boolean = false,
+        private val monitorRelay: Boolean = false,
         tor: Boolean = false,
         torReady: Boolean = true,
     ) : AutoCloseable {
@@ -120,6 +121,7 @@ class RelayRequestPacingTest {
             val request = chain.request()
             val relay = "wss://${request.url.host}"
             check(request.url.host.endsWith(".test") || (bridgeLoopback && isBridgeFallbackRelay(relay)) ||
+                (monitorRelay && relay == RelayPool.RELAY_MONITOR_URL) ||
                 (followerIndexes && relay in FOLLOWER_INDEX_RELAY_URLS)) { "External network forbidden" }
             chain.proceed(request.newBuilder().header("X-Fixture-Relay", "wss://${request.url.host}").url(server.url("/")).build())
         }.build()
@@ -2196,6 +2198,69 @@ class RelayRequestPacingTest {
         }
     }
 
+    @Test fun `monitor EOSE may finish an empty refresh but CLOSED never does`() = runBlocking {
+        Fixture(monitorRelay = true).use { f ->
+            val url = RelayPool.RELAY_MONITOR_URL
+            assertTrue(f.pool.fetchRelayMonitors())
+            f.closed += url
+            assertFalse(f.pool.fetchRelayMonitors())
+            assertEquals(listOf(url, url), f.requests.map { it.first })
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `monitor timeout leaves the next launch eligible`() = runBlocking {
+        Fixture(monitorRelay = true).use { f ->
+            val url = RelayPool.RELAY_MONITOR_URL
+            prepare(f, url)
+            val dispatcher = StandardTestDispatcher()
+            val refresh = async(dispatcher) { f.pool.fetchRelayMonitors() }
+            dispatcher.scheduler.runCurrent()
+            f.until { f.requests.size == 1 }
+            dispatcher.scheduler.advanceTimeBy(30_001)
+            dispatcher.scheduler.runCurrent()
+            assertTrue(refresh.isCompleted)
+            assertFalse(refresh.await())
+            f.until { f.closes.size == 1 }
+            assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
+            f.held.clear()
+            assertTrue(f.pool.fetchRelayMonitors())
+        }
+    }
+
+    @Test fun `monitor partial EOSE frame followed by a closed socket cannot certify a refresh`() = runBlocking {
+        Fixture(monitorRelay = true).use { f ->
+            val url = RelayPool.RELAY_MONITOR_URL
+            prepare(f, url)
+            val refresh = async { f.pool.fetchRelayMonitors() }
+            f.until { f.requests.size == 1 }
+            val id = f.requests.single().second[1].jsonPrimitive.content
+            throughListener(f, url, """["EOSE","$id"""")
+            assertTrue(f.sockets.getValue(url).close(1000, "done"))
+            assertEquals(false, withTimeoutOrNull(3_000) { refresh.await() })
+        }
+    }
+
+    @Test fun `monitor full page EOSE cannot cover a skipped next request`() = runBlocking {
+        Fixture(monitorRelay = true).use { f ->
+            val url = RelayPool.RELAY_MONITOR_URL
+            prepare(f, url)
+            val refresh = async { f.pool.fetchRelayMonitors() }
+            f.until { f.requests.size == 1 }
+            val id = f.requests.single().second[1].jsonPrimitive.content
+            // Model a full page without forging any events from the pinned monitor.
+            val state = requireNotNull((field(f.pool, "_activePages") as Map<*, *>)[id])
+            (field(state, "eventCount") as AtomicInteger).set(450)
+            assertTrue(f.pool.sendToRelay(url, """["REQ","other",{"kinds":[1]}]"""))
+            f.until { f.requests.size == 2 }
+            throughListener(f, url, """["CLOSED","other","rate-limited: bandwidth budget"]""", """["EOSE","$id"]""")
+            assertTrue(f.pool.isRateLimited(url))
+            assertFalse(refresh.await())
+            assertFalse(f.pool.fetchRelayMonitors())
+            assertEquals(2, f.requests.size)
+        }
+    }
+
     @Test fun `page diagnostics distinguish operations without printing identifiers`() {
         assertEquals("prof-gap", pageRequestFamily("prof-gap-0123abcd"))
         assertEquals("prof", pageRequestFamily("prof-deadbeef"))
@@ -2213,7 +2278,7 @@ class RelayRequestPacingTest {
             val page = async { f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject {}, "prof") }
             f.until { f.requests.size == 1 }
             connection(f, url).close()
-            assertEquals(PaginatedFetchResult(0, 1, 0, url, 0), withTimeoutOrNull(3_000) { page.await().single() })
+            assertEquals(PaginatedFetchResult(0, 1, 0, url, 0, false), withTimeoutOrNull(3_000) { page.await().single() })
             assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
         }
     }
@@ -2225,7 +2290,7 @@ class RelayRequestPacingTest {
             val page = async { f.pool.fetchPaginatedEvents(listOf(url), buildJsonObject {}, "prof") }
             f.until { f.requests.size == 1 }
             assertTrue(f.sockets.getValue(url).close(1000, "server done"))
-            assertEquals(PaginatedFetchResult(0, 1, 0, url, 0), withTimeoutOrNull(3_000) { page.await().single() })
+            assertEquals(PaginatedFetchResult(0, 1, 0, url, 0, false), withTimeoutOrNull(3_000) { page.await().single() })
             f.until { f.active.get() == 0 }
         }
     }
@@ -2245,7 +2310,7 @@ class RelayRequestPacingTest {
             // Break the transport underneath the reader, without calling RelayConnection.close().
             (field(connection(f, url), "ws") as WebSocket).cancel()
             val result = withTimeoutOrNull(3_000) { page.await().single() }
-            assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url, 0), result)
+            assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url, 0, false), result)
             assertTrue((field(f.pool, "_activePages") as Map<*, *>).isEmpty())
         }
     }
@@ -2319,7 +2384,7 @@ class RelayRequestPacingTest {
                 dispatcher.scheduler.runCurrent()
                 assertTrue(page.isCompleted)
                 val completed = if (end == "eose") 1 else 0
-                assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url, completed), page.await().single())
+                assertEquals(PaginatedFetchResult(1, 1, event.createdAt, url, completed, end == "eose"), page.await().single())
                 assertEquals(listOf(1 to 1), counts)
                 f.until { (url to id) in f.closes }
                 assertEquals(1, f.closes.count { it == url to id })

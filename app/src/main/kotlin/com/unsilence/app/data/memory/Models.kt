@@ -416,6 +416,8 @@ data class PaginatedFetchResult(
     val relay: String,
     /** Sent pages for which this relay returned EOSE, including empty pages. */
     val completedPages: Int,
+    /** A short page ended in EOSE. A full page may still need a follow-up that never got sent. */
+    val reachedEnd: Boolean,
 )
 
 // ── NIP-30 Custom Emoji ────────────────────────────────────────────────────
