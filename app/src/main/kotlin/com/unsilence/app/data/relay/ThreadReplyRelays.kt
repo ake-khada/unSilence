@@ -52,12 +52,24 @@ internal class PendingCopies(
     private val senderInbox: List<String>,
 ) {
     private val accepted = mutableSetOf<String>()
+    private val failures = mutableMapOf<String, InboxWrite>()
     val recipientAccepted get() = packets.recipient.id in accepted
     val senderAccepted get() = packets.sender.id in accepted
     val complete get() = recipientAccepted && senderAccepted
+    val authRelays get() = senderInbox.filter { !senderAccepted || (!recipientAccepted && it in recipientInbox) }
+    val failure get() = failures.values.minOrNull()
 
-    fun acknowledge(id: String) {
-        if (id == packets.recipient.id || id == packets.sender.id) accepted.add(id)
+    fun beginAttempt() = failures.clear()
+
+    fun acknowledge(id: String, result: InboxWrite = InboxWrite.Accepted) {
+        if (id != packets.recipient.id && id != packets.sender.id || id in accepted) return
+        if (result == InboxWrite.Accepted) {
+            accepted.add(id)
+            failures.remove(id)
+        } else {
+            // Prefer a specific authentication problem over a generic rejection elsewhere.
+            failures[id] = minOf(failures[id] ?: result, result)
+        }
     }
 
     /** At most one connection per distinct server, including shared inboxes. */
@@ -123,17 +135,18 @@ internal class ThreadReplyRelays @Inject constructor(
         return pool.withInboxConnection(connection, allowed) { action(connection, allowed) }
     }
 
-    internal suspend fun deliver(copies: PendingCopies, active: () -> Boolean) {
+    internal suspend fun deliver(copies: PendingCopies, active: () -> Boolean, auth: InboxWriteAuth?) {
         val owner = copies.owner
+        copies.beginAttempt()
         withTimeoutOrNull(10_000) {
             channelFlow {
                 for ((url, wraps) in copies.remaining()) launch {
                     open(owner, url, active) { connection, allowed ->
-                        connection.deliverWraps(wraps, allowed) { id -> trySend(id) }
+                        connection.deliverWraps(url, wraps, allowed, auth) { id, result -> trySend(id to result) }
                     }
                 }
-            }.firstOrNull { id ->
-                copies.acknowledge(id)
+            }.firstOrNull { (id, result) ->
+                copies.acknowledge(id, result)
                 copies.complete
             }
         }

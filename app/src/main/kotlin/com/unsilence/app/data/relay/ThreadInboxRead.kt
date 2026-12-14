@@ -6,6 +6,7 @@ import com.vitorpamplona.quartz.nip01Core.relay.normalizer.RelayUrlNormalizer
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip42RelayAuth.RelayAuthEvent
 import java.util.UUID
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -18,25 +19,80 @@ private fun control(frame: String): JsonArray? {
 
 private fun JsonArray.stringAt(index: Int) = (getOrNull(index) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
+internal enum class InboxWrite { Accepted, AuthRequired, AuthFailed, Restricted, Rejected }
+
+private fun JsonArray.writeResult(): InboxWrite? {
+    // NIP-01 requires a message and permits an extra parameter, e.g. a rate limit duration.
+    if (size !in 4..5 || stringAt(0) != "OK") return null
+    val message = stringAt(3) ?: return null
+    return when (this[2]) {
+        JsonPrimitive(true) -> InboxWrite.Accepted
+        JsonPrimitive(false) -> when {
+            message.startsWith("auth-required:") -> InboxWrite.AuthRequired
+            message.startsWith("restricted:") -> InboxWrite.Restricted
+            else -> InboxWrite.Rejected
+        }
+        else -> null
+    }
+}
+
+/** Snapshot before concurrent sends. A recipient's list alone can never authorize a proof. */
+internal class InboxWriteAuth(copies: PendingCopies, selected: Set<String>, signer: NostrSignerSync?) {
+    val relays = copies.authRelays.intersect(selected)
+    val signer = signer?.takeIf { it.pubKey == copies.owner }
+}
+
+/** One connection, one challenge, one proof. A failed opt-in never falls back to writing anonymously. */
+private suspend fun RelayConnection.authenticateWrite(
+    inbox: String, signer: NostrSignerSync, active: () -> Boolean,
+): Boolean {
+    var proofId: String? = null
+    repeat(8) {
+        if (!active()) return false
+        val frame = messages.receiveCatching().getOrNull() ?: return false
+        val reply = control(frame) ?: return@repeat
+        val token = reply.stringAt(1) ?: return@repeat
+        when (reply.stringAt(0)) {
+            "AUTH" -> {
+                if (proofId != null || reply.size != 2 || token.isBlank() || token.length > 1_024 || !active()) return false
+                val proof = signer.sign(RelayAuthEvent.build(RelayUrlNormalizer.normalize(inbox), token))
+                if (!active() || !send("""["AUTH",${toEventJson(proof)}]""")) return false
+                proofId = proof.id
+            }
+            "OK" -> if (token == proofId) return reply.writeResult() == InboxWrite.Accepted
+        }
+    }
+    return false
+}
+
 internal suspend fun RelayConnection.deliverWraps(
+    inbox: String,
     wraps: List<Event>,
     active: () -> Boolean,
-    onAccepted: (String) -> Unit,
+    auth: InboxWriteAuth? = null,
+    onResult: (String, InboxWrite) -> Unit,
 ) {
+    if (auth != null && inbox in auth.relays) {
+        val signer = auth.signer
+        if (signer == null || withTimeoutOrNull(4_000) { authenticateWrite(inbox, signer, active) } != true) {
+            if (!active()) return
+            for (wrap in wraps) onResult(wrap.id, InboxWrite.AuthFailed)
+            return
+        }
+    }
     val sent = mutableSetOf<String>()
     for (wrap in wraps) {
         require(wrap.kind == 1059)
         if (active() && send("""["EVENT",${toEventJson(wrap)}]""")) sent.add(wrap.id)
     }
     if (sent.isEmpty()) return
-    var remaining = 12
-    for (frame in messages) {
-        if (!active() || remaining-- <= 0) return
-        val reply = control(frame) ?: continue
-        if (reply.stringAt(0) != "OK") continue // Never sign a challenge while delivering.
-        val id = reply.stringAt(1) ?: continue
-        if (id in sent && reply.getOrNull(2) == JsonPrimitive(true)) onAccepted(id)
-        sent.remove(id)
+    repeat(12) {
+        val frame = messages.receiveCatching().getOrNull() ?: return
+        if (!active()) return
+        val reply = control(frame) ?: return@repeat
+        val id = reply.stringAt(1) ?: return@repeat
+        val result = reply.writeResult() ?: return@repeat
+        if (sent.remove(id)) onResult(id, result)
         if (sent.isEmpty()) return
     }
 }

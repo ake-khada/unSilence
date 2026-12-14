@@ -3,6 +3,7 @@ package com.unsilence.app.ui.thread
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.*
@@ -10,6 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.relay.PRIVATE_REPLY_LIMIT
@@ -52,6 +55,7 @@ internal fun PrivateReplyScreen(
         busy = model.busy, error = model.error,
         onChange = { model.text = it }, onReview = { model.prepare(target) },
         onEdit = model::edit, onConfirm = model::confirm, onDismiss = onDismiss,
+        authRelays = if (model.busy) emptyList() else model.copies?.authRelays ?: model.plan?.senderInbox.orEmpty(),
     )
 }
 
@@ -60,13 +64,21 @@ internal fun PrivateReplyEditor(
     recipient: String, profile: UserEntity?, text: String,
     reviewing: Boolean, pending: Boolean, busy: Boolean, error: String?,
     onChange: (String) -> Unit, onReview: () -> Unit, onEdit: () -> Unit,
-    onConfirm: () -> Unit, onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit, onDismiss: () -> Unit,
+    authRelays: List<String> = emptyList(),
 ) {
     SecureWindow()
     val keyboard = LocalSoftwareKeyboardController.current
     val notice = LocalShowSnackbar.current
     var leaving by remember { mutableStateOf(false) }
+    var selected by remember(recipient, reviewing, pending, authRelays) { mutableStateOf(emptySet<String>()) }
+    fun confirm() {
+        val once = selected
+        selected = emptySet()
+        onConfirm(once)
+    }
     fun close() {
+        selected = emptySet()
         when {
             busy -> notice("Waiting for relay…")
             pending -> leaving = true
@@ -104,6 +116,24 @@ internal fun PrivateReplyEditor(
                     color = TextSecondary, style = AppTextStyles.bodySmall)
             }
             if (error != null) Text(error, color = Like, style = AppTextStyles.body)
+            if (reviewing && !busy && authRelays.isNotEmpty()) {
+                Text("Authenticate for this attempt (optional)", color = TextPrimary, style = AppTextStyles.body)
+                Text("Selected inbox relays can identify you and may link you to the recipient. Your reply stays encrypted.",
+                    color = TextSecondary, style = AppTextStyles.bodySmall)
+                for (url in authRelays) {
+                    val checked = url in selected
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(checked, role = Role.Checkbox) {
+                            selected = if (it) selected + url else selected - url
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(AppType.card.gap),
+                    ) {
+                        Checkbox(checked, onCheckedChange = null)
+                        Text(url, color = TextPrimary, style = AppTextStyles.bodySmall)
+                    }
+                }
+            }
             if (reviewing || busy) Text(text, color = TextPrimary, style = AppTextStyles.bodyLarge)
             else PlainComposerText(
                 "private", text, "Write a private reply", maxLength = PRIVATE_REPLY_LIMIT, onChange = onChange,
@@ -117,9 +147,9 @@ internal fun PrivateReplyEditor(
             pending -> ComposerActions {
                 TextButton(onClick = ::close) { Text("Close", color = TextSecondary) }
                 Spacer(Modifier.weight(1f))
-                ComposerButton("Retry", true, onConfirm)
+                ComposerButton("Retry", true, ::confirm)
             }
-            reviewing -> ConfirmActions(onCancel = onEdit, onConfirm = onConfirm)
+            reviewing -> ConfirmActions(onCancel = ::close, onConfirm = ::confirm)
             else -> ComposerActions {
                 Spacer(Modifier.weight(1f))
                 ComposerButton(if (error == null) "Post" else "Retry", text.isNotBlank()) { keyboard?.hide(); onReview() }

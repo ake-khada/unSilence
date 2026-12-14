@@ -95,17 +95,160 @@ class ThreadReplyRelaysTest {
         receive("""["OK","${parent.id}",true,""]""")
         receive("""["OK","${packets.recipient.id}",true,""]""")
         receive("""["OK","${packets.sender.id}",false,""]""")
-        conn.deliverWraps(plan.getValue(inbox), { true }, copies::acknowledge)
+        conn.deliverWraps(inbox, plan.getValue(inbox), { true }, onResult = copies::acknowledge)
         assertTrue(copies.recipientAccepted)
         assertFalse(copies.senderAccepted)
         assertEquals(2, peer.sent.size)
         assertTrue(peer.sent.all { it.startsWith("[\"EVENT\"") && body !in it && parent.id !in it })
         val retry = copies.remaining().getValue(inbox)
         receive("""["OK","${packets.sender.id}",true,""]""")
-        conn.deliverWraps(retry, { true }, copies::acknowledge)
+        conn.deliverWraps(inbox, retry, { true }, onResult = copies::acknowledge)
         assertEquals(peer.sent[1], peer.sent.last())
         assertTrue(copies.complete)
         assertTrue(copies.remaining().isEmpty())
+    }
+
+    @Test fun malformedOkCannotConsumeTheRealAcknowledgement() = runTest {
+        val accepted = mutableListOf<String>()
+        receive("""["OK","${packets.sender.id}","true",""]""")
+        receive("""["OK","${packets.sender.id}",true,""]""")
+        conn.deliverWraps(inbox, listOf(packets.sender), { true }) { id, result ->
+            assertEquals(InboxWrite.Accepted, result)
+            accepted.add(id)
+        }
+        assertEquals(listOf(packets.sender.id), accepted)
+    }
+
+    private fun shared() = PendingCopies(sender.pubKey, packets, listOf(inbox), listOf(inbox))
+
+    @Test fun sharedInboxNeedsOnlyOneOptedInProofBeforeEitherCopy() = runTest {
+        val copies = shared()
+        val auth = InboxWriteAuth(copies, setOf(inbox), sender)
+        val sending = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.deliverWraps(inbox, copies.remaining().getValue(inbox), { true }, auth, copies::acknowledge)
+        }
+        assertTrue(peer.sent.isEmpty())
+        receive("""["NOTICE","hello"]""")
+        receive("""["AUTH","this connection"]""")
+        yield()
+        val command = NostrJson.parseToJsonElement(peer.sent.single()).jsonArray
+        assertEquals("AUTH", command[0].jsonPrimitive.content)
+        val proof = NostrJson.decodeFromString<EventDto>(command[1].toString())
+        assertTrue(proof.hasValidCanonicalSignature())
+        assertEquals(sender.pubKey, proof.pubkey)
+        assertEquals(22242, proof.kind)
+        assertEquals(setOf(listOf("relay", "$inbox/"), listOf("challenge", "this connection")), proof.tags.toSet())
+        assertEquals("", proof.content)
+        receive("""["OK","${packets.sender.id}",true,""]""")
+        yield()
+        assertEquals(1, peer.sent.size)
+        assertFalse(copies.senderAccepted)
+        receive("""["OK","${proof.id}",true,""]""")
+        yield()
+        assertEquals(listOf(packets.recipient, packets.sender).map { """["EVENT",${toEventJson(it)}]""" }, peer.sent.drop(1))
+        assertFalse(copies.recipientAccepted || copies.senderAccepted)
+        receive("""["AUTH","do not sign again"]""")
+        receive("""["OK","${packets.sender.id}",true,""]""")
+        receive("""["OK","${packets.recipient.id}",true,""]""")
+        sending.await()
+        assertTrue(copies.complete)
+        assertEquals(3, peer.sent.size)
+    }
+
+    @Test fun recipientOnlyAndUnselectedOwnInboxesCannotPromptAProof() = runTest {
+        val mine = "wss://mine.example"
+        val other = "wss://mine.example/other"
+        val copies = PendingCopies(sender.pubKey, packets, listOf(other), listOf(mine, inbox))
+        val auth = InboxWriteAuth(copies, setOf(mine, other), sender)
+        assertEquals(setOf(mine), auth.relays)
+        for (url in listOf(other, inbox)) {
+            val wraps = copies.remaining().getValue(url)
+            receive("""["AUTH","temptation"]""")
+            receive("""["OK","${wraps.single().id}",false,"auth-required: sign in"]""")
+            conn.deliverWraps(url, wraps, { true }, auth, copies::acknowledge)
+        }
+        assertEquals(2, peer.sent.size)
+        assertTrue(peer.sent.all { it.startsWith("[\"EVENT\"") })
+        assertEquals(InboxWrite.AuthRequired, copies.failure)
+        assertEquals(3, copies.remaining().size)
+    }
+
+    @Test fun missingChallengeWrongOwnerAndInvalidChallengesNeverSend() = runTest {
+        val copies = shared()
+        suspend fun attempt(signer: NostrSignerSync?) {
+            val auth = InboxWriteAuth(copies, setOf(inbox), signer)
+            copies.beginAttempt()
+            conn.deliverWraps(inbox, copies.remaining().getValue(inbox), { true }, auth, copies::acknowledge)
+            assertEquals(InboxWrite.AuthFailed, copies.failure)
+            assertTrue(peer.sent.isEmpty())
+        }
+        attempt(null)
+        attempt(viewer)
+        attempt(sender) // No challenge within the bounded wait.
+        for (challenge in listOf("""["AUTH",""]""", """["AUTH","x",1]""", """["AUTH","${"x".repeat(1025)}"]""")) {
+            receive(challenge)
+            attempt(sender)
+        }
+        repeat(8) { receive("malformed") }
+        receive("""["AUTH","over budget"]""")
+        attempt(sender)
+    }
+
+    @Test fun refusedStaleOrReplacedProofNeverPublishesOrSignsAgain() = runTest {
+        for (failure in listOf("denied", "replaced", "wrong type", "timeout", "session changed", "late denial")) {
+            peer.sent.clear()
+            var active = true
+            val copies = shared()
+            val auth = InboxWriteAuth(copies, setOf(inbox), sender)
+            receive("""["AUTH","one"]""")
+            val sending = async(start = CoroutineStart.UNDISPATCHED) {
+                conn.deliverWraps(inbox, copies.remaining().getValue(inbox), { active }, auth, copies::acknowledge)
+            }
+            val proof = NostrJson.parseToJsonElement(peer.sent.single()).jsonArray[1].jsonObject
+            val id = proof.getValue("id").jsonPrimitive.content
+            when (failure) {
+                "denied" -> receive("""["OK","$id",false,"restricted: no"]""")
+                "replaced" -> receive("""["AUTH","two"]""")
+                "wrong type" -> receive("""["OK","$id","true",""]""")
+                "session changed", "late denial" -> {
+                    active = false
+                    receive("""["OK","$id",${failure == "session changed"},""]""")
+                }
+            }
+            sending.await()
+            assertEquals(1, peer.sent.size)
+            assertFalse(copies.senderAccepted || copies.recipientAccepted)
+            if (active) assertEquals(InboxWrite.AuthFailed, copies.failure) else assertNull(copies.failure)
+        }
+    }
+
+    @Test fun optionalOkParameterStillReportsTheRefusalWithoutRetry() = runTest {
+        val copies = shared()
+        val sending = async(start = CoroutineStart.UNDISPATCHED) {
+            conn.deliverWraps(inbox, listOf(packets.sender), { true }, onResult = copies::acknowledge)
+        }
+        receive("""["OK","${packets.sender.id}",true]""")
+        receive("""["OK","${packets.sender.id}",false,"rate-limited: wait","2500"]""")
+        conn.close()
+        sending.await()
+        assertEquals(InboxWrite.Rejected, copies.failure)
+        assertFalse(copies.senderAccepted)
+        assertEquals(1, peer.sent.size)
+    }
+
+    @Test fun onlyMatchingWriteRejectionsAreClassifiedAndNeverResent() = runTest {
+        for ((reason, failure) in listOf("auth-required: x" to InboxWrite.AuthRequired,
+            "restricted: x" to InboxWrite.Restricted, "other" to InboxWrite.Rejected)) {
+            peer.sent.clear()
+            val copies = shared()
+            receive("""["OK","${parent.id}",false,"auth-required: irrelevant"]""")
+            receive("""["OK","${packets.sender.id}",false,"$reason"]""")
+            receive("""["OK","${packets.recipient.id}",true,""]""")
+            conn.deliverWraps(inbox, copies.remaining().getValue(inbox), { true }, onResult = copies::acknowledge)
+            assertEquals(failure, copies.failure)
+            assertEquals(listOf(packets.sender), copies.remaining().getValue(inbox))
+            assertEquals(2, peer.sent.size)
+        }
     }
 
     @Test fun readsMatchThreadAndViewerDeduplicateAndDoNotTouchPublicState() = runTest {
@@ -239,7 +382,7 @@ class ThreadReplyRelaysTest {
         active = false
         wrap(sub(), packets.recipient)
         assertFalse(read.await())
-        conn.deliverWraps(listOf(packets.sender), { active }) { fail() }
+        conn.deliverWraps(inbox, listOf(packets.sender), { active }) { _, _ -> fail() }
         assertFalse(conn.readWraps(processor, sender, thread, InboxBudget(), inbox) { active })
         assertEquals(1, peer.sent.size)
     }

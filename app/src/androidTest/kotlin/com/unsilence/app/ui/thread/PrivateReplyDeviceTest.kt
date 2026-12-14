@@ -126,6 +126,42 @@ class PrivateReplyDeviceTest {
         ui.runOnIdle { assertFalse(dismissed) }
     }
 
+    @Test fun authenticationIsNamedOptionalAndConsumedByOneConfirmationOrRetry() {
+        val first = "wss://mine.example"
+        val second = "wss://shared.example/inbox"
+        var reviewing by mutableStateOf(true)
+        var pending by mutableStateOf(false)
+        val attempts = mutableListOf<Set<String>>()
+        ui.setContent {
+            UnsilenceTheme {
+                Column(Modifier.widthIn(max = 320.dp)) {
+                    PrivateReplyEditor(other, null, message, reviewing, pending, false,
+                        if (pending) "An inbox relay rejected a copy." else null,
+                        {}, { reviewing = true }, { reviewing = false },
+                        { attempts.add(it); pending = true }, { fail() },
+                        authRelays = if (pending) listOf(second) else listOf(first, second))
+                }
+            }
+        }
+        ui.onNodeWithText("may link you to the recipient", substring = true).assertExists()
+        ui.onNodeWithText(first).assertIsOff().performScrollTo().performClick().assertIsOn()
+        ui.onNodeWithText(second).assertIsOff()
+        ui.onNodeWithText("Cancel").performClick()
+        ui.onNodeWithText(first).assertDoesNotExist()
+        ui.onNodeWithText("Post").performClick()
+        ui.onNodeWithText(first).assertIsOff()
+        ui.onNodeWithText(second).assertIsOff().performScrollTo().performClick().assertIsOn()
+        ui.onNode(hasClickAction() and hasText("Confirm")).performClick()
+        ui.onNodeWithText(first).assertDoesNotExist()
+        ui.onNodeWithText(second).assertIsOff()
+        ui.onNodeWithText("An inbox relay rejected a copy.").assertExists()
+        ui.onNodeWithText("Retry").performClick()
+        ui.onNodeWithText(second).assertIsOff().performScrollTo().performClick().assertIsOn()
+        ui.onNodeWithText("Retry").performClick()
+        ui.onNodeWithText(second).assertIsOff()
+        ui.runOnIdle { assertEquals(listOf(setOf(second), emptySet(), setOf(second)), attempts) }
+    }
+
     @Test fun loadRequiresConfirmationHidesOnDisposeAndNeverCreatesPublicActions() {
         var loads = 0
         var local by mutableStateOf(false)

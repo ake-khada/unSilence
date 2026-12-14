@@ -80,9 +80,12 @@ class ThreadReplyDelivery @Inject internal constructor(
             PendingCopies(account, packets, plan.recipientInbox, plan.senderInbox).takeIf { local(account) }
         }
 
-    internal suspend fun send(copies: PendingCopies): Boolean = withContext(Dispatchers.IO) {
+    internal suspend fun send(copies: PendingCopies, selected: Set<String>): Boolean = withContext(Dispatchers.IO) {
         val sending = currentCoroutineContext().job
-        sendConfirmedReply(copies, { sending.isActive && local(copies.owner) }, inbox::deliver)
+        sendConfirmedReply(copies, { sending.isActive && local(copies.owner) }) { pending, active ->
+            val auth = if (selected.isEmpty()) null else InboxWriteAuth(pending, selected, signing.getSignerSync())
+            inbox.deliver(pending, active, auth)
+        }
     }
 
     internal suspend fun read(account: String, thread: InboxThread): InboxPage? = withContext(Dispatchers.IO) {

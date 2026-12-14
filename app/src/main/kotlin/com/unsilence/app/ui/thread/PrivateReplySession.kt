@@ -10,6 +10,7 @@ import com.unsilence.app.data.relay.ReplyAudience
 import com.unsilence.app.data.memory.*
 import com.unsilence.app.data.relay.InboxPage
 import com.unsilence.app.data.relay.InboxThread
+import com.unsilence.app.data.relay.InboxWrite
 import com.unsilence.app.data.relay.ThreadRumor
 import com.unsilence.app.data.relay.parseContentWarning
 import com.unsilence.app.data.relay.parseNip10Threading
@@ -26,10 +27,19 @@ import kotlinx.coroutines.launch
 internal const val LOCAL_SIGNER_REQUIRED = "Private replies require a local key."
 internal const val REPLY_UNAVAILABLE = "Private reply unavailable."
 
-internal fun PendingCopies.unconfirmedMessage(): String = when {
-    recipientAccepted -> "Recipient’s copy accepted. Your copy is unconfirmed."
-    senderAccepted -> "Your copy was accepted. Recipient’s copy unconfirmed."
-    else -> "Delivery unconfirmed. The copies may have arrived."
+internal fun PendingCopies.unconfirmedMessage(): String {
+    val reason = when (failure) {
+        InboxWrite.AuthRequired -> "An inbox relay refused a copy. It requires authentication."
+        InboxWrite.AuthFailed -> "Couldn’t authenticate with a selected inbox relay."
+        InboxWrite.Restricted -> "An inbox relay denied permission to post."
+        InboxWrite.Rejected -> "An inbox relay rejected a copy."
+        else -> null
+    }
+    return when {
+        recipientAccepted -> "Recipient’s copy accepted. " + (reason ?: "Your copy is unconfirmed.")
+        senderAccepted -> "Your copy was accepted. " + (reason ?: "Recipient’s copy unconfirmed.")
+        else -> reason ?: "Delivery unconfirmed. The copies may have arrived."
+    }
 }
 
 /** The editor owns the only draft and retry packets. Neither enters saved state. */
@@ -66,7 +76,7 @@ internal class PrivateReplyViewModel @Inject constructor(
         error = null
     }
 
-    fun confirm() {
+    fun confirm(selected: Set<String>) {
         val ready = plan ?: return
         val owner = delivery.owner ?: return
         if (busy || sent) return
@@ -77,7 +87,7 @@ internal class PrivateReplyViewModel @Inject constructor(
                 return@perform
             }
             copies = pending
-            if (delivery.send(pending)) sent = true
+            if (delivery.send(pending, selected)) sent = true
             else error = pending.unconfirmedMessage()
         }
     }

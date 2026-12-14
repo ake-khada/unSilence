@@ -73,4 +73,32 @@ class ThreadReplyDeliveryTest {
         assertFalse(copies.senderAccepted)
         assertTrue(copies.unconfirmedMessage().contains("may have arrived"))
     }
+
+    @Test fun retryOffersOnlyOwnRelaysStillNeededForAnOutstandingCopy() {
+        val shared = "wss://shared.example"
+        val pending = PendingCopies(author.pubKey, packets, theirs + shared, mine + shared)
+        assertEquals(mine + shared, pending.authRelays)
+        pending.acknowledge(packets.sender.id)
+        assertEquals(listOf(shared), pending.authRelays)
+        pending.acknowledge(packets.recipient.id)
+        assertTrue(pending.authRelays.isEmpty())
+    }
+
+    @Test fun specificRefusalsFollowOnlyOutstandingCopiesAndTheCurrentAttempt() {
+        copies.acknowledge(packets.sender.id, InboxWrite.Rejected)
+        assertTrue(copies.unconfirmedMessage().contains("rejected"))
+        copies.acknowledge(packets.sender.id, InboxWrite.AuthRequired)
+        copies.acknowledge(packets.sender.id, InboxWrite.Rejected)
+        assertTrue(copies.unconfirmedMessage().contains("requires authentication"))
+        copies.acknowledge(packets.sender.id)
+        copies.acknowledge(packets.sender.id, InboxWrite.AuthRequired)
+        assertNull(copies.failure)
+        copies.acknowledge(packets.recipient.id, InboxWrite.AuthFailed)
+        assertTrue(copies.unconfirmedMessage().contains("authenticate"))
+        assertTrue(copies.unconfirmedMessage().contains("Your copy was accepted"))
+        copies.beginAttempt()
+        assertEquals("Your copy was accepted. Recipient’s copy unconfirmed.", copies.unconfirmedMessage())
+        copies.acknowledge(packets.recipient.id, InboxWrite.Restricted)
+        assertTrue(copies.unconfirmedMessage().contains("denied permission"))
+    }
 }
