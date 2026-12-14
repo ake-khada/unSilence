@@ -125,14 +125,40 @@ class SecretRecordMigrationTest {
         assertTrue(second == PendingMuteJournalStore(store(name)).load(other))
     }
 
-    @Test fun failedCopyServesAndPreservesLegacyUntilVerifiedRetry() {
-        val name = fixture()
-        legacy(name, mapOf("signer_type" to "AMBER", "pub_hex" to owner))
+    private fun withBlockedWrite(name: String, check: () -> Unit) {
         val temporary = File(context.noBackupFilesDir, "$name.v1.new")
         assertTrue(temporary.mkdir())
         val blocker = File(temporary, "test")
         blocker.writeText("fixture")
         try {
+            check()
+        } finally {
+            blocker.delete()
+            temporary.delete()
+        }
+    }
+
+    @Test fun failedPrivateKeyImportLeavesNoSessionEvenAfterReopeningTheStore() {
+        val name = fixture()
+        val storage = store(name)
+        val keys = KeyManager(storage)
+        withBlockedWrite(name) {
+            assertFalse(keys.importKey("23".repeat(32)))
+            assertFalse(keys.hasKey())
+            assertNull(keys.getPrivateKeyHex())
+            assertFalse(KeyManager(storage).hasKey())
+            assertFalse(KeyManager(store(name)).hasKey())
+            assertFalse(record(name).exists())
+        }
+        assertTrue(keys.importKey("34".repeat(32)))
+        assertTrue(keys.hasKey())
+        assertEquals(keys.getPublicKeyHex(), KeyManager(store(name)).getPublicKeyHex())
+    }
+
+    @Test fun failedCopyServesAndPreservesLegacyUntilVerifiedRetry() {
+        val name = fixture()
+        legacy(name, mapOf("signer_type" to "AMBER", "pub_hex" to owner))
+        withBlockedWrite(name) {
             val keys = KeyManager(store(name))
             assertEquals(owner, keys.getPublicKeyHex())
             assertTrue(keys.isAmberMode)
@@ -140,9 +166,6 @@ class SecretRecordMigrationTest {
             assertEquals(owner, keys.getPublicKeyHex())
             assertTrue(legacyFile(name).isFile)
             assertFalse(record(name).exists())
-        } finally {
-            blocker.delete()
-            temporary.delete()
         }
         assertEquals(owner, KeyManager(store(name)).getPublicKeyHex())
         assertTrue(record(name).isFile)
