@@ -56,7 +56,14 @@ public final class DraftGrantFixtureActivity extends Activity {
                 output.write(1);
                 return;
             }
-            Bitmap bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+            // Android 8 reads a full 5,000-byte header before it recognizes a JPEG for EXIF.
+            int side = jpeg ? 128 : 16;
+            Bitmap bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+            if (jpeg) {
+                int[] pixels = new int[side * side];
+                for (int i = 0; i < pixels.length; i++) pixels[i] = 0xff000000 | (i * 0x9e3779);
+                bitmap.setPixels(pixels, 0, side, 0, 0, side, side);
+            }
             bitmap.compress(jpeg ? Bitmap.CompressFormat.JPEG : Bitmap.CompressFormat.PNG, 100, output);
             bitmap.recycle();
             if ("oversize".equals(type)) {
