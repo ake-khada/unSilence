@@ -26,6 +26,21 @@ import org.junit.Test
 
 class RelayPreferencesStoreTest {
 
+    @Test fun savedDefaultUpdatesWithoutReplacingAnExplicitChoice() = runTest {
+        val data = newDataStore()
+        val oldKey = "3".repeat(64)
+        val owner = "4".repeat(64)
+        val prefs = RelayPreferencesStore(data, backgroundScope)
+        prefs.ensureWotPrefsOwner(owner)
+        for (source in WotProviderSource.entries) {
+            prefs.setWotProvider(oldKey, DEFAULT_WOT_RELAY, source)
+            val expected = if (source == WotProviderSource.DEFAULT) DEFAULT_WOT_PROVIDER_PUBKEY else oldKey
+            val reopened = RelayPreferencesStore(data, backgroundScope)
+            assertEquals(WotProviderPrefs(expected, DEFAULT_WOT_RELAY, source), reopened.ensureWotPrefsOwner(owner))
+            assertEquals(expected, reopened.wotProviderPrefsFlow().first().pubkey)
+        }
+    }
+
     @Test fun `theme seeds each installation once and survives account and process changes`() = runTest {
         for (initial in listOf(AppTheme.System, AppTheme.Dark)) {
             val data = newDataStore()

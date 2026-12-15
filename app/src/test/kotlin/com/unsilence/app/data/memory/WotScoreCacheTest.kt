@@ -25,6 +25,15 @@ class WotScoreCacheTest {
         EventDto(id = "%064x".format(rank), pubkey = provider, kind = 30382, createdAt = createdAt,
             tags = listOf(listOf("d", subject), listOf("rank", rank.toString())), content = "", sig = "0".repeat(128))
             .toNostrEvent("")
+    @Test fun differentDefaultCannotRestoreThePreviousSignersScores() {
+        val old = "3".repeat(64)
+        val score = WotAssertionEntity(subject, old, 90, confirmedAt = System.currentTimeMillis())
+        val live = store()
+        live.restoreWotScores(WotScoreSnapshot(owner, old, listOf(score)))
+        assertEquals(WotLookup.Pending, live.displayWotFor(subject))
+        assertFalse(live.hasFreshWotCoverage(listOf(subject)))
+    }
+
     @Test fun lastConfirmedScoreSurvivesRestartWithoutRelayAccess() = runBlocking {
         val disk = AtomicFile(File(dir.root, "snapshot"))
         val live = store()

@@ -16,6 +16,7 @@ import com.unsilence.app.data.network.isValidAt
 import com.unsilence.app.data.network.nip05VerificationCacheKey
 import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.RelayDirectory
+import com.unsilence.app.data.relay.WotProviderSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.channels.BufferOverflow
@@ -1132,7 +1133,7 @@ class MemoryEventStore @Inject constructor(
     private val wotProviderLock = Any()
     @Volatile private var activeWotProviderPubkey: String = DEFAULT_WOT_PROVIDER_PUBKEY
     @Volatile private var activeWotProviderRelay: String = DEFAULT_WOT_RELAY
-    @Volatile var allowWotRelayDiscovery: Boolean = true
+    @Volatile internal var wotProviderSource = WotProviderSource.DEFAULT
         private set
     @Volatile var wotQueryRelay: String = DEFAULT_WOT_RELAY
         private set
@@ -5609,24 +5610,28 @@ class MemoryEventStore @Inject constructor(
     fun isActiveWotProvider(pubkey: String): Boolean =
         normalizeHexPubkey(pubkey) == activeWotProviderPubkey
 
-    fun setActiveWotProvider(providerPubkey: String, relayHint: String = DEFAULT_WOT_RELAY, allowDiscovery: Boolean = true) {
+    fun setActiveWotProvider(
+        providerPubkey: String,
+        relayHint: String = DEFAULT_WOT_RELAY,
+        source: WotProviderSource = WotProviderSource.OWN_10040,
+    ) {
         val normalizedProvider = normalizeHexPubkey(providerPubkey) ?: DEFAULT_WOT_PROVIDER_PUBKEY
         val normalizedRelay = normalizeRelayUrl(relayHint) ?: DEFAULT_WOT_RELAY
         synchronized(wotProviderLock) {
-            if (normalizedProvider == activeWotProviderPubkey && normalizedRelay == activeWotProviderRelay && allowDiscovery == allowWotRelayDiscovery) return
+            if (normalizedProvider == activeWotProviderPubkey && normalizedRelay == activeWotProviderRelay && source == wotProviderSource) return
             if (normalizedProvider != activeWotProviderPubkey) clearWotAssertionsLocked() else clearWotMissesLocked()
             activeWotProviderPubkey = normalizedProvider
             activeWotProviderRelay = normalizedRelay
-            allowWotRelayDiscovery = allowDiscovery
+            wotProviderSource = source
             wotQueryRelay = normalizedRelay
         }
         _wotSignal.value = System.nanoTime()
     }
 
-    internal fun useWotQueryRelay(owner: String?, signer: String, hint: String, relay: String, allowDiscovery: Boolean): Boolean {
+    internal fun useWotQueryRelay(owner: String?, signer: String, hint: String, relay: String, source: WotProviderSource): Boolean {
         synchronized(wotProviderLock) {
             if (owner != ownPubkey || signer != activeWotProviderPubkey || hint != activeWotProviderRelay ||
-                allowDiscovery != allowWotRelayDiscovery) return false
+                source != wotProviderSource) return false
             if (relay == wotQueryRelay) return true
             clearWotMissesLocked()
             wotQueryRelay = relay
@@ -5641,10 +5646,6 @@ class MemoryEventStore @Inject constructor(
             relayHint = activeWotProviderRelay,
             updatedAt = 0L,
         )
-
-    fun effectiveWotProvider(): WotProviderDescriptor = synchronized(wotProviderLock) {
-        WotProviderDescriptor(activeWotProviderPubkey, wotQueryRelay, updatedAt = 0L)
-    }
 
     fun ownWotProviderFromRegistry(): WotProviderDescriptor? = ownWotProviderRegistry
 

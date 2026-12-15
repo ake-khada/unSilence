@@ -19,6 +19,19 @@ import org.junit.Test
 
 class WotFetchPolicyTest {
 
+    @Test fun onlyStoredDefaultsFollowTheNosFabricaRankKey() {
+        val previous = "e6aefe2087dcc55cfe547a86523e8fc75a04133721254d7acbd7277897f05d56"
+        val stored = WotProviderPrefs(previous, DEFAULT_WOT_RELAY, WotProviderSource.DEFAULT)
+        val house = wotProviderDescriptorFromPrefs(stored)
+        assertEquals("78ed0837eba0ba244384195ce41d2a21575476a8e99e43f02d6e9729860e29e6", house.providerPubkey)
+        assertEquals("wss://scores.brainstorm.world", house.relayHint)
+        for (source in listOf(WotProviderSource.OWN_10040, WotProviderSource.CUSTOM)) {
+            val chosen = wotProviderDescriptorFromPrefs(stored.copy(source = source))
+            assertEquals(previous, chosen.providerPubkey)
+            assertEquals(stored.relay, chosen.relayHint)
+        }
+    }
+
     private fun pubkey(n: Int): String = n.toString(16).padStart(64, '0')
 
     @Test

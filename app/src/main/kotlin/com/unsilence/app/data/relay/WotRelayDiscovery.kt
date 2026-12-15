@@ -1,5 +1,6 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.DEFAULT_WOT_MIRROR
 import com.unsilence.app.data.memory.NostrEvent
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,13 +21,14 @@ internal enum class WotRefresh { Automatic, Manual, Rediscover }
 internal class WotRelayDiscovery(
     private val writeRelays: suspend (String) -> WotWriteRelays,
     // null means no matching terminal answer; only false establishes an empty inventory.
-    private val servesScores: suspend (String, String) -> Boolean?,
+    private val servesScores: suspend (signer: String, url: String, recentOnly: Boolean) -> Boolean?,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private data class Route(
         val owner: String?,
         val signer: String,
         val hint: String,
+        val source: WotProviderSource,
         val url: String?,
         val expires: Long,
         val nextCandidate: Int,
@@ -35,16 +37,18 @@ internal class WotRelayDiscovery(
     @Volatile private var cached: Route? = null
 
     suspend fun resolve(
-        owner: String?, signer: String, hint: String, allowDiscovery: Boolean, rejected: String? = null,
+        owner: String?, signer: String, hint: String, source: WotProviderSource, rejected: String? = null,
         refresh: WotRefresh = WotRefresh.Automatic,
         activate: (String) -> Boolean,
     ): String? {
-        if (!allowDiscovery) return hint.takeIf(activate)
+        if (source == WotProviderSource.CUSTOM) return hint.takeIf(activate)
+        val builtIn = source.isBuiltInProvider(signer, hint)
         val observed = cached
         return mutex.withLock {
             // Only explicit Retry after an unconfirmed mirror starts again at the declared hint.
             val previous = cached?.takeIf {
-                it.owner == owner && it.signer == signer && it.hint == hint && refresh != WotRefresh.Rediscover
+                it.owner == owner && it.signer == signer && it.hint == hint && it.source == source &&
+                    refresh != WotRefresh.Rediscover
             }
             if (previous != null && (rejected == null || previous.url != rejected)) {
                 // Passive callers already waiting on this pass share even an interrupted result.
@@ -57,11 +61,12 @@ internal class WotRelayDiscovery(
 
             var conclusive = rejected == null
             suspend fun foundScores(url: String): Boolean {
-                val result = servesScores(signer, url)
+                val result = servesScores(signer, url, builtIn && url != hint)
                 if (result == null) conclusive = false
                 return result == true
             }
-            val preferred = listOfNotNull(previous?.url, hint).distinct().filter { it != rejected }
+            val mirror = DEFAULT_WOT_MIRROR.takeIf { builtIn }
+            val preferred = listOfNotNull(previous?.url, hint, mirror).distinct().filter { it != rejected }
             var selected = preferred.firstOrNull { foundScores(it) }
             var nextCandidate = 0
             if (selected == null) {
@@ -72,7 +77,9 @@ internal class WotRelayDiscovery(
                 // Bound each retry, and give longer signed lists a turn after the cooldown.
                 if (candidates.isNotEmpty()) {
                     var index = (previous?.nextCandidate ?: 0) % candidates.size
-                    for (attempt in 0 until minOf(MAX_WOT_WRITE_RELAY_PROBES, candidates.size)) {
+                    // The known mirror takes one of the existing fallback slots.
+                    val budget = MAX_WOT_WRITE_RELAY_PROBES - (if (mirror in preferred) 1 else 0)
+                    for (attempt in 0 until minOf(budget, candidates.size)) {
                         val candidate = candidates[index]
                         index = (index + 1) % candidates.size
                         if (foundScores(candidate)) {
@@ -90,7 +97,7 @@ internal class WotRelayDiscovery(
                 conclusive || (previous != null && previous.url == null) -> WOT_DISCOVERY_RETRY_MS
                 else -> 0L
             }
-            cached = Route(owner, signer, hint, selected, nowMs() + ttl, nextCandidate)
+            cached = Route(owner, signer, hint, source, selected, nowMs() + ttl, nextCandidate)
             selected?.takeIf(activate)
         }
     }

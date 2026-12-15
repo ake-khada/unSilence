@@ -475,6 +475,8 @@ class RelayPreferencesStore internal constructor(
 
     private fun Preferences.toWotProviderPrefs(): WotProviderPrefs {
         val source = prefsWotSource(this[KEY_WOT_PROVIDER_SOURCE])
+        // A saved default follows the built-in service. Explicit selections keep their own key and hint.
+        if (source == WotProviderSource.DEFAULT) return defaultWotProviderPrefs()
         return WotProviderPrefs(
             pubkey = normalizeHexPubkey(this[KEY_WOT_PROVIDER_PUBKEY]) ?: DEFAULT_WOT_PROVIDER_PUBKEY,
             relay = normalizeRelayUrl(this[KEY_WOT_PROVIDER_RELAY] ?: DEFAULT_WOT_RELAY) ?: DEFAULT_WOT_RELAY,

@@ -108,7 +108,8 @@ fun SocialGraphScreen(
     val dismiss = rememberWriteAwareDismiss(viewModel.pendingEdits, navigationOwnsBack, onDismiss)
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val now = remember(state.lastWotFetchAt, state.refreshing) { System.currentTimeMillis() }
-    var confirmPublishProviderList by remember { mutableStateOf(false) }
+    val configured = state.activeProvider
+    var confirmPublishProviderList by remember(state.ownPubkey, configured) { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -198,11 +199,11 @@ fun SocialGraphScreen(
                         color = TextSecondary,
                         style = AppTextStyles.bodySmall,
                     )
-                    MetricRow("Provider", shortNpub(state.activeProvider.providerPubkey))
-                    MetricRow("Relay", state.activeProvider.relayHint)
+                    MetricRow("Provider", shortNpub(configured.providerPubkey))
+                    MetricRow("Relay", configured.relayHint)
                     MetricRow(
                         "Default provider",
-                        if (isDefaultWotProvider(state.activeProvider)) "Yes · NosFabrica" else "No",
+                        if (isDefaultWotProvider(configured)) "Yes · NosFabrica" else "No",
                     )
                 }
             },
@@ -210,7 +211,7 @@ fun SocialGraphScreen(
                 TextButton(
                     onClick = {
                         confirmPublishProviderList = false
-                        viewModel.publishProviderList()
+                        viewModel.publishProviderList(configured)
                     },
                     enabled = !state.publishingProviderList,
                 ) {
@@ -732,11 +733,12 @@ internal fun CoverageCard(
             ScoreSyncStatus.Incomplete -> "Sync incomplete"
             ScoreSyncStatus.Idle -> formatSyncedAgo(state.lastWotFetchAt, now)
         }
+        val fallback = state.queryRelay != state.activeProvider.relayHint
         Text(
-            text = "$status · ${state.activeProvider.relayHint}",
+            text = if (fallback) "$status\nFallback · ${state.queryRelay}" else "$status · ${state.queryRelay}",
             color = Text3,
             style = AppTextStyles.caption,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
         state.statusMessage?.let {

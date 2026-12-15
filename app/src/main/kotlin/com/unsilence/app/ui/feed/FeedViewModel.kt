@@ -93,7 +93,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 private const val TAG = "FeedVM"
@@ -106,7 +105,12 @@ private inline fun feedTrace(message: () -> String) {
 internal fun effectiveGlobalFeedLens(
     stored: GlobalFeedLens,
     automaticTrustedFallback: Boolean,
-): GlobalFeedLens = if (automaticTrustedFallback) GlobalFeedLens.TRUSTED else stored
+    temporaryRaw: Boolean = false,
+): GlobalFeedLens = when {
+    temporaryRaw -> GlobalFeedLens.RAW
+    automaticTrustedFallback -> GlobalFeedLens.TRUSTED
+    else -> stored
+}
 
 internal fun shouldUseAutomaticTrustedGlobal(follows: Set<String>?): Boolean =
     follows.isNullOrEmpty()
@@ -249,30 +253,35 @@ class FeedViewModel @Inject constructor(
         .map<GlobalFeedLens, GlobalFeedLens?> { it }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val automaticTrustedGlobal = MutableStateFlow(restoredSession?.automaticTrustedGlobal ?: false)
+    // The failure screen can change this session's view, never the saved lens or restored state.
+    private val temporaryRaw = MutableStateFlow(false)
     private val resolvedGlobalFeedLens = combine(
         storedGlobalFeedLens,
         automaticTrustedGlobal,
-    ) { stored, automatic -> stored?.let { effectiveGlobalFeedLens(it, automatic) } }
+        temporaryRaw,
+    ) { stored, automatic, raw -> stored?.let { effectiveGlobalFeedLens(it, automatic, raw) } }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val globalFeedLens: StateFlow<GlobalFeedLens> = resolvedGlobalFeedLens
         .map { it ?: GlobalFeedLens.TRUSTED }
         .stateIn(viewModelScope, SharingStarted.Eagerly, GlobalFeedLens.TRUSTED)
 
     private val globalFeedPolicy = GlobalFeedPolicy()
-    private val trustedSweepRequested: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val _wotSubjects = MutableStateFlow<Set<String>>(emptySet())
+    private val trustedSweep = TrustedScoreSweep(memoryEventStore, wotHydrationCoalescer, viewModelScope) { authors ->
+        _wotSubjects.update { it + authors }
+    }
+    internal val trustedHydrationIssue = trustedSweep.issue
+    internal val retryingTrustedIssue get() = trustedSweep.retrying
     val checkingTrustedScores = combine(wotHydrationCoalescer.checkingSubjects, _wotSubjects) { batch, _ ->
-        batch.any(trustedSweepRequested::contains)
+        batch.any(trustedSweep::includes)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), false)
     private val _globalFeedDropCounters = MutableStateFlow(GlobalFeedDropCounters())
     internal val globalFeedDropCounters: StateFlow<GlobalFeedDropCounters> =
         _globalFeedDropCounters.asStateFlow()
-    private val failedTrustedSubjects = MutableStateFlow<Set<String>>(emptySet())
-    val trustedHydrationFailed = failedTrustedSubjects.map { it.isNotEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     fun setFeedType(type: FeedType) {
         resetPaging()
+        temporaryRaw.value = false
         hasFeedChoice = true
         pendingRestoredSession = null
         restoreTimelineOnSubscribe = false
@@ -288,7 +297,19 @@ class FeedViewModel @Inject constructor(
         }
     }
 
+    // Returning through the selector dismisses temporary Raw without changing a saved choice.
+    // An explicit onboarding destination still uses setGlobalFeedLens directly.
+    fun onGlobalLensToggle(lens: GlobalFeedLens) {
+        if (temporaryRaw.value && lens == GlobalFeedLens.TRUSTED) {
+            temporaryRaw.value = false
+            resetPaging()
+        } else {
+            setGlobalFeedLens(lens)
+        }
+    }
+
     fun setGlobalFeedLens(lens: GlobalFeedLens) {
+        temporaryRaw.value = false
         hasFeedChoice = true
         pendingRestoredSession = null
         restoreTimelineOnSubscribe = false
@@ -297,6 +318,13 @@ class FeedViewModel @Inject constructor(
         if (!wasAutomatic && lens == storedGlobalFeedLens.value) return
         resetPaging()
         viewModelScope.launch { relayPreferencesStore.setGlobalFeedLens(lens) }
+    }
+
+    fun showGlobalRawTemporarily() {
+        if (_feedType.value != FeedType.Global || globalFeedLens.value != GlobalFeedLens.TRUSTED ||
+            (trustedHydrationIssue.value == null && retryingTrustedIssue.value == null)) return
+        resetPaging()
+        temporaryRaw.value = true
     }
 
     private fun selectAutomaticTrustedGlobal(reason: String) {
@@ -421,7 +449,7 @@ class FeedViewModel @Inject constructor(
             previousFeedRows = emptyList()
             feedRowCache.evictAll()
             _globalFeedDropCounters.value = GlobalFeedDropCounters()
-            requestTrustedCandidateSweep(emptyList())
+            trustedSweep.update(emptyList())
             return projected
         }
         val baseCandidates = baseFeedCandidates(events, filter, cf, safety, reads)
@@ -430,12 +458,12 @@ class FeedViewModel @Inject constructor(
         val trustedGlobal = policyMode == FeedPolicyMode.TRUSTED
         val policyProjection = globalFeedPolicy.project(
             candidates = baseCandidates,
-            applyHeuristics = policyMode != FeedPolicyMode.NONE,
+            mode = policyMode,
             trustLookup = if (trustedGlobal) memoryEventStore::wotFor else null,
             scoreFilter = safety.scoreFilter,
         )
         _globalFeedDropCounters.value = policyProjection.counters
-        requestTrustedCandidateSweep(
+        trustedSweep.update(
             if (trustedGlobal) policyProjection.pendingAuthorPubkeys else emptyList(),
         )
 
@@ -475,7 +503,7 @@ class FeedViewModel @Inject constructor(
             val policy = feedPolicyMode(input.type, input.lens)
             globalFeedPolicy.project(
                 candidates,
-                applyHeuristics = policy != FeedPolicyMode.NONE,
+                mode = policy,
                 trustLookup = if (policy == FeedPolicyMode.TRUSTED) memoryEventStore::wotFor else null,
                 scoreFilter = safety.scoreFilter,
             ).accepted.count { matchesActivityThresholds(it, input.filter, reads) }
@@ -833,7 +861,7 @@ class FeedViewModel @Inject constructor(
         // Seed from MES only for a user-initiated reset. Background resubscriptions retain
         // the live list and admit subsequent content exclusively through their relay REQs.
         lastActivitySweepKey = null
-        if (resetView) resetTrustedCandidateSweep()
+        if (resetView) trustedSweep.reset()
         val restoring = restoredSession?.takeIf {
             resetView && restoreTimelineOnSubscribe && it.source.restore() == key.type && it.filter == key.filter
         }
@@ -1008,7 +1036,7 @@ class FeedViewModel @Inject constructor(
     fun fillTrustedOpening() {
         if (!openingPageSpent && screenActive.value && isAtTop.value &&
             _feedType.value == FeedType.Global && globalFeedLens.value == GlobalFeedLens.TRUSTED &&
-            failedTrustedSubjects.value.isEmpty()
+            trustedHydrationIssue.value == null && retryingTrustedIssue.value == null
         ) loadPage(opening = true)
     }
 
@@ -1077,18 +1105,11 @@ class FeedViewModel @Inject constructor(
         resetPaging()
         pendingRestoredSession = null
         restoreTimelineOnSubscribe = false
-        if (failedTrustedSubjects.value.isNotEmpty()) retryTrustedHydration()
+        trustedSweep.retry(explicit = false)
         _refreshCounter.value = _refreshCounter.value + 1
     }
 
-    fun retryTrustedHydration() {
-        val pending = trustedSweepRequested.filter {
-            memoryEventStore.wotFor(it) == WotLookup.Pending
-        }
-        trustedSweepRequested.removeAll(pending.toSet())
-        failedTrustedSubjects.value = emptySet()
-        requestTrustedCandidateSweep(pending)
-    }
+    fun retryTrustedHydration() = trustedSweep.retry(explicit = true)
 
     private val _refreshCounter = MutableStateFlow(0)
 
@@ -1106,7 +1127,7 @@ class FeedViewModel @Inject constructor(
         pendingRestoredSession = null
         restoreTimelineOnSubscribe = false
         lastRefreshAt = now
-        if (failedTrustedSubjects.value.isNotEmpty()) retryTrustedHydration()
+        trustedSweep.retry(explicit = false)
         _isRefreshing.value = true
         _refreshCounter.value = _refreshCounter.value + 1
     }
@@ -1143,19 +1164,6 @@ class FeedViewModel @Inject constructor(
                 if (current is FeedType.SingleRelay &&
                     normalizeRelayEndpoint(current.url) == normalizeRelayEndpoint(unavailableUrl)) {
                     _authUnavailableRelay.value = unavailableUrl
-                }
-            }
-        }
-
-        viewModelScope.launch {
-            wotHydrationCoalescer.failedSubjects.collect { failed ->
-                if (shouldSurfaceTrustedHydrationFailure(
-                        failedSubjects = failed,
-                        requestedSubjects = trustedSweepRequested,
-                        lookup = memoryEventStore::wotFor,
-                    )
-                ) {
-                    failedTrustedSubjects.update { it + failed.filter(trustedSweepRequested::contains) }
                 }
             }
         }
@@ -1222,6 +1230,7 @@ class FeedViewModel @Inject constructor(
             viewModelScope.launch {
                 memoryEventStore.followsFlow(ownPubkey).distinctUntilChanged().collect { follows ->
                     val hasFollows = follows.isNotEmpty()
+                    if (hasFollows && !_hasFollows.value) temporaryRaw.value = false
                     _hasFollows.value = hasFollows
                     _followsVersion.value = _followsVersion.value + 1
                     // The fallback is provisional only. A late kind-3 may arrive after
@@ -1553,26 +1562,6 @@ class FeedViewModel @Inject constructor(
         cardHydrator.hydrateEngagement(rows, first = 0, last = rows.lastIndex)
     }
 
-    private fun requestTrustedCandidateSweep(pendingAuthors: List<String>) {
-        val subjects = pendingAuthors.take(TRUSTED_SWEEP_CANDIDATE_LIMIT)
-        if (subjects.isEmpty()) {
-            resetTrustedCandidateSweep()
-            return
-        }
-        if (failedTrustedSubjects.value.isNotEmpty()) {
-            failedTrustedSubjects.update { failed -> subjects.filterTo(mutableSetOf(), failed::contains) }
-        }
-        val newlyRequested = subjects.filter { trustedSweepRequested.add(it) }
-        if (newlyRequested.isEmpty()) return
-        _wotSubjects.update { current -> current + newlyRequested }
-        wotHydrationCoalescer.requestHydration(newlyRequested)
-    }
-
-    private fun resetTrustedCandidateSweep() {
-        trustedSweepRequested.clear()
-        failedTrustedSubjects.value = emptySet()
-    }
-
     // ── Mute / Report actions ──────────────────────────────────────────────
 
     suspend fun muteUser(pubkey: String): MuteResult = muteListRepository.muteUser(pubkey)
@@ -1636,7 +1625,6 @@ class FeedViewModel @Inject constructor(
         /** Preserve the existing media-dimension warm-up independently of engagement. */
         const val MEDIA_VIEWPORT_SIZE = 8
         const val ACTIVITY_SWEEP_CANDIDATE_LIMIT = 150
-        const val TRUSTED_SWEEP_CANDIDATE_LIMIT = 150
         /** Debounce window — collapses frantic mashing, not deliberate retries. */
         const val REFRESH_DEBOUNCE_MS = 1_500L
         /** Retain synthesized rows across slice swaps (pull-refresh, feed switch) so they hit

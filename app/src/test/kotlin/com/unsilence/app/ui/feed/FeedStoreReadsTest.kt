@@ -92,7 +92,7 @@ class FeedStoreReadsTest {
                 val trust: ((String) -> WotLookup)? = if (mode == FeedPolicyMode.TRUSTED) {
                     { pk -> if (pk == author) WotLookup.Scored(WotAssertionEntity(pk, "provider", 90)) else WotLookup.Absent }
                 } else null
-                policy.project(candidates, mode != FeedPolicyMode.NONE, trustLookup = trust).accepted.map { it.id }
+                policy.project(candidates, mode, trustLookup = trust).accepted.map { it.id }
             }
         }
         val ungatedCache = FeedModerationCache()

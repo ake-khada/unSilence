@@ -61,6 +61,7 @@ class FeedLoadMoreTest {
         val loading = MutableStateFlow(false)
         val pending = MutableStateFlow(emptyList<NostrEvent>())
         val vm: FeedViewModel
+        val trusted: TrustedScoreSweep
         init {
             val unsafeClass = Class.forName("sun.misc.Unsafe")
             val unsafe = unsafeClass.getDeclaredField("theUnsafe").apply { isAccessible = true }.get(null)
@@ -72,6 +73,8 @@ class FeedLoadMoreTest {
                 it.isAccessible = true
                 it.set(vm, it.get(base))
             }
+            val queue = WotHydrationCoalescer(store, vm.viewModelScope) { _, _, _, _ -> false }
+            trusted = TrustedScoreSweep(store, queue, vm.viewModelScope) {}
             mapOf("_timeline" to timeline, "presentation" to projection,
                 "_isAtTop" to MutableStateFlow(false), "_isLoading" to MutableStateFlow(false),
                 "_isLoadingMore" to loading, "_newEvents" to pending,
@@ -79,7 +82,8 @@ class FeedLoadMoreTest {
                 "_feedType" to MutableStateFlow(source),
                 "_filter" to MutableStateFlow(FeedFilter()),
                 "_contentFilter" to MutableStateFlow(FeedContentFilter.NOTES_ONLY),
-                "_refreshCounter" to MutableStateFlow(0), "failedTrustedSubjects" to MutableStateFlow(emptySet<String>()),
+                "_refreshCounter" to MutableStateFlow(0),
+                "trustedSweep" to trusted, "trustedHydrationIssue" to trusted.issue,
                 "_trustedOpeningDragged" to MutableStateFlow(false),
                 "timelineService" to service, "memoryEventStore" to store,
                 "currentHandle" to handle).forEach { (name, value) -> set(name, value) }
@@ -122,11 +126,13 @@ class FeedLoadMoreTest {
     @Test fun `opening Trusted can fill once with verified rows and manual paging remains available`() = runTest {
         Fixture(pagingEvents(0, 4), FeedType.Global) { it.createdAt % 2L == 0L }.use { f ->
             val active = MutableStateFlow(false)
-            val failures = MutableStateFlow(setOf("pending"))
             f.set("screenActive", active)
             f.set("isAtTop", MutableStateFlow(true))
             f.set("globalFeedLens", MutableStateFlow(com.unsilence.app.domain.model.GlobalFeedLens.TRUSTED))
-            f.set("failedTrustedSubjects", failures)
+            f.trusted.update(listOf("a".repeat(64)))
+            advanceTimeBy(WOT_HYDRATION_WINDOW_MS)
+            runCurrent()
+            assertEquals(WotSyncIssue.Incomplete, f.vm.trustedHydrationIssue.value)
             f.cached(pagingEvents(4, 10))
             assertEquals(2, f.projection.value.rows.size)
             f.vm.fillTrustedOpening()
@@ -134,7 +140,8 @@ class FeedLoadMoreTest {
             f.vm.fillTrustedOpening()
             runCurrent()
             assertEquals(0, f.timeline.value.paging.pages)
-            failures.value = emptySet()
+            f.trusted.reset()
+            assertNull(f.vm.trustedHydrationIssue.value)
             f.vm.fillTrustedOpening()
             runCurrent()
             f.project()

@@ -56,7 +56,7 @@ class ConnectionRowHydrationTest {
         try {
             pool.onBlockedRelaysChanged(blocks + FOLLOWER_INDEX_RELAY_URLS)
             // Leave all lookups unresolved. A new demand for an old author is then directly observable.
-            hydration.set(vm, WotHydrationCoalescer(memory, scope) { subjects -> calls.add(subjects); false })
+            hydration.set(vm, WotHydrationCoalescer(memory, scope) { subjects, _, _, _ -> calls.add(subjects); false })
             authors.indices.forEach { index -> putName(index, "Row ${index.toString().padStart(2, '0')}", 100) }
             memory.updateFollows(subject, authors.mapTo(mutableSetOf()) { it.pubKey }, 101)
             memory.cacheFollowerCount(subject, 0)

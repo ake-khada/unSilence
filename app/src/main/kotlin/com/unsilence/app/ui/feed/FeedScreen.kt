@@ -14,6 +14,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.unsilence.app.data.relay.WotSyncIssue
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -192,7 +199,8 @@ fun FeedScreen(
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
 
     val coldStartState by viewModel.coldStartState.collectAsStateWithLifecycle()
-    val trustedHydrationFailed by viewModel.trustedHydrationFailed.collectAsStateWithLifecycle()
+    val trustedHydrationIssue by viewModel.trustedHydrationIssue.collectAsStateWithLifecycle()
+    val retryingIssue by viewModel.retryingTrustedIssue.collectAsStateWithLifecycle()
     val sensitiveMode  by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
     val standalone = remember(drafts) { drafts.feedDraft() }
     val replies = remember(drafts) { drafts.replyDraftsByParent() }
@@ -255,9 +263,8 @@ fun FeedScreen(
         }
     }
     val trustedGlobalHydrating = isTrustedGlobal && globalDropCounters.pendingAuthors > 0
-    val trustedGlobalFailed = trustedGlobalHydrating && trustedHydrationFailed
-    val checkingScores = if (trustedGlobalHydrating) viewModel.checkingTrustedScores.collectAsStateWithLifecycle().value else false
-    val trustStatus = if (checkingScores) "Checking trust scores…" else "Waiting for trust scores…"
+    val visibleIssue = retryingIssue ?: trustedHydrationIssue
+    val trustedGlobalFailed = trustedGlobalHydrating && visibleIssue != null
     if (isTrustedGlobal && !openingDragged && !immersiveMode && !isLoadingV && !isRefreshing && rawEventCount > 0 &&
         presentation.restorationReady && !trustedGlobalFailed
     ) {
@@ -435,8 +442,7 @@ fun FeedScreen(
             targetState = when {
                 coldStartState == FeedViewModel.ColdStartState.LOADING -> "loading"
                 isLoadingV && events.isEmpty() -> "loading"
-                !isLoadingV && events.isEmpty() && trustedGlobalFailed -> "trust_failed"
-                !isLoadingV && events.isEmpty() && trustedGlobalHydrating -> "trust_loading"
+                !isLoadingV && events.isEmpty() && trustedGlobalHydrating -> "trust"
                 !isLoadingV && events.isEmpty() && currentFeedType is FeedType.Following &&
                     showFindPeopleEmptyState -> "empty_following"
                 !isLoadingV && events.isEmpty() && rawEventCount == 0 -> "empty"
@@ -457,17 +463,18 @@ fun FeedScreen(
                 LoadingScreen()
             }
 
-            "trust_loading" -> {
-                EmptyState(icon = Icons.Outlined.Forum, message = trustStatus)
-            }
-
-            "trust_failed" -> {
-                EmptyState(
-                    icon = Icons.Outlined.Forum,
-                    message = "Couldn't verify trusted posts",
-                    hint = "Tap to retry",
-                    modifier = Modifier.clickable { viewModel.retryTrustedHydration() },
-                )
+            "trust" -> {
+                if (visibleIssue != null) {
+                    TrustedFeedUnavailable(
+                        issue = visibleIssue,
+                        checking = retryingIssue != null,
+                        onRetry = viewModel::retryTrustedHydration,
+                        onShowRaw = viewModel::showGlobalRawTemporarily,
+                        modifier = Modifier.padding(top = totalTopPadding, bottom = staticBottomPadding),
+                    )
+                } else if (trustedGlobalHydrating) {
+                    EmptyState(icon = Icons.Outlined.Forum, message = "Checking trust scores…")
+                }
             }
 
             "empty_following" -> {
@@ -547,11 +554,11 @@ fun FeedScreen(
                         item(key = "trusted-global-footer") {
                             Column(Modifier.fillMaxWidth().padding(Spacing.small), horizontalAlignment = Alignment.CenterHorizontally) {
                                 if (trustedGlobalFailed) {
-                                    androidx.compose.material3.TextButton(onClick = viewModel::retryTrustedHydration) {
+                                    TextButton(enabled = retryingIssue == null, onClick = viewModel::retryTrustedHydration) {
                                         Text("Couldn’t check some scores · Retry")
                                     }
                                 } else if (trustedGlobalHydrating) {
-                                    Text(trustStatus, color = TextSecondary, style = AppTextStyles.caption)
+                                    Text("Checking trust scores…", color = TextSecondary, style = AppTextStyles.caption)
                                 }
                                 if (globalDropCounters.total > 0) {
                                     val scoreFilter by viewModel.wotScoreFilter.collectAsStateWithLifecycle()
@@ -748,6 +755,51 @@ fun FeedScreen(
             },
             categories = actionsViewModel.getSubscribedEmojisBySet(),
         )
+    }
+}
+
+@Composable
+internal fun TrustedFeedUnavailable(
+    issue: WotSyncIssue,
+    checking: Boolean,
+    onRetry: () -> Unit,
+    onShowRaw: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(Spacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(Icons.Outlined.Forum, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(40.dp))
+        Text(
+            "Trusted posts unavailable", color = TextPrimary, style = AppTextStyles.subheading,
+            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = Spacing.medium),
+        )
+        Text(
+            when (issue) {
+                WotSyncIssue.NoRelayOverTor -> "Couldn’t reach a scoring relay over Tor."
+                WotSyncIssue.NoRelay -> "Couldn’t find a scoring relay."
+                WotSyncIssue.Unconfirmed -> "The fallback relay returned no matching scores."
+                WotSyncIssue.Incomplete -> "Couldn’t finish checking trust scores."
+            },
+            color = TextSecondary, style = AppTextStyles.body, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = Spacing.small),
+        )
+        Button(
+            onClick = onRetry, enabled = !checking, shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Brand, contentColor = OnAccent),
+            modifier = Modifier.padding(top = Spacing.large).widthIn(max = 224.dp).fillMaxWidth(),
+        ) {
+            Text(if (checking) "Checking trust scores…" else "Retry", maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            "Global Raw skips the trust filter for this session. You may see spam.",
+            color = TextSecondary, style = AppTextStyles.bodySmall, textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 300.dp).padding(top = Spacing.xl),
+        )
+        TextButton(onClick = onShowRaw) { Text("Show Global Raw", color = Brand) }
     }
 }
 

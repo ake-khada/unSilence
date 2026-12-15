@@ -17,6 +17,9 @@ internal const val WOT_HYDRATION_WINDOW_MS = 500L
 internal const val WOT_STALENESS_MS = 12L * 60L * 60L * 1000L
 internal const val WOT_STALENESS_SECONDS = WOT_STALENESS_MS / 1000L
 
+internal fun WotProviderSource.isBuiltInProvider(signer: String, hint: String): Boolean =
+    this == WotProviderSource.DEFAULT && signer == DEFAULT_WOT_PROVIDER_PUBKEY && hint == DEFAULT_WOT_RELAY
+
 internal fun normalizeWotPubkey(pubkey: String?): String? {
     val normalized = pubkey?.trim()?.lowercase() ?: return null
     if (normalized.length != 64) return null

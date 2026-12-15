@@ -1,10 +1,16 @@
 package com.unsilence.app.data.relay
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.unsilence.app.data.DEFAULT_WOT_MIRROR
+import com.unsilence.app.data.DEFAULT_WOT_PROVIDER_PUBKEY
+import com.unsilence.app.data.DEFAULT_WOT_RELAY
 import com.unsilence.app.data.WOT_REGISTRY_LOOKUP_RELAYS
 import com.unsilence.app.data.refreshBootstrapWot
+import com.unsilence.app.data.memory.WotAssertionEntity
 import com.unsilence.app.data.memory.WotLookup
+import com.unsilence.app.data.memory.WotScoreSnapshot
 import com.unsilence.app.data.zap.ZapCryptoTestFixture
+import com.unsilence.app.ui.feed.TrustedScoreSweep
 import dagger.Lazy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonArray
@@ -42,6 +49,84 @@ class WotRelaySocketTest {
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test fun trustedRetryCanRecoverBeforeTheMissExpires() = trustedRetry(mirror = false)
+
+    @Test fun defaultProbesRecentMirrorBeforeIndexersWithoutSharingSubjects() = withDiscovery { f, _ ->
+        val start = System.currentTimeMillis() / 1000L
+        val mirror = "wss://nip85.brainstorm.world"
+        assertFalse(f.pool.fetchWotAssertions(DEFAULT_WOT_PROVIDER_PUBKEY, DEFAULT_WOT_RELAY, listOf("b".repeat(64))))
+        val probes = f.requests.map { it.first to it.second[2].jsonObject }
+        assertEquals(listOf(DEFAULT_WOT_RELAY, mirror), probes.take(2).map { it.first })
+        val primary = probes[0].second
+        val backup = probes[1].second
+        assertEquals("30382", primary.getValue("kinds").jsonArray.single().jsonPrimitive.content)
+        assertFalse("since" in primary)
+        assertEquals(primary, kotlinx.serialization.json.JsonObject(backup - "since"))
+        val since = backup.getValue("since").jsonPrimitive.content.toLong()
+        val month = 30L * 24 * 60 * 60
+        assertTrue(since in (start - month)..(System.currentTimeMillis() / 1000L - month))
+        assertTrue(probes.none { "#d" in it.second })
+        assertTrue(mirror in f.pool.connectedRelayUrls())
+        assertFalse(DEFAULT_WOT_RELAY in f.pool.connectedRelayUrls())
+    }
+
+    @Test fun freshHouseScoresDoNotRefetchWhenTheMirrorIsActiveAtBootstrap() = withDiscovery { f, prefs ->
+        val owner = "b".repeat(64)
+        val signer = DEFAULT_WOT_PROVIDER_PUBKEY
+        val now = System.currentTimeMillis()
+        f.store.ownPubkey = owner
+        prefs.ensureWotPrefsOwner(owner)
+        f.store.restoreWotScores(WotScoreSnapshot(owner, signer, listOf(
+            WotAssertionEntity(owner, signer, 72, confirmedAt = now),
+        )))
+        assertTrue(f.store.hasFreshWotCoverage(listOf(owner)))
+        assertTrue(prefs.setLastWotFetch(owner, now, wotTargetsHash(signer, listOf(owner), DEFAULT_WOT_RELAY)))
+        assertTrue(f.store.useWotQueryRelay(owner, signer, DEFAULT_WOT_RELAY, DEFAULT_WOT_MIRROR, WotProviderSource.DEFAULT))
+        assertNull(refreshBootstrapWot(owner, prefs, f.store, f.pool))
+        assertTrue(f.requests.isEmpty())
+        assertEquals(DEFAULT_WOT_MIRROR, f.store.wotQueryRelay)
+    }
+
+    @Test fun trustedRetryLeavesAnUnconfirmedMirrorWhenThePrimaryRecovers() = trustedRetry(mirror = true)
+
+    private fun trustedRetry(mirror: Boolean) = withDiscovery { f, _ ->
+        val keys = ZapCryptoTestFixture()
+        val signer = keys.sender.pubkey
+        val author = keys.attacker.pubkey
+        val hint = "wss://primary.test"
+        val alternate = "wss://alternate.test"
+        f.store.ownPubkey = keys.recipient.pubkey
+        f.store.setActiveWotProvider(signer, hint)
+        f.remote["wss://nos.lol"] = listOf(keys.signedEvent(keys.sender, 10002,
+            listOf(listOf("r", alternate, "write")), ""))
+        if (mirror) {
+            f.remote[alternate] = listOf(keys.signedEvent(keys.sender, 30382,
+                listOf(listOf("d", keys.recipient.pubkey), listOf("rank", "65")), ""))
+        }
+        val queue = WotHydrationCoalescer(f.store, f.pool)
+        val feed = TrustedScoreSweep(f.store, queue, f.scope) {}
+        val cause = if (mirror) WotSyncIssue.Unconfirmed else WotSyncIssue.NoRelay
+        feed.update(listOf(author))
+        f.until { feed.issue.value != null }
+        assertEquals(cause, feed.issue.value)
+        assertEquals(WotLookup.Pending, f.store.wotFor(author))
+        assertEquals(if (mirror) alternate else hint, f.store.wotQueryRelay)
+        f.remote[hint] = listOf(keys.signedEvent(keys.sender, 30382,
+            listOf(listOf("d", author), listOf("rank", "72")), ""))
+        val before = f.requests.size
+        feed.retry(explicit = false)
+        f.until { feed.issue.value != null }
+        assertEquals(cause, feed.issue.value)
+        assertTrue(f.requests.drop(before).none { it.first == hint })
+        val afterPassive = f.requests.size
+        feed.retry(explicit = true)
+        feed.retry(explicit = true)
+        withTimeoutOrNull(3_000) { f.until { f.store.wotFor(author) is WotLookup.Scored } }
+        assertTrue("Retry must recheck the recovered primary", f.store.wotFor(author) is WotLookup.Scored)
+        assertNull(feed.issue.value)
+        assertEquals(listOf(hint), f.requests.drop(afterPassive).filter { "#d" in it.second[2].jsonObject }.map { it.first })
     }
 
     @Test fun unresolvedWriteListDoesNotSuppressRecovery() = withDiscovery { f, _ ->
@@ -242,7 +327,8 @@ class WotRelaySocketTest {
                 suspend fun fetch(target: String = subject) = f.pool.fetchWotAssertions(signer, hint, listOf(target))
 
                 assertTrue(fetch())
-                assertEquals(moved, f.store.effectiveWotProvider().relayHint)
+                assertEquals(moved, f.store.wotQueryRelay)
+                assertEquals(hint, f.store.activeWotProvider().relayHint)
                 assertEquals(hint, f.store.activeWotProvider().relayHint)
                 assertEquals(0, (f.store.wotFor(subject) as WotLookup.Scored).assertion.rank)
                 assertFalse(f.requests.any { it.first == readOnly })

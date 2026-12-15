@@ -4,16 +4,17 @@ package com.unsilence.app.data
 const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
 
-/** Default NIP-85 user-level WoT provider: NosFabrica house provider signing key. */
+/** The NosFabrica house observer's signed kind 10040 names this key for 30382:rank. */
 const val DEFAULT_WOT_PROVIDER_PUBKEY =
-    "e6aefe2087dcc55cfe547a86523e8fc75a04133721254d7acbd7277897f05d56"
+    "78ed0837eba0ba244384195ce41d2a21575476a8e99e43f02d6e9729860e29e6"
 
 /** Bootstrap address. A provider can move its scores by publishing a new NIP-65 write list. */
 const val DEFAULT_WOT_RELAY = "wss://scores.brainstorm.world"
+internal const val DEFAULT_WOT_MIRROR = "wss://nip85.brainstorm.world"
 
 /** Public kind-10040 provider registries may be hosted separately from assertions. */
 val WOT_REGISTRY_LOOKUP_RELAYS = listOf(
     DEFAULT_WOT_RELAY,
-    "wss://nip85.brainstorm.world",
+    DEFAULT_WOT_MIRROR,
     "wss://nos.lol",
 )

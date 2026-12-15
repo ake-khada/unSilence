@@ -20,6 +20,8 @@ class GlobalFeedPolicyTest {
         assertTrue(isJsonArtifact("  \n {" + "\"type\":\"bridge\"}" + " \t"))
 
         assertFalse(isJsonArtifact("""{"type":"bridge"} human note"""))
+        assertFalse(isJsonArtifact("""{"type":"bridge"} {"a":1}"""))
+        assertFalse(isJsonArtifact("""{"type":"bridge",}"""))
         assertFalse(isJsonArtifact("{ my thoughts on nostr"))
         assertFalse(isJsonArtifact("A human note with {braces} in it"))
         assertFalse(isJsonArtifact(""))
@@ -27,8 +29,88 @@ class GlobalFeedPolicyTest {
     }
 
     @Test
+    fun bracketedWordsAreNotJson() {
+        for (text in listOf("[gm]", "[nostr]", "{gm}", "[good morning]", "{hello:world}")) {
+            assertFalse(text, isJsonArtifact(text))
+        }
+        assertTrue(isJsonArtifact("""["gm",1]"""))
+        assertTrue(isJsonArtifact("""{"a":1}"""))
+    }
+
+    @Test
+    fun rawHidesOnlyJsonNotesAndNeverRequiresScores() {
+        val events = listOf(
+            event("object", content = """ {"app":"bot"} """, createdAt = 12L),
+            event("array", content = """[{"data":1}]""", createdAt = 11L),
+            event("human", content = """{"example": true} with context""", createdAt = 10L),
+            event("first", content = "same", createdAt = 9L),
+            event("second", content = "same", createdAt = 8L),
+            event("repost", kind = 6, content = """{"kind":1}""", createdAt = 7L),
+            event("generic", kind = 16, content = """{"kind":20}""", createdAt = 6L),
+            event("article", kind = 30023, content = """{"example":1}""", createdAt = 5L),
+            event("media", kind = 20, content = "", createdAt = 4L),
+        )
+        val policy = GlobalFeedPolicy()
+        val mode = feedPolicyMode(FeedType.Global, GlobalFeedLens.RAW)
+        val result = policy.project(events, mode) { error("Raw must not read trust scores") }
+        assertEquals(events.drop(2), result.accepted)
+        assertEquals(GlobalFeedDropCounters(jsonArtifacts = 2), result.counters)
+        assertTrue(result.pendingAuthorPubkeys.isEmpty())
+        assertEquals(events, policy.project(events, FeedPolicyMode.NONE).accepted)
+    }
+
+    @Test
+    fun `raw hides only whole long Base64 notes and counts them separately from JSON`() {
+        val token = "Aa1/".repeat(64)
+        val bodies = listOf(
+            token, " \n" + "Ab2+".repeat(112) + "YQ==\t", token + "YWI=", token + "YQ", token + "YWI",
+            "Aa1/".repeat(16_384),
+        )
+        val encoded = bodies.mapIndexed { i, body -> event("encoded$i", content = body) }
+        val visible = listOf(
+            event("before", content = "hello"),
+            event("repost", kind = 6, content = token),
+            event("generic", kind = 16, content = token),
+            event("media", kind = 20, content = token),
+            event("article", kind = 30023, content = token),
+            event("after", content = "hello"),
+        )
+        val rows = visible.take(1) + encoded + event("json", content = "{}") + visible.drop(1)
+        val policy = GlobalFeedPolicy()
+        val result = policy.project(rows, FeedPolicyMode.RAW) { error("Raw must not read trust scores") }
+        assertEquals(visible.map { it.id }, result.accepted.map { it.id })
+        assertEquals(1, result.counters.jsonArtifacts)
+        assertEquals(encoded.size, result.counters.base64Artifacts)
+        assertEquals(encoded.size + 1, result.counters.total)
+        assertEquals(result.counters, policy.latestCounters)
+        assertTrue(result.pendingAuthorPubkeys.isEmpty())
+
+        for (mode in listOf(FeedPolicyMode.NONE, FeedPolicyMode.HEURISTICS, FeedPolicyMode.TRUSTED)) {
+            assertEquals(encoded, policy.project(encoded, mode) { scored(it) }.accepted)
+        }
+    }
+
+    @Test
+    fun `raw keeps prose links payment strings references and near misses`() {
+        val token = "Aa1/".repeat(64)
+        val examples = listOf(
+            "没有空格的段落".repeat(64), "ภาษาไทย".repeat(64),
+            "https://example.org/$token", "nostr:nevent1" + "qv".repeat(150),
+            "lnbc1" + "qw23".repeat(90), "cashuA" + "Ab3_".repeat(70) + "==",
+            "cashuA" + "Ab30".repeat(70) + "==", "Explanation: $token", "$token is the example",
+            "$token\n$token", " ${token.dropLast(1)} ", "Aa1/".repeat(16_385),
+            token + "A", token + "A=", token + "A===", token + "=ABC",
+            "AB1/".repeat(64), "ab1/".repeat(64), "Aba/".repeat(64), "Aa10".repeat(64),
+        )
+        val rows = examples.mapIndexed { i, text -> event("keep$i", content = text) }
+        val result = GlobalFeedPolicy().project(rows, FeedPolicyMode.RAW)
+        assertEquals(rows.map { it.id }, result.accepted.map { it.id })
+        assertEquals(0, result.counters.total)
+    }
+
+    @Test
     fun `json artifact parsing is bounded`() {
-        val oversized = "{" + " ".repeat(MAX_JSON_ARTIFACT_LENGTH) + "}"
+        val oversized = "{" + " ".repeat(MAX_ARTIFACT_LENGTH) + "}"
 
         assertFalse(isJsonArtifact(oversized))
     }
@@ -80,9 +162,9 @@ class GlobalFeedPolicyTest {
     }
 
     @Test
-    fun `policy modes keep Following explicit and Raw genuinely raw`() {
+    fun `policy modes keep Raw separate from Trusted and Following`() {
         assertEquals(FeedPolicyMode.TRUSTED, feedPolicyMode(FeedType.Global, GlobalFeedLens.TRUSTED))
-        assertEquals(FeedPolicyMode.NONE, feedPolicyMode(FeedType.Global, GlobalFeedLens.RAW))
+        assertEquals(FeedPolicyMode.RAW, feedPolicyMode(FeedType.Global, GlobalFeedLens.RAW))
         assertEquals(FeedPolicyMode.NONE, feedPolicyMode(FeedType.Following, GlobalFeedLens.TRUSTED))
         assertEquals(
             FeedPolicyMode.HEURISTICS,
@@ -97,7 +179,7 @@ class GlobalFeedPolicyTest {
     @Test
     fun `opening trusted feed counts only final exclusions as hidden`() {
         val notes = listOf("waiting", "absent", "scored").map { event(id = it, pubkey = it, content = it) }
-        val projection = GlobalFeedPolicy().project(notes, applyHeuristics = true) {
+        val projection = GlobalFeedPolicy().project(notes, FeedPolicyMode.TRUSTED) {
             when (it) {
                 "waiting" -> WotLookup.Pending
                 "absent" -> WotLookup.Absent
@@ -115,13 +197,13 @@ class GlobalFeedPolicyTest {
         val note = event(id = "note", pubkey = "alice", content = "hello")
         var lookup: WotLookup = WotLookup.Pending
 
-        val pending = policy.project(listOf(note), applyHeuristics = true) { lookup }
+        val pending = policy.project(listOf(note), FeedPolicyMode.TRUSTED) { lookup }
         assertTrue(pending.accepted.isEmpty())
         assertEquals(listOf("alice"), pending.pendingAuthorPubkeys)
         assertEquals(1, pending.counters.pendingAuthors)
 
         lookup = scored("alice")
-        val resolved = policy.project(listOf(note), applyHeuristics = true) { lookup }
+        val resolved = policy.project(listOf(note), FeedPolicyMode.TRUSTED) { lookup }
         assertEquals(listOf(note), resolved.accepted)
         assertEquals(0, resolved.counters.total)
     }
@@ -147,7 +229,7 @@ class GlobalFeedPolicyTest {
             event(id = "repost", kind = 6, content = """{"kind":1}""", createdAt = 1_000L),
         )
 
-        val result = policy.project(candidates, applyHeuristics = true)
+        val result = policy.project(candidates, FeedPolicyMode.HEURISTICS)
 
         assertEquals(listOf("first", "media-a", "media-b", "repost"), result.accepted.map { it.id })
         assertEquals(1, result.counters.jsonArtifacts)
@@ -186,6 +268,17 @@ class GlobalFeedPolicyTest {
             GlobalFeedLens.RAW,
             effectiveGlobalFeedLens(GlobalFeedLens.RAW, automaticTrustedFallback = false),
         )
+    }
+
+    @Test
+    fun temporaryRawOnlyChangesTheCurrentViewOfTrusted() {
+        for (saved in listOf(null, "RAW", "TRUSTED")) {
+            val stored = parseGlobalFeedLens(saved)
+            assertEquals(GlobalFeedLens.TRUSTED, effectiveGlobalFeedLens(stored, automaticTrustedFallback = true))
+            assertEquals(GlobalFeedLens.RAW, effectiveGlobalFeedLens(stored, automaticTrustedFallback = true, temporaryRaw = true))
+            assertEquals(GlobalFeedLens.TRUSTED, effectiveGlobalFeedLens(stored, automaticTrustedFallback = true, temporaryRaw = false))
+            assertEquals(stored, effectiveGlobalFeedLens(stored, automaticTrustedFallback = false))
+        }
     }
 
     @Test
@@ -263,9 +356,9 @@ class GlobalFeedPolicyTest {
         val policy = GlobalFeedPolicy()
         for (minimum in 1..100) {
             val filter = WotScoreFilter(true, minimum)
-            val ranked = policy.project(rows, false, filter) { WotLookup.Scored(WotAssertionEntity(it, "provider", it.toInt())) }
+            val ranked = policy.project(rows, FeedPolicyMode.TRUSTED, filter) { WotLookup.Scored(WotAssertionEntity(it, "provider", it.toInt())) }
             assertEquals((minimum..100).toList(), ranked.accepted.map { it.pubkey.toInt() })
-            assertEquals(rows, policy.project(rows, false, scoreFilter = filter).accepted)
+            assertEquals(rows, policy.project(rows, FeedPolicyMode.RAW, scoreFilter = filter).accepted)
             assertFalse(filter.admits(WotLookup.Absent))
             assertFalse(filter.admits(WotLookup.Scored(WotAssertionEntity("key", "provider", 100), cached = true)))
         }

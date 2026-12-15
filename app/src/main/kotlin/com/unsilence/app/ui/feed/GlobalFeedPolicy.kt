@@ -1,19 +1,19 @@
 package com.unsilence.app.ui.feed
 
+import com.fasterxml.jackson.core.JsonFactory
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.relay.WotScoreFilter
-import com.unsilence.app.data.relay.NostrJson
 import com.unsilence.app.data.relay.normalizeRelayUrl
 import com.unsilence.app.domain.model.GlobalFeedLens
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
+import java.io.IOException
 import java.util.LinkedHashMap
 import kotlin.math.abs
 
 internal const val GLOBAL_BURST_WINDOW_SECONDS = 10L * 60L
 internal const val GLOBAL_BURST_TRACKER_CAP = 2_000
-internal const val MAX_JSON_ARTIFACT_LENGTH = 64 * 1024
+internal const val MAX_ARTIFACT_LENGTH = 64 * 1024
+private const val MIN_BASE64_NOTE_LENGTH = 256
 internal const val LEGACY_POPULAR_RELAY_URL = "wss://antiprimal.net/hot"
 
 internal enum class GlobalFeedVerdict {
@@ -31,19 +31,21 @@ internal enum class TrustedGateVerdict {
 
 internal enum class FeedPolicyMode {
     NONE,
+    RAW,
     HEURISTICS,
     TRUSTED,
 }
 
 internal data class GlobalFeedDropCounters(
     val jsonArtifacts: Int = 0,
+    val base64Artifacts: Int = 0,
     val tagOnlyProtocolArtifacts: Int = 0,
     val burstDuplicates: Int = 0,
     val unscoredAuthors: Int = 0,
     val pendingAuthors: Int = 0,
 ) {
     val total: Int
-        get() = jsonArtifacts + tagOnlyProtocolArtifacts + burstDuplicates + unscoredAuthors
+        get() = jsonArtifacts + base64Artifacts + tagOnlyProtocolArtifacts + burstDuplicates + unscoredAuthors
 }
 
 internal data class GlobalFeedProjection(
@@ -52,13 +54,49 @@ internal data class GlobalFeedProjection(
     val counters: GlobalFeedDropCounters,
 )
 
-internal fun isJsonArtifact(content: String): Boolean {
-    if (content.isEmpty() || content.length > MAX_JSON_ARTIFACT_LENGTH) return false
-    val trimmed = content.trim()
+// Read tokens without retaining arbitrary field names or building a tree for every feed projection.
+private val artifactReader by lazy { JsonFactory.builder().disable(JsonFactory.Feature.CANONICALIZE_FIELD_NAMES).build() }
+
+private fun String.artifactBody(): String = if (length <= MAX_ARTIFACT_LENGTH) trim() else ""
+
+internal fun isJsonArtifact(content: String): Boolean = isJsonBody(content.artifactBody())
+
+private fun isJsonBody(trimmed: String): Boolean {
     if (trimmed.isEmpty()) return false
-    if (trimmed.first() != '{' && trimmed.first() != '[') return false
-    val parsed = runCatching { NostrJson.parseToJsonElement(trimmed) }.getOrNull()
-    return parsed is JsonObject || parsed is JsonArray
+    if (!(trimmed.first() == '{' && trimmed.last() == '}' || trimmed.first() == '[' && trimmed.last() == ']')) return false
+    return try {
+        artifactReader.createParser(trimmed).use { parser ->
+            parser.nextToken()?.isStructStart == true && parser.skipChildren().nextToken() == null
+        }
+    } catch (_: IOException) {
+        false
+    }
+}
+
+// Only whole standard Base64 bodies. Require + or / so URL-safe tokens and bech32 stay visible.
+private fun isLongBase64Body(body: String): Boolean {
+    val size = body.length
+    if (size < MIN_BASE64_NOTE_LENGTH || size % 4 == 1) return false
+    val padding = when {
+        body.last() != '=' -> 0
+        size % 4 != 0 -> return false
+        body[size - 2] == '=' -> 2
+        else -> 1
+    }
+    var upper = false
+    var lower = false
+    var digit = false
+    var symbol = false
+    for (i in 0 until size - padding) {
+        when (body[i]) {
+            in 'A'..'Z' -> upper = true
+            in 'a'..'z' -> lower = true
+            in '0'..'9' -> digit = true
+            '+', '/' -> symbol = true
+            else -> return false
+        }
+    }
+    return upper && lower && digit && symbol
 }
 
 internal fun contentFingerprint64(content: String): Long {
@@ -123,6 +161,7 @@ internal fun trustedGateVerdict(lookup: WotLookup): TrustedGateVerdict = when (l
 
 internal fun feedPolicyMode(type: FeedType, lens: GlobalFeedLens): FeedPolicyMode = when {
     type is FeedType.Global && lens == GlobalFeedLens.TRUSTED -> FeedPolicyMode.TRUSTED
+    type is FeedType.Global -> FeedPolicyMode.RAW
     type is FeedType.SingleRelay || type is FeedType.RelaySet -> FeedPolicyMode.HEURISTICS
     else -> FeedPolicyMode.NONE
 }
@@ -138,15 +177,30 @@ internal class GlobalFeedPolicy {
 
     fun project(
         candidates: List<NostrEvent>,
-        applyHeuristics: Boolean,
+        mode: FeedPolicyMode,
         scoreFilter: WotScoreFilter = WotScoreFilter(),
         trustLookup: ((String) -> WotLookup)? = null,
     ): GlobalFeedProjection {
-        if (!applyHeuristics && trustLookup == null) {
+        if (mode == FeedPolicyMode.NONE || mode == FeedPolicyMode.RAW) {
+            // Only hide machine payloads in text notes. Reposts carry their original event as JSON.
+            var json = 0
+            var base64 = 0
+            val visible = if (mode == FeedPolicyMode.RAW) {
+                candidates.filterNot { event ->
+                    if (event.kind != 1) return@filterNot false
+                    val body = event.content.artifactBody()
+                    when {
+                        isJsonBody(body) -> json++
+                        isLongBase64Body(body) -> base64++
+                        else -> return@filterNot false
+                    }
+                    true
+                }
+            } else candidates
             return GlobalFeedProjection(
-                accepted = candidates,
+                accepted = visible,
                 pendingAuthorPubkeys = emptyList(),
-                counters = GlobalFeedDropCounters(),
+                counters = GlobalFeedDropCounters(jsonArtifacts = json, base64Artifacts = base64),
             ).also { latestCounters = it.counters }
         }
 
@@ -160,12 +214,7 @@ internal class GlobalFeedPolicy {
         var pendingAuthorRows = 0
 
         for (event in candidates) {
-            val heuristicVerdict = if (applyHeuristics) {
-                heuristicVerdict(event, duplicateTracker)
-            } else {
-                GlobalFeedVerdict.PASS
-            }
-            when (heuristicVerdict) {
+            when (heuristicVerdict(event, duplicateTracker)) {
                 GlobalFeedVerdict.JSON_ARTIFACT -> {
                     jsonArtifacts++
                     continue

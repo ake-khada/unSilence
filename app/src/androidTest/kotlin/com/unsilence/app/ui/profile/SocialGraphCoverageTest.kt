@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.unsilence.app.data.DEFAULT_WOT_MIRROR
 import com.unsilence.app.data.relay.WotCoverage
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import org.junit.Assert.assertEquals
@@ -25,6 +26,8 @@ class SocialGraphCoverageTest {
         ui.setContent { UnsilenceTheme { CoverageCard(state.value, now) { taps++ } } }
 
         ui.onNodeWithText("Syncing scores…", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(base.activeProvider.relayHint, substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Fallback", substring = true).assertDoesNotExist()
         ui.onNodeWithText("Never synced", substring = true).assertDoesNotExist()
         ui.onNodeWithText("1 of 2 follows scored").assertIsDisplayed()
         ui.onNode(hasClickAction()).assertIsNotEnabled()
@@ -36,10 +39,12 @@ class SocialGraphCoverageTest {
         ui.onNodeWithText("Retry").performClick()
         ui.runOnIdle {
             assertEquals(1, taps)
-            state.value = base.copy(lastWotFetchAt = now)
+            state.value = base.copy(lastWotFetchAt = now, queryRelay = DEFAULT_WOT_MIRROR)
         }
 
         ui.onNodeWithText("Synced just now", substring = true).assertIsDisplayed()
+        ui.onNodeWithText("Fallback · $DEFAULT_WOT_MIRROR", substring = true).assertIsDisplayed()
+        ui.onNodeWithText(base.activeProvider.relayHint, substring = true).assertDoesNotExist()
         ui.onNodeWithText(issue).assertDoesNotExist()
         ui.onNodeWithText("1 of 2 follows scored").assertIsDisplayed()
         ui.onNodeWithContentDescription("Refresh").assertIsDisplayed()

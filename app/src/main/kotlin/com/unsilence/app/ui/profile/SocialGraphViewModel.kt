@@ -55,6 +55,7 @@ data class SocialGraphUiState(
     val ownNpub: String?,
     val prefs: WotProviderPrefs,
     val activeProvider: WotProviderDescriptor,
+    val queryRelay: String,
     val activeProviderProfile: UserEntity?,
     val ownProvider: WotProviderDescriptor?,
     val encryptedOwnProviderAvailable: Boolean,
@@ -85,6 +86,7 @@ data class SocialGraphUiState(
                 source = WotProviderSource.DEFAULT,
             ),
             activeProvider = defaultWotProviderDescriptor(),
+            queryRelay = defaultWotProviderDescriptor().relayHint,
             activeProviderProfile = null,
             ownProvider = null,
             encryptedOwnProviderAvailable = false,
@@ -272,10 +274,12 @@ class SocialGraphViewModel @Inject constructor(
         }
     }
 
-    fun publishProviderList() {
+    fun publishProviderList(confirmed: WotProviderDescriptor) {
         pendingEdits.launch(Dispatchers.IO) {
             val own = ownPubkey ?: return@launch setPublishing(false, "No account is loaded")
-            val activeProvider = memoryEventStore.effectiveWotProvider()
+            fun stillSelected() = memoryEventStore.ownPubkey == own && memoryEventStore.activeWotProvider() == confirmed
+            val changed = "Account or provider changed. Review before publishing."
+            if (!stillSelected()) return@launch setPublishing(false, changed)
             try {
                 setPublishing(true, "Checking your kind 10040 provider list")
                 relayPool.fetchOwn10040(own)
@@ -283,7 +287,7 @@ class SocialGraphViewModel @Inject constructor(
                 val draft = mergeWotProviderRegistryDraft(
                     existingTags = existing?.tags.orEmpty(),
                     existingContent = existing?.content.orEmpty(),
-                    provider = activeProvider,
+                    provider = confirmed,
                 )
                 val template = EventTemplate<Event>(
                     createdAt = System.currentTimeMillis() / 1000L,
@@ -293,8 +297,10 @@ class SocialGraphViewModel @Inject constructor(
                 )
 
                 setPublishing(true, "Waiting for signature")
-                val signed = signingManager.sign(template)
+                if (!stillSelected()) return@launch setPublishing(false, changed)
+                val signed = signingManager.sign(template, expectedPubkey = own)
                     ?: return@launch setPublishing(false, "Signing canceled")
+                if (!stillSelected()) return@launch setPublishing(false, changed)
                 val targetRelays = (
                     memoryEventStore.writeRelaysFor(own) + WOT_REGISTRY_LOOKUP_RELAYS
                 ).distinct()
@@ -315,7 +321,7 @@ class SocialGraphViewModel @Inject constructor(
         local: SocialGraphLocalState,
         sync: WotSyncAttempt?,
     ): SocialGraphUiState {
-        val activeProvider = memoryEventStore.effectiveWotProvider()
+        val activeProvider = memoryEventStore.activeWotProvider()
         val declaredProvider = memoryEventStore.ownWotProviderFromRegistry()
         val ownProvider = memoryEventStore.ownWotProviderFromRegistry() ?: local.decryptedOwnProvider
         val follows = ownPubkey?.let { memoryEventStore.getFollows(it) } ?: emptySet()
@@ -327,6 +333,7 @@ class SocialGraphViewModel @Inject constructor(
             ownNpub = ownNpub,
             prefs = prefs,
             activeProvider = activeProvider,
+            queryRelay = memoryEventStore.wotQueryRelay,
             activeProviderProfile = memoryEventStore.getUserEntity(activeProvider.providerPubkey),
             ownProvider = ownProvider,
             encryptedOwnProviderAvailable = !memoryEventStore.ownWotProviderEncryptedContent().isNullOrBlank(),
@@ -398,8 +405,7 @@ class SocialGraphViewModel @Inject constructor(
 
     private suspend fun switchProvider(source: WotProviderSource, provider: WotProviderDescriptor) {
         relayPreferencesStore.setWotProvider(provider.providerPubkey, provider.relayHint, source)
-        memoryEventStore.setActiveWotProvider(provider.providerPubkey, provider.relayHint,
-            allowDiscovery = source != WotProviderSource.CUSTOM)
+        memoryEventStore.setActiveWotProvider(provider.providerPubkey, provider.relayHint, source)
         userRepository.fetchMissingProfiles(listOf(provider.providerPubkey))
         startRefresh(memoryEventStore.activeWotProvider(), replaceExisting = true)
     }

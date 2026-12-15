@@ -38,6 +38,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
+import com.unsilence.app.data.DEFAULT_WOT_MIRROR
 import com.unsilence.app.data.WOT_REGISTRY_LOOKUP_RELAYS
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -3911,8 +3912,12 @@ class RelayPool @Inject constructor(
 
     private data class WotProviderRead(val event: NostrEvent?, val eose: Boolean)
 
-    private suspend fun relayServesWotScores(signer: String, url: String): Boolean? {
-        val read = readWotProviderEvent(signer, 30382, listOf(url))
+    private suspend fun relayServesWotScores(signer: String, url: String, recentOnly: Boolean = false): Boolean? {
+        // Share the built-in mirror's handshake with the score page, especially on Tor.
+        if (recentOnly && url == DEFAULT_WOT_MIRROR && getOrCreateConnection(url) == null) return null
+        // Check activity across the mirror. Individual ranks can remain unchanged for much longer.
+        val since = if (recentOnly) System.currentTimeMillis() / 1000L - 30L * 24 * 60 * 60 else null
+        val read = readWotProviderEvent(signer, 30382, listOf(url), since)
         return when {
             read.event != null -> true
             read.eose -> false
@@ -3921,19 +3926,23 @@ class RelayPool @Inject constructor(
     }
 
     /** Look up only the signer during discovery. Profile subjects go to the chosen score relay. */
-    private suspend fun readWotProviderEvent(signer: String, kind: Int, relays: List<String>): WotProviderRead {
+    private suspend fun readWotProviderEvent(
+        signer: String, kind: Int, relays: List<String>, since: Long? = null,
+    ): WotProviderRead {
         if (relays.isEmpty()) return WotProviderRead(null, false)
         val subId = "${WOT_DISCOVERY_SUB_PREFIX}$kind-${System.nanoTime()}"
         val req = buildJsonArray {
             add(JsonPrimitive("REQ"))
             add(JsonPrimitive(subId))
-            add(NostrFilter(kinds = listOf(kind), authors = listOf(signer), limit = if (kind == 30382) 8 else 1).toWireJsonObject())
+            add(NostrFilter(kinds = listOf(kind), authors = listOf(signer), since = since,
+                limit = if (kind == 30382) 8 else 1).toWireJsonObject())
         }.toString()
         val newest = AtomicReference<NostrEvent?>(null)
         val tap = RelayMessageTap { message ->
             if (message is RelayTapMessage.VerifiedEvent && message.subscriptionId == subId) {
                 val e = message.event
                 if (e.kind == kind && e.pubkey == signer && e.relayUrl in relays &&
+                    (since == null || e.createdAt >= since) &&
                     e.createdAt <= System.currentTimeMillis() / 1000L + MAX_FUTURE_DRIFT_SECONDS &&
                     (kind != 30382 || e.hasWotRank())
                 ) newest.updateAndGet { old ->
@@ -3966,22 +3975,25 @@ class RelayPool @Inject constructor(
         subjects: Collection<String>,
         prioritySubjects: Collection<String> = emptyList(),
         refresh: WotRefresh = WotRefresh.Automatic,
+        hydration: WotHydrationScope? = null,
         reportIssue: (WotSyncIssue) -> Unit = {},
     ): Boolean {
         if (socketTransportSuspended.get()) return false
         val provider = normalizeWotPubkey(providerPubkey) ?: return false
         val store = memoryEventStore.get()
-        val allowDiscovery = store.allowWotRelayDiscovery
+        val source = store.wotProviderSource
+        val allowDiscovery = source != WotProviderSource.CUSTOM
         val hint = normalizeRelayUrl(relayHint) ?: return false
         val owner = store.ownPubkey
+        if (hydration != null && (owner != hydration.owner || source != hydration.source)) return false
         val chunks = wotSubjectChunks(subjects, prioritySubjects = prioritySubjects)
         if (chunks.isEmpty()) return false
         var rejected: String? = null
         try {
             // At most one rediscovery per batch. A failed route must not confirm an empty page.
             repeat(if (allowDiscovery) 2 else 1) {
-                val url = wotDiscovery.resolve(owner, provider, hint, allowDiscovery, rejected, refresh) {
-                    store.useWotQueryRelay(owner, provider, hint, it, allowDiscovery)
+                val url = wotDiscovery.resolve(owner, provider, hint, source, rejected, refresh) {
+                    store.useWotQueryRelay(owner, provider, hint, it, source)
                 } ?: run {
                     reportIssue(if (relayCapabilitiesStore.usingTor) WotSyncIssue.NoRelayOverTor else WotSyncIssue.NoRelay)
                     return false

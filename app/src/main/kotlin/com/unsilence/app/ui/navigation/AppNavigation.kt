@@ -929,7 +929,7 @@ internal fun AppNavigation(
                 FeedSelectorSheet(
                     feedType        = feedType,
                     globalFeedLens  = globalFeedLens,
-                    onGlobalLensChanged = feedViewModel::setGlobalFeedLens,
+                    onGlobalLensChanged = feedViewModel::onGlobalLensToggle,
                     userSets        = userSets,
                     pinnedRelays    = pinnedRelays,
                     viewModel       = relayManagementVm,

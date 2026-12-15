@@ -34,7 +34,7 @@ import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.relay.shouldSkipBootstrapWotFetch
 import com.unsilence.app.data.relay.wotProviderDescriptorFromPrefs
 import com.unsilence.app.data.relay.refreshFollowScores
-import com.unsilence.app.data.relay.wotTargetsHash
+import com.unsilence.app.data.relay.wotSyncHash
 import com.unsilence.app.data.repository.MuteListRepository
 import com.unsilence.app.data.repository.MuteSyncState
 import com.unsilence.app.data.settings.SettingsStore
@@ -184,13 +184,12 @@ internal suspend fun refreshBootstrapWot(
     // The user can choose another provider while the registry lookup is suspended.
     if (store.ownPubkey != owner || preferences.wotProviderPrefsSuspending() != prefs) return null
     val provider = declared ?: wotProviderDescriptorFromPrefs(prefs)
-    store.setActiveWotProvider(provider.providerPubkey, provider.relayHint,
-        allowDiscovery = prefs.source != WotProviderSource.CUSTOM)
+    store.setActiveWotProvider(provider.providerPubkey, provider.relayHint, prefs.source)
     if (shouldSkipBootstrapWotFetch(
             hasWotData = store.hasFreshWotCoverage(targets),
             ageMs = System.currentTimeMillis() - preferences.lastWotFetchAt(),
             lastTargetsHash = preferences.lastWotTargetsHash(),
-            currentTargetsHash = wotTargetsHash(provider.providerPubkey, targets, store.wotQueryRelay),
+            currentTargetsHash = store.wotSyncHash(provider, targets),
             stalenessMs = MAINTENANCE_STALENESS_MS,
         )
     ) {
@@ -333,8 +332,7 @@ class AppBootstrapper @Inject constructor(
         // declaration before EventProcessor, snapshot restore, or a fetch can observe it.
         val sessionWotPrefs = relayPreferencesStore.ensureWotPrefsOwner(pubkeyHex)
         val sessionProvider = wotProviderDescriptorFromPrefs(sessionWotPrefs)
-        memoryEventStore.setActiveWotProvider(sessionProvider.providerPubkey, sessionProvider.relayHint,
-            allowDiscovery = sessionWotPrefs.source != WotProviderSource.CUSTOM)
+        memoryEventStore.setActiveWotProvider(sessionProvider.providerPubkey, sessionProvider.relayHint, sessionWotPrefs.source)
         eventProcessor.start()
         eventProcessor.registerTap(ownMuteRelayTap)
 

@@ -2079,7 +2079,7 @@ class RelayRequestPacingTest {
                 f.monitor, PrimalCacheClient(f.transport.primal))
             Dispatchers.setMain(Dispatchers.Unconfined)
             val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
-                WotHydrationCoalescer(f.store, f.scope) { true })
+                WotHydrationCoalescer(f.store, f.scope) { _, _, _, _ -> true })
             fun pages() = f.requests.filter { it.second[1].jsonPrimitive.content.startsWith("connections-followers-") }
             try {
                 vm.initialize(subject, ConnectionsTab.Followers)
@@ -2129,7 +2129,7 @@ class RelayRequestPacingTest {
                 f.monitor, PrimalCacheClient(f.transport.primal))
             Dispatchers.setMain(Dispatchers.Unconfined)
             val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
-                WotHydrationCoalescer(f.store, f.scope) { true })
+                WotHydrationCoalescer(f.store, f.scope) { _, _, _, _ -> true })
             f.store.cacheFollowerCount(known, 0)
             vm.initialize(known, ConnectionsTab.Following)
             val owner = vm.viewModelScope.coroutineContext[Job]!!
