@@ -65,6 +65,7 @@ class RelayRequestPacingTest {
         private val monitorRelay: Boolean = false,
         tor: Boolean = false,
         torReady: Boolean = true,
+        val torCooldowns: TorRelayCooldowns? = if (tor) TorRelayCooldowns() else null,
     ) : AutoCloseable {
         val remote = ConcurrentHashMap<String, List<EventDto>>()
         val silentUpgrades = ConcurrentHashMap.newKeySet<String>()
@@ -127,7 +128,6 @@ class RelayRequestPacingTest {
         }.build()
         val context = object : ContextWrapper(null) {}
         val monitor = NetworkMonitor(context)
-        val torCooldowns = if (tor) TorRelayCooldowns() else null
         val capabilities = RelayCapabilitiesStore(context, monitor) { torCooldowns }
         val keys = KeyManager(context)
         val store = MemoryEventStore(object : MuteKeyProvider {}, stubTimelineServiceProvider())
@@ -1063,8 +1063,7 @@ class RelayRequestPacingTest {
                         .invoke(f.pool, urls[2], RelayRequestClass.GENERAL, continuation)
                 }
             }
-            RelayPool::class.java.getDeclaredMethod("reconnectWithBackoff", String::class.java, Int::class.javaPrimitiveType)
-                .apply { isAccessible = true }.invoke(f.pool, urls[3], 0)
+            reconnect(f, urls[3], 0)
             f.until { f.attempts.size == 4 }
             val original = urls.associateWith { connection(f, it) }
             assertEquals(0, awaiting.await())
@@ -1156,6 +1155,82 @@ class RelayRequestPacingTest {
         val table = requireNotNull(f.torCooldowns)
         repeat(count) {
             table.record(url, ArtiSocketFactory.RouteException(ArtiSocketFactory.RouteException.TIMEOUT), null)
+        }
+    }
+
+    private fun reconnect(f: Fixture, url: String, attempt: Int) {
+        RelayPool::class.java.getDeclaredMethod("reconnectWithBackoff", String::class.java, Int::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(f.pool, url, attempt)
+    }
+
+    @Test fun `automatic reconnect respects a Tor cooldown that starts during backoff and recovers once`() = runBlocking {
+        val clock = java.util.concurrent.atomic.AtomicLong()
+        Fixture(tor = true, torCooldowns = TorRelayCooldowns(clock::get)).use { f ->
+            val url = "wss://backoff.test"
+            val pending = field(f.pool, "pendingReconnect") as Set<*>
+            val tickets = field(f.pool, "reconnecting") as Map<*, *>
+            f.pool.addPurpose(url, ConnectionPurpose.PERSISTENT)
+            reconnect(f, url, 1)
+            assertTrue(url in tickets)
+            seedTorTimeouts(f, url, INTEGRAL_ESCALATION_THRESHOLD)
+            assertTrue(f.capabilities.shouldSkip(url))
+            f.until { url !in tickets }
+            assertFalse(f.attempts.containsKey(url))
+            assertTrue(url in pending)
+
+            clock.addAndGet(60_000)
+            assertFalse(f.capabilities.shouldSkip(url))
+            f.pool.reconnectAll()
+            f.until { f.opens.containsKey(url) && url !in tickets }
+            assertFalse(url in pending)
+            assertEquals(1, f.attempts.getValue(url).get())
+            assertTrue(connection(f, url).isConnected)
+        }
+    }
+
+    @Test fun `foreground reconnect defers only the cooling Tor relay and manual retry still works`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val url = "wss://cooling.test"
+            val other = "wss://healthy.test"
+            val urls = listOf(url, other)
+            urls.forEach { f.pool.addPurpose(it, ConnectionPurpose.PERSISTENT) }
+            f.pool.connect(urls)
+            f.until { urls.all { f.opens.containsKey(it) && connection(f, it).isConnected } }
+            f.pool.suspendSocketsForBackground()
+            seedTorTimeouts(f, url, INTEGRAL_ESCALATION_THRESHOLD)
+            f.pool.resumeSocketsForForeground()
+            val pending = field(f.pool, "pendingReconnect") as Set<*>
+            f.until { f.opens[other]?.get() == 2 && (url in pending || f.attempts[url]?.get() == 2) }
+            assertEquals(1, f.attempts.getValue(url).get())
+            assertTrue(f.capabilities.shouldSkip(url))
+            f.capabilities.clearCooldownForRelay(url)
+            f.pool.reconnectAll()
+            f.until { f.opens[url]?.get() == 2 && url !in pending }
+            assertEquals(2, f.attempts.getValue(other).get())
+        }
+    }
+
+    @Test fun `automatic reconnect still heals Direct transport strikes`() = runBlocking {
+        Fixture().use { f ->
+            val url = "wss://direct.test"
+            repeat(MAX_CAPABILITY_STRIKES) { f.capabilities.recordTransportFailure(url, SkipReason.CONNECT_TIMEOUT) }
+            assertTrue(f.capabilities.shouldSkip(url))
+            reconnect(f, url, 0)
+            f.until { f.opens.containsKey(url) && !f.capabilities.shouldSkip(url) }
+            assertEquals(1, f.attempts.getValue(url).get())
+        }
+    }
+
+    @Test fun `automatic reconnect cannot reopen a relay blocked during backoff`() = runBlocking {
+        Fixture(tor = true).use { f ->
+            val url = "wss://blocked.test"
+            val tickets = field(f.pool, "reconnecting") as Map<*, *>
+            reconnect(f, url, 1)
+            assertTrue(url in tickets)
+            f.pool.onBlockedRelaysChanged(setOf(url))
+            f.until { url !in tickets }
+            assertFalse(f.attempts.containsKey(url))
+            assertFalse(url in (field(f.pool, "pendingReconnect") as Set<*>))
         }
     }
 

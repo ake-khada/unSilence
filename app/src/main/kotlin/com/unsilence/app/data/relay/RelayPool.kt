@@ -609,7 +609,7 @@ class RelayPool @Inject constructor(
     private val connections get() = connectionRegistry.connections
     private val socketTransportSuspended = AtomicBoolean(false)
 
-    /** Relay URLs deferred while down/backgrounded or waiting after socket retirement.
+    /** Relay URLs deferred while down, backgrounded, cooling on Tor or waiting after socket retirement.
      *  Foreground recovery and the existing 60s sweep drain them with staggering/jitter. */
     private val pendingReconnect: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
@@ -1573,16 +1573,13 @@ class RelayPool @Inject constructor(
                 if (pendingReconnect.isNotEmpty()) {
                     pendingReconnect.removeAll(relayCapabilitiesStore::requiresTor)
                     if (!relayCapabilitiesStore.isNetworkDown) {
-                        // Recovered — drain everything.
-                        // DNS-dead state is cleared by the networkChanged collector (H18.4b);
-                        // doing it here too caused a duplicate DataStore persist.
-                        val deferred = pendingReconnect.toList()
-                        pendingReconnect.clear()
-                        Log.w(TAG, "Network recovered — draining ${deferred.size} deferred reconnects with jitter")
-                        for (url in deferred) {
+                        // Leave cooling destinations pending. Claim only this URL after jitter
+                        // so recovery, teardown and new arrivals are not lost to a bulk clear.
+                        for (url in pendingReconnect) {
+                            if (relayCapabilitiesStore.inTorCooldown(url)) continue
                             scope.launch {
                                 delay(kotlin.random.Random.nextLong(RECONNECT_JITTER_WINDOW_MS))
-                                reconnectWithBackoff(url)
+                                if (pendingReconnect.remove(url)) reconnectWithBackoff(url)
                             }
                         }
                     } else {
@@ -2229,6 +2226,7 @@ class RelayPool @Inject constructor(
             }
         }
         for (url in newBlockedUrls) {
+            pendingReconnect.remove(url)
             removePooledConnection(url, clearPurposes = true)?.let { conn ->
                 conn.close()
                 Log.d(TAG, "Disconnected newly-blocked relay: $url")
@@ -6059,9 +6057,8 @@ class RelayPool @Inject constructor(
             pendingReconnect.add(url)
             return
         }
-        // Only block reconnect for permanent policy rejections (restricted).
-        // Transport strikes heal on successful connection — let the 8-attempt
-        // backoff handle transient failures without the strike system killing it.
+        // Direct transport strikes heal on successful connection. Recheck the
+        // separate Tor cooldown at socket acquisition, after any backoff.
         val caps = relayCapabilitiesStore.get(url)
         if (caps?.restricted == true) {
             Log.w(TAG, "Skipping reconnect for restricted relay $url")
@@ -6114,6 +6111,15 @@ class RelayPool @Inject constructor(
 
                 val claim = synchronized(socketLifecycleLock) {
                     if (reconnecting[url] !== ticket) return@synchronized null
+                    if (url in blockedUrls) {
+                        pendingReconnect.remove(url)
+                        reconnectAttempts.remove(url)
+                        return@synchronized null
+                    }
+                    if (relayCapabilitiesStore.inTorCooldown(url)) {
+                        pendingReconnect.add(url)
+                        return@synchronized null
+                    }
                     acquirePooledConnection(url, bypassPoolCap = true, resetAuth = true)
                 }
                 if (claim == null) {

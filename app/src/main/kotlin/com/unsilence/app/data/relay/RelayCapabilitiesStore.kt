@@ -482,6 +482,10 @@ class RelayCapabilitiesStore internal constructor(
 
     internal fun requiresTor(url: String): Boolean = !usingTor && isOnionRelay(url)
 
+    /** Automatic reconnects share the Tor destination cooldown, but heal Direct transport strikes. */
+    internal fun inTorCooldown(normalizedUrl: String, table: TorRelayCooldowns? = torCooldowns()): Boolean =
+        table?.shouldSkip(normalizedUrl, normalizedUrl in integralUrls) == true
+
     /** True when transport or generic capability health suppresses every REQ class. */
     override fun shouldSkip(relayUrl: String): Boolean =
         shouldSkipRequest(relayUrl, RelayRequestClass.GENERAL)
@@ -506,7 +510,7 @@ class RelayCapabilitiesStore internal constructor(
         // request class the relay explicitly accepts. Restricted/dead and
         // transport cooldowns remain authoritative.
         val tor = torCooldowns()
-        if (tor != null && tor.shouldSkip(key, key in integralUrls)) return true
+        if (inTorCooldown(key, tor)) return true
         if (c == null) return false
         return shouldSkipInternal(key, c, shouldIgnoreCapabilityCooldown(c, requestClass), direct = tor == null)
     }
