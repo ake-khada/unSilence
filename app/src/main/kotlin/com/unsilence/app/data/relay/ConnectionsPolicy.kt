@@ -4,6 +4,33 @@ import com.unsilence.app.data.memory.PaginatedFetchResult
 
 internal const val FOLLOWERS_PAGE_SIZE = 100
 
+internal sealed interface FollowerPageAction {
+    data object LoadMore : FollowerPageAction
+    data object End : FollowerPageAction
+    data class Retry(val indexes: Set<String>, val unavailable: Boolean) : FollowerPageAction
+}
+
+internal class FollowerPage(
+    val results: List<PaginatedFetchResult>,
+    indexes: Collection<String>,
+    retrying: Boolean,
+) {
+    val completed = results.any { it.completedPages > 0 }
+    val requested = results.any { it.totalPages > 0 }
+    val next = when {
+        // Even a full page interrupted before EOSE may have an older page.
+        results.any { it.totalEvents >= FOLLOWERS_PAGE_SIZE } -> FollowerPageAction.LoadMore
+        !completed && !retrying -> FollowerPageAction.LoadMore
+        else -> {
+            // Disconnected indexes can be absent from results. Only EOSE finishes an index.
+            val pending = indexes.toMutableSet()
+            for (page in results) if (page.completedPages > 0) pending.remove(page.relay)
+            if (pending.isEmpty()) FollowerPageAction.End
+            else FollowerPageAction.Retry(pending, unavailable = !requested)
+        }
+    }
+}
+
 internal data class ContactListSnapshot(
     val author: String,
     val eventId: String,

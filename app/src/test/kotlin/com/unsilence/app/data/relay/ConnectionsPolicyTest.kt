@@ -57,6 +57,32 @@ class ConnectionsPolicyTest {
         PaginatedFetchResult(size, 1, oldest, relay, if (complete) 1 else 0, reachedEnd = complete)
 
     @Test
+    fun `only completed indexes leave a partial follower retry including an empty success`() {
+        val indexes = listOf("a", "b", "c", "d")
+        val pages = listOf(page("a", 900, 7), page("b", 0, 0), page("c", 750, 3, complete = false))
+        val partial = FollowerPage(pages, indexes, retrying = false)
+        assertEquals(FollowerPageAction.Retry(setOf("c", "d"), unavailable = false), partial.next)
+        val retry = (partial.next as FollowerPageAction.Retry).indexes
+        val recovered = FollowerPage(listOf(page("d", 720, 1)), retry, retrying = true)
+        assertEquals(FollowerPageAction.Retry(setOf("c"), unavailable = false), recovered.next)
+        val last = (recovered.next as FollowerPageAction.Retry).indexes
+        assertEquals(FollowerPageAction.End, FollowerPage(listOf(page("c", 0, 0)), last, retrying = true).next)
+        assertEquals(FollowerPageAction.End, FollowerPage(pages.take(2), indexes.take(2), retrying = false).next)
+    }
+
+    @Test
+    fun `follower retries keep unavailable sources and a full page restores ordinary paging`() {
+        val targets = setOf("b")
+        fun retry(vararg pages: PaginatedFetchResult) = FollowerPage(pages.toList(), targets, retrying = true).next
+        assertEquals(FollowerPageAction.LoadMore, FollowerPage(emptyList(), targets, retrying = false).next)
+        assertEquals(FollowerPageAction.Retry(targets, unavailable = true), retry())
+        assertEquals(FollowerPageAction.Retry(targets, unavailable = false), retry(page("b", 0, 0, complete = false)))
+        assertEquals(FollowerPageAction.LoadMore, retry(page("b", 450)))
+        assertEquals(FollowerPageAction.LoadMore, retry(page("b", 450, complete = false)))
+        assertEquals(FollowerPageAction.End, FollowerPage(emptyList(), emptyList(), retrying = true).next)
+    }
+
+    @Test
     fun `a deeper boundary includes tied followers once and still makes progress`() {
         val pages = listOf(page("a", 900), page("b", 701))
         val first = nextFollowerCursors(emptyMap(), pages)

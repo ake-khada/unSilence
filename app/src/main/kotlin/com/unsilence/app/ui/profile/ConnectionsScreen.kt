@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -55,6 +57,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.relay.FollowerCount
+import com.unsilence.app.data.relay.FollowerPageAction
 import com.unsilence.app.data.relay.formatFollowerCount
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalAppSessionKey
@@ -110,7 +113,8 @@ fun ConnectionsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Background),
+            .background(Background)
+            .navigationBarsPadding(),
     ) {
         Row(
             modifier = Modifier
@@ -162,6 +166,12 @@ fun ConnectionsScreen(
             }
         }
 
+        val retry = state.followerAction as? FollowerPageAction.Retry
+        val warning = when {
+            state.selectedTab != ConnectionsTab.Followers || retry == null -> null
+            retry.unavailable -> "Relays temporarily unavailable. Try again later."
+            else -> "Follower list may be incomplete"
+        }
         Box(modifier = Modifier.fillMaxSize()) {
             when {
                 state.loading && state.rows.isEmpty() -> CircularProgressIndicator(
@@ -171,11 +181,12 @@ fun ConnectionsScreen(
                         .size(24.dp)
                         .align(Alignment.Center),
                 )
-                state.loadFailed && state.rows.isEmpty() -> Column(
-                    modifier = Modifier.align(Alignment.Center),
+                (state.loadFailed || warning != null) && state.rows.isEmpty() -> Column(
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = Spacing.large),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("Couldn't load connections", color = Text3, style = AppTextStyles.body)
+                    Text(warning ?: "Couldn't load connections", color = Text3, style = AppTextStyles.body,
+                        textAlign = TextAlign.Center)
                     TextButton(onClick = viewModel::retry) { Text("Retry", color = Brand) }
                 }
                 !state.loading && state.rows.isEmpty() -> Text(
@@ -201,13 +212,13 @@ fun ConnectionsScreen(
                     }
                     val loadingPage = state.loading || state.loadingMore
                     if (state.selectedTab == ConnectionsTab.Followers &&
-                        (state.hasMoreFollowers || loadingPage || state.loadFailed)
+                        (state.hasMoreFollowers || loadingPage || warning != null)
                     ) {
                         item(key = "load-more") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
+                                    .heightIn(min = 56.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (loadingPage) {
@@ -216,12 +227,19 @@ fun ConnectionsScreen(
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(20.dp),
                                     )
+                                } else if (warning != null) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = Spacing.medium),
+                                        horizontalArrangement = Arrangement.spacedBy(Spacing.small),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(warning, color = TextSecondary, style = AppTextStyles.bodySmall,
+                                            modifier = Modifier.weight(1f, fill = false))
+                                        TextButton(onClick = viewModel::retry) { Text("Retry", color = Brand) }
+                                    }
                                 } else {
                                     TextButton(onClick = { viewModel.loadMoreFollowers() }) {
-                                        Text(
-                                            if (state.loadFailed) "Retry" else "Load more",
-                                            color = Brand,
-                                        )
+                                        Text("Load more", color = Brand)
                                     }
                                 }
                             }

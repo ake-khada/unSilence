@@ -3,13 +3,18 @@ package com.unsilence.app.ui.profile
 import android.os.Build
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasProgressBarRangeInfo
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelProvider
 import com.unsilence.app.MainActivity
 import com.unsilence.app.UnsilenceApp
@@ -78,6 +83,21 @@ class FollowersPageOutcomeTest {
             ui.onNodeWithText(nextName).assertDoesNotExist()
             ui.onNodeWithText("Load more").performClick()
             ui.waitUntil(10_000) { ui.onAllNodesWithText(nextName).fetchSemanticsNodes().isNotEmpty() }
+
+            // A visible semantics node can still be covered by the system navigation buttons.
+            repeat(16) { addSignedFollower(memory, subject, "Reader $it") }
+            ui.onNodeWithText("Load more").performClick()
+            ui.waitUntil(10_000) { vm.uiState.value.run { rows.size == 18 && !loadingMore } }
+            ui.onNode(hasScrollToIndexAction()).performScrollToIndex(18)
+            val button = ui.onNodeWithText("Load more").assertIsDisplayed().fetchSemanticsNode()
+            val safeBottom = ui.runOnIdle {
+                val decor = activity.window.decorView
+                val insets = checkNotNull(ViewCompat.getRootWindowInsets(decor))
+                decor.height - insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+            }
+            check(button.boundsInWindow.bottom <= safeBottom) {
+                "Follower footer ends at ${button.boundsInWindow.bottom}, below safe bottom $safeBottom"
+            }
         } finally {
             pool.onBlockedRelaysChanged(blocks)
         }

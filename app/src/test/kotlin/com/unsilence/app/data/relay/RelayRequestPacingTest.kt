@@ -2209,6 +2209,98 @@ class RelayRequestPacingTest {
         }
     }
 
+    @Test fun `a short follower page can retry only its interrupted peer and keep the signed rows`(): Unit = runBlocking {
+        withFollowerIndexes { f, vm, crypto, ids ->
+            val (short, missing) = FOLLOWER_INDEX_RELAY_URLS
+            val tags = listOf(listOf("p", crypto.recipient.pubkey))
+            val first = crypto.signedEvent(crypto.sender, 3, tags, "", createdAt = 900)
+            val second = crypto.signedEvent(crypto.zapper, 3, tags, "", createdAt = 1_000)
+            f.held.clear()
+            throughListener(f, short, """["EVENT","${ids.getValue(short)}",${NostrJson.encodeToString(first)}]""",
+                """["EOSE","${ids.getValue(short)}"]""")
+            throughListener(f, missing, """["CLOSED","${ids.getValue(missing)}","error: temporarily unavailable"]""")
+            val partial = withTimeout(5_000) { vm.uiState.first { !it.loading && it.rows.isNotEmpty() } }
+            assertEquals(listOf(first.pubkey), partial.rows.map { it.pubkey })
+            assertFalse(partial.hasMoreFollowers)
+            assertEquals(FollowerPageAction.Retry(setOf(missing), unavailable = false), partial.followerAction)
+            assertEquals(2, f.followerPages().size)
+
+            f.held += missing
+            vm.retry()
+            vm.retry()
+            f.until { f.followerPages().size >= 3 }
+            val (url, frame) = f.followerPages().last()
+            assertEquals(missing, url)
+            assertFalse("The unfinished index must start at the top", "until" in frame[2].jsonObject)
+            assertEquals(listOf(first.pubkey), vm.uiState.value.rows.map { it.pubkey })
+            f.held.clear()
+            throughListener(f, missing, """["EVENT",${frame[1]},${NostrJson.encodeToString(second)}]""",
+                """["EOSE",${frame[1]}]""")
+            val done = withTimeout(5_000) { vm.uiState.first { !it.loadingMore && it.rows.size == 2 } }
+            assertEquals(setOf(first.pubkey, second.pubkey), done.rows.map { it.pubkey }.toSet())
+            assertFalse(done.hasMoreFollowers)
+            assertEquals(FollowerPageAction.End, done.followerAction)
+            assertEquals(3, f.followerPages().size)
+            val checks = f.requests.filter { (_, req) ->
+                req[1].jsonPrimitive.content.startsWith("connections-verify-") &&
+                    req[2].jsonObject.getValue("authors").jsonArray.any { it.jsonPrimitive.content == second.pubkey }
+            }
+            assertEquals("Freshness still checks both indexes", ids.keys, checks.map { it.first }.toSet())
+        }
+    }
+
+    @Test fun `an empty short follower page waits for a manual retry and honors cooldown`(): Unit = runBlocking {
+        withFollowerIndexes { f, vm, _, ids ->
+            val (empty, missing) = FOLLOWER_INDEX_RELAY_URLS
+            throughListener(f, empty, """["EOSE","${ids.getValue(empty)}"]""")
+            throughListener(f, missing, """["CLOSED","${ids.getValue(missing)}","rate-limited: busy"]""")
+            val retry = FollowerPageAction.Retry(setOf(missing), unavailable = false)
+            val state = withTimeout(5_000) { vm.uiState.first { !it.loading && it.followerAction == retry } }
+            assertTrue(state.rows.isEmpty())
+            assertTrue(f.pool.isRateLimited(missing))
+            vm.selectTab(ConnectionsTab.Following)
+            vm.selectTab(ConnectionsTab.Followers)
+            assertEquals(retry, vm.uiState.value.followerAction)
+            vm.retry()
+            withTimeout(5_000) { vm.uiState.first { !it.loading && it.followerAction == retry.copy(unavailable = true) } }
+            assertEquals("No request during cooldown", 2, f.requests.size)
+            (field(limiter(f, missing), "cooldownUntil") as java.util.concurrent.atomic.AtomicLong).set(Long.MIN_VALUE)
+            f.held.clear()
+            vm.retry()
+            withTimeout(5_000) { vm.uiState.first { !it.loading && it.followerAction == FollowerPageAction.End } }
+            assertEquals(listOf(missing), f.followerPages().drop(2).map { it.first })
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test fun `a lone missing follower index still has a ten second page budget`() = runBlocking {
+        Fixture(followerIndexes = true).use { f ->
+            val url = FOLLOWER_INDEX_RELAY_URLS.first()
+            prepare(f, url)
+            val dispatcher = StandardTestDispatcher()
+            val target = setOf(url)
+            val page = async(dispatcher) {
+                f.pool.fetchFollowerPage("a".repeat(64), mapOf(url to 850L), target)
+            }
+            try {
+                dispatcher.scheduler.runCurrent()
+                f.until { f.followerPages().isNotEmpty() }
+                assertEquals(850L, f.followerPages().single().second[2].jsonObject.getValue("until").jsonPrimitive.long)
+                dispatcher.scheduler.advanceTimeBy(10_001)
+                dispatcher.scheduler.runCurrent()
+                assertTrue(page.isCompleted)
+                assertEquals(FollowerPageAction.Retry(target, unavailable = false), page.await().next)
+                f.pool.onBlockedRelaysChanged(target)
+                val blocked = f.pool.fetchFollowerPage("a".repeat(64), emptyMap(), target)
+                assertEquals(FollowerPageAction.End, blocked.next)
+                assertEquals(1, f.requests.size)
+            } finally {
+                page.cancel()
+                dispatcher.scheduler.runCurrent()
+            }
+        }
+    }
+
     @Test fun `a full incomplete follower index keeps load more available without skipping its next follower`(): Unit = runBlocking {
         withFollowerIndexes { f, vm, crypto, ids ->
             val (partial, healthy) = FOLLOWER_INDEX_RELAY_URLS

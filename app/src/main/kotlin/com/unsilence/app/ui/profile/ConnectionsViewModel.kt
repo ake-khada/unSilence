@@ -6,8 +6,8 @@ import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.WotLookup
-import com.unsilence.app.data.relay.FOLLOWERS_PAGE_SIZE
 import com.unsilence.app.data.relay.FollowerCount
+import com.unsilence.app.data.relay.FollowerPageAction
 import com.unsilence.app.data.relay.ProfilePipeline
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.WotHydrationCoalescer
@@ -51,10 +51,12 @@ internal data class ConnectionsUiState(
     val rows: List<ConnectionRow> = emptyList(),
     val loading: Boolean = false,
     val loadingMore: Boolean = false,
-    val hasMoreFollowers: Boolean = true,
+    val followerAction: FollowerPageAction = FollowerPageAction.LoadMore,
     val loadFailed: Boolean = false,
     val followerCount: FollowerCount = FollowerCount.Unknown,
-)
+) {
+    val hasMoreFollowers get() = followerAction == FollowerPageAction.LoadMore
+}
 
 private data class ConnectionMembership(
     val subject: String,
@@ -67,7 +69,7 @@ private data class ConnectionsLoading(
     val following: Boolean,
     val followers: Boolean,
     val moreFollowers: Boolean,
-    val hasMoreFollowers: Boolean,
+    val followerAction: FollowerPageAction,
     val indexedFollowerCount: Long?,
 )
 
@@ -88,7 +90,7 @@ class ConnectionsViewModel @Inject constructor(
     private val loadingFollowing = MutableStateFlow(false)
     private val loadingFollowers = MutableStateFlow(false)
     private val loadingMoreFollowers = MutableStateFlow(false)
-    private val hasMoreFollowers = MutableStateFlow(true)
+    private val followerAction = MutableStateFlow<FollowerPageAction>(FollowerPageAction.LoadMore)
     private val followingFailed = MutableStateFlow(false)
     private val followersFailed = MutableStateFlow(false)
     private val indexedFollowerCount = MutableStateFlow<Long?>(null)
@@ -118,14 +120,14 @@ class ConnectionsViewModel @Inject constructor(
         loadingFollowing,
         loadingFollowers,
         loadingMoreFollowers,
-        hasMoreFollowers,
+        followerAction,
         indexedFollowerCount,
-    ) { following, followers, moreFollowers, hasMore, count ->
+    ) { following, followers, moreFollowers, action, count ->
         ConnectionsLoading(
             following = following,
             followers = followers,
             moreFollowers = moreFollowers,
-            hasMoreFollowers = hasMore,
+            followerAction = action,
             indexedFollowerCount = count,
         )
     }
@@ -165,7 +167,7 @@ class ConnectionsViewModel @Inject constructor(
                 loading.followers
             },
             loadingMore = loading.moreFollowers,
-            hasMoreFollowers = loading.hasMoreFollowers,
+            followerAction = loading.followerAction,
             // Rows are authenticated MES state; a freshness failure must never hide them.
             loadFailed = when (membership.tab) {
                 ConnectionsTab.Following -> followingFailure
@@ -190,7 +192,8 @@ class ConnectionsViewModel @Inject constructor(
         followerCursors = emptyMap()
         followerPubkeys.value = emptySet()
         indexedFollowerCount.value = null
-        hasMoreFollowers.value = true
+        followerAction.value = FollowerPageAction.LoadMore
+        followersFailed.value = false
 
         viewModelScope.launch(Dispatchers.IO) {
             indexedFollowerCount.value = profilePipeline.fetchFollowerCount(pubkey)
@@ -222,6 +225,7 @@ class ConnectionsViewModel @Inject constructor(
         selectedTab.value = tab
         if (tab == ConnectionsTab.Followers &&
             followerPubkeys.value.isEmpty() &&
+            followerAction.value == FollowerPageAction.LoadMore &&
             !loadingFollowers.value
         ) {
             loadMoreFollowers(initial = true)
@@ -252,17 +256,19 @@ class ConnectionsViewModel @Inject constructor(
 
     fun loadMoreFollowers(initial: Boolean = false) {
         val subject = subjectPubkey.value.takeIf { it.isNotBlank() } ?: return
-        if (loadingFollowers.value || loadingMoreFollowers.value || !hasMoreFollowers.value) return
+        val action = followerAction.value
+        if (loadingFollowers.value || loadingMoreFollowers.value || action == FollowerPageAction.End) return
+        val retry = action as? FollowerPageAction.Retry
         if (initial) loadingFollowers.value = true else loadingMoreFollowers.value = true
         followersFailed.value = false
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                coroutineScope {
+                val page = coroutineScope {
                     // Each signal means the same thing: sample the current signed lists.
                     val pageSignals = Channel<Unit>(Channel.CONFLATED)
                     val fetch = async {
                         try {
-                            relayPool.fetchFollowerPage(subject, followerCursors) { _, _ ->
+                            relayPool.fetchFollowerPage(subject, followerCursors, retry?.indexes.orEmpty()) { _, _ ->
                                 pageSignals.trySend(Unit)
                             }
                         } finally {
@@ -270,15 +276,15 @@ class ConnectionsViewModel @Inject constructor(
                         }
                     }
                     for (ignored in pageSignals) followerPubkeys.value = memoryEventStore.followersOf(subject)
-                    val pages = fetch.await()
-                    val anyCompleted = pages.any { it.completedPages > 0 }
-                    val anyFull = pages.any { it.totalEvents >= FOLLOWERS_PAGE_SIZE }
-                    if (anyCompleted || anyFull) {
-                        followerCursors = nextFollowerCursors(followerCursors, pages)
-                        hasMoreFollowers.value = anyFull
-                    }
-                    verifyAndPublishFollowers(subject)
-                    if (!anyCompleted) followersFailed.value = followerPubkeys.value.isEmpty()
+                    fetch.await()
+                }
+                followerAction.value = page.next
+                // An unavailable retry must not trigger freshness or visible-row requests.
+                if (retry != null && !page.requested) return@launch
+                followerCursors = nextFollowerCursors(followerCursors, page.results)
+                verifyAndPublishFollowers(subject)
+                if (!page.completed && page.next == FollowerPageAction.LoadMore) {
+                    followersFailed.value = followerPubkeys.value.isEmpty()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

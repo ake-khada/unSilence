@@ -3758,25 +3758,35 @@ class RelayPool @Inject constructor(
         }
     }
 
-    suspend fun fetchFollowerPage(
+    internal suspend fun fetchFollowerPage(
         subjectPubkey: String,
         untilByRelay: Map<String, Long>,
+        retryIndexes: Set<String> = emptySet(),
         onPage: (pageNum: Int, eventCount: Int) -> Unit = { _, _ -> },
-    ): List<PaginatedFetchResult> {
+    ): FollowerPage {
+        val retrying = retryIndexes.isNotEmpty()
+        val targets = FOLLOWER_INDEX_RELAY_URLS.filter { it !in blockedUrls && (!retrying || it in retryIndexes) }
         val filter = buildJsonObject {
             put("kinds", buildJsonArray { add(JsonPrimitive(3)) })
             put("#p", buildJsonArray { add(JsonPrimitive(subjectPubkey)) })
             put("limit", JsonPrimitive(FOLLOWERS_PAGE_SIZE))
         }
-        return fetchPaginatedEvents(
-            urls = FOLLOWER_INDEX_RELAY_URLS,
+        val pages = fetchPaginatedEvents(
+            urls = targets,
             baseFilter = filter,
             subIdPrefix = "connections-followers",
             maxPages = 1,
-            timeoutMs = 24_000,
+            // A smaller retry set must not lengthen the response wait.
+            timeoutMs = if (retrying) 10_000 else 24_000,
             untilByRelay = untilByRelay,
             onPage = onPage,
         )
+        val permitted = targets.filter { url ->
+            val caps = relayCapabilitiesStore.get(url)
+            url !in blockedUrls && caps?.restricted != true &&
+                (caps == null || isRequestClassCompatible(caps, RelayRequestClass.GENERAL))
+        }
+        return FollowerPage(pages, permitted, retrying)
     }
 
     /** Fetch each candidate author's latest replaceable contact list. */
