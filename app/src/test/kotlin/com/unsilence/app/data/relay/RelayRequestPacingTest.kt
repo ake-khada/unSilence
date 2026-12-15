@@ -2136,16 +2136,19 @@ class RelayRequestPacingTest {
         }
     }
 
+    private fun Fixture.followerPages() =
+        requests.filter { it.second[1].jsonPrimitive.content.startsWith("connections-followers-") }
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    @Test fun `a full incomplete follower index keeps load more available without skipping its next follower`(): Unit = runBlocking {
+    private suspend fun withFollowerIndexes(
+        test: suspend (Fixture, ConnectionsViewModel, ZapCryptoTestFixture, Map<String, String>) -> Unit,
+    ) {
         Fixture(followerIndexes = true).use { f ->
-            val (partial, healthy) = FOLLOWER_INDEX_RELAY_URLS
-            f.pool.onBlockedRelaysChanged(FOLLOWER_INDEX_RELAY_URLS.toSet() - partial - healthy)
-            prepare(f, partial)
-            prepare(f, healthy)
+            val indexes = FOLLOWER_INDEX_RELAY_URLS.take(2)
+            f.pool.onBlockedRelaysChanged(FOLLOWER_INDEX_RELAY_URLS.toSet() - indexes.toSet())
+            indexes.forEach { prepare(f, it) }
             val crypto = ZapCryptoTestFixture()
             val subject = crypto.recipient.pubkey
-            val tags = listOf(listOf("p", subject))
             f.store.updateFollows(subject, emptySet(), 1)
             f.store.cacheFollowerCount(subject, 100)
             val resolver = ProfileResolver(f.store, Lazy { f.pool })
@@ -2155,38 +2158,82 @@ class RelayRequestPacingTest {
             Dispatchers.setMain(Dispatchers.Unconfined)
             val vm = ConnectionsViewModel(f.keys, f.store, f.pool, pipeline, users,
                 WotHydrationCoalescer(f.store, f.scope) { _, _, _, _ -> true })
-            fun pages() = f.requests.filter { it.second[1].jsonPrimitive.content.startsWith("connections-followers-") }
             try {
                 vm.initialize(subject, ConnectionsTab.Followers)
-                f.until { pages().size == 2 }
-                val ids = pages().associate { (url, frame) -> url to frame[1].jsonPrimitive.content }
-                val completedEvent = crypto.signedEvent(crypto.zapper, 3, tags, "", createdAt = 900)
-                val partialEvents = (1..FOLLOWERS_PAGE_SIZE).map { offset ->
-                    val event = crypto.signedEvent(crypto.sender, 3, tags, "", createdAt = 1_000L + offset)
-                    """["EVENT","${ids.getValue(partial)}",${NostrJson.encodeToString(event)}]"""
-                }
-                // The partial index supplies a full page but never sends EOSE. Verification REQs may finish.
-                f.held.clear()
-                throughListener(f, partial, *partialEvents.toTypedArray())
-                throughListener(f, healthy, """["EVENT","${ids.getValue(healthy)}",${NostrJson.encodeToString(completedEvent)}]""",
-                    """["EOSE","${ids.getValue(healthy)}"]""")
-                val settled = withTimeout(20_000) { vm.uiState.first { !it.loading && it.rows.isNotEmpty() } }
-                assertTrue("100 received events still indicate another page may exist", settled.hasMoreFollowers)
-                val nextFollower = crypto.signedEvent(crypto.attacker, 3, tags, "", createdAt = 950)
-                f.remote[partial] = listOf(nextFollower)
-                vm.loadMoreFollowers()
-                f.until { pages().size == 4 }
-                val next = pages().drop(2).map { it.second[2].jsonObject.getValue("until").jsonPrimitive.long }
-                assertEquals("The deeper index must not skip the partial index's next follower", listOf(1_000L, 1_000L), next)
-                withTimeout(5_000) { vm.uiState.first { state ->
-                    !state.loadingMore && !state.hasMoreFollowers && state.rows.any { it.pubkey == nextFollower.pubkey }
-                } }
+                f.until { f.followerPages().size == 2 }
+                val ids = f.followerPages().associate { (url, frame) -> url to frame[1].jsonPrimitive.content }
+                test(f, vm, crypto, ids)
             } finally {
                 vm.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
                 (field(pipeline, "pipelineScope") as CoroutineScope).cancel()
                 (field(resolver, "scope") as CoroutineScope).cancel()
                 Dispatchers.resetMain()
             }
+        }
+    }
+
+    @Test fun `a deeper follower index resumes at its boundary without advancing its shallower peer`(): Unit = runBlocking {
+        withFollowerIndexes { f, vm, crypto, ids ->
+            val (deep, shallow) = FOLLOWER_INDEX_RELAY_URLS
+            val tags = listOf(listOf("p", crypto.recipient.pubkey))
+            suspend fun reply(url: String, start: Long, author: ZapCryptoTestFixture.Identity) {
+                val id = ids.getValue(url)
+                val frames = (1..FOLLOWERS_PAGE_SIZE).map { offset ->
+                    val event = crypto.signedEvent(author, 3, tags, "", createdAt = start + offset)
+                    """["EVENT","$id",${NostrJson.encodeToString(event)}]"""
+                }
+                throughListener(f, url, *frames.toTypedArray(), """["EOSE","$id"]""")
+            }
+            f.held.clear()
+            reply(deep, 800L, crypto.sender)
+            reply(shallow, 1_000L, crypto.zapper)
+            withTimeout(5_000) { vm.uiState.first { !it.loading && it.rows.isNotEmpty() } }
+            vm.loadMoreFollowers()
+            f.until { f.followerPages().size == 4 }
+            val next = f.followerPages().drop(2).associate { (url, frame) ->
+                url to frame[2].jsonObject.getValue("until").jsonPrimitive.long
+            }
+            assertEquals(mapOf(deep to 801L, shallow to 1_000L), next)
+
+            withTimeout(5_000) { vm.uiState.first { !it.loadingMore && !it.hasMoreFollowers } }
+            val other = crypto.attacker.pubkey
+            f.store.updateFollows(other, emptySet(), 1)
+            f.store.cacheFollowerCount(other, 0)
+            vm.initialize(other, ConnectionsTab.Followers)
+            f.until { f.followerPages().size == 6 }
+            for ((_, frame) in f.followerPages().takeLast(2)) {
+                val filter = frame[2].jsonObject
+                assertEquals(other, filter.getValue("#p").jsonArray.single().jsonPrimitive.content)
+                assertFalse("A new subject starts at the top", "until" in filter)
+            }
+        }
+    }
+
+    @Test fun `a full incomplete follower index keeps load more available without skipping its next follower`(): Unit = runBlocking {
+        withFollowerIndexes { f, vm, crypto, ids ->
+            val (partial, healthy) = FOLLOWER_INDEX_RELAY_URLS
+            val tags = listOf(listOf("p", crypto.recipient.pubkey))
+            val completedEvent = crypto.signedEvent(crypto.zapper, 3, tags, "", createdAt = 900)
+            val partialEvents = (1..FOLLOWERS_PAGE_SIZE).map { offset ->
+                val event = crypto.signedEvent(crypto.sender, 3, tags, "", createdAt = 1_000L + offset)
+                """["EVENT","${ids.getValue(partial)}",${NostrJson.encodeToString(event)}]"""
+            }
+            // The partial index supplies a full page but never sends EOSE. Verification REQs may finish.
+            f.held.clear()
+            throughListener(f, partial, *partialEvents.toTypedArray())
+            throughListener(f, healthy, """["EVENT","${ids.getValue(healthy)}",${NostrJson.encodeToString(completedEvent)}]""",
+                """["EOSE","${ids.getValue(healthy)}"]""")
+            val settled = withTimeout(20_000) { vm.uiState.first { !it.loading && it.rows.isNotEmpty() } }
+            assertTrue("100 received events still indicate another page may exist", settled.hasMoreFollowers)
+            val nextFollower = crypto.signedEvent(crypto.attacker, 3, tags, "", createdAt = 950)
+            f.remote[partial] = listOf(nextFollower)
+            vm.loadMoreFollowers()
+            f.until { f.followerPages().size == 4 }
+            val next = f.followerPages().drop(2).map { it.second[2].jsonObject.getValue("until").jsonPrimitive.long }
+            assertEquals("The deeper index must not skip the partial index's next follower", listOf(1_000L, 1_000L), next)
+            withTimeout(5_000) { vm.uiState.first { state ->
+                !state.loadingMore && !state.hasMoreFollowers && state.rows.any { it.pubkey == nextFollower.pubkey }
+            } }
         }
     }
 

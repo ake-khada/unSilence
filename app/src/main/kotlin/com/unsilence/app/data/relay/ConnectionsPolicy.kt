@@ -1,5 +1,7 @@
 package com.unsilence.app.data.relay
 
+import com.unsilence.app.data.memory.PaginatedFetchResult
+
 internal const val FOLLOWERS_PAGE_SIZE = 100
 
 internal data class ContactListSnapshot(
@@ -34,6 +36,31 @@ internal fun followsViewer(follows: Set<String>?, viewerPubkey: String?): Boolea
 
 internal fun nextFollowersCursor(oldestCreatedAt: Long): Long? =
     oldestCreatedAt.takeIf { it > 0L }?.minus(1L)?.coerceAtLeast(0L)
+
+internal fun nextFollowerCursors(
+    previous: Map<String, Long>,
+    pages: List<PaginatedFetchResult>,
+): Map<String, Long> {
+    val shallowest = pages.maxOfOrNull { it.oldestCreatedAt } ?: return previous
+    val shared = nextFollowersCursor(shallowest) ?: return previous
+    val interruptedFullPage = pages.any { it.completedPages == 0 && it.totalEvents >= FOLLOWERS_PAGE_SIZE }
+    val next = previous.toMutableMap()
+    for (page in pages) {
+        val oldest = page.oldestCreatedAt
+        val full = page.totalEvents >= FOLLOWERS_PAGE_SIZE
+        if (oldest <= 0 || (!full && page.completedPages == 0)) continue
+        val current = previous[page.relay] ?: Long.MAX_VALUE
+        // A full page without EOSE still needs the old conservative window.
+        // Otherwise replay only the boundary second on deeper indexes to keep tied lists.
+        val until = when {
+            interruptedFullPage -> shared
+            oldest == current -> oldest - 1 // Already replayed this second.
+            else -> minOf(oldest, shared)
+        }
+        next[page.relay] = minOf(current, until)
+    }
+    return next
+}
 
 internal fun shouldSurfaceFollowerLoadFailure(
     fetchCompleted: Boolean,

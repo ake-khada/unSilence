@@ -3719,6 +3719,7 @@ class RelayPool @Inject constructor(
      * @param subIdPrefix subscription ID prefix for all pages.
      * @param maxPages max pages per relay before stopping.
      * @param timeoutMs overall timeout per relay.
+     * @param untilByRelay optional first-page upper bounds by normalized relay URL.
      * @param onPage per-page callback (pageNum, eventCount) for logging.
      * @return list of [PaginatedFetchResult], one per relay that responded.
      */
@@ -3728,6 +3729,7 @@ class RelayPool @Inject constructor(
         subIdPrefix: String,
         maxPages: Int = 5,
         timeoutMs: Long = 30_000,
+        untilByRelay: Map<String, Long> = emptyMap(),
         onPage: (pageNum: Int, eventCount: Int) -> Unit = { _, _ -> },
     ): List<PaginatedFetchResult> {
         val normalized = urls.mapNotNull { normalizeRelayEndpoint(it) }.distinct().filter { it !in blockedUrls }
@@ -3744,7 +3746,8 @@ class RelayPool @Inject constructor(
                 async {
                     paginatedFetch(
                         conn = conn,
-                        baseFilter = baseFilter,
+                        baseFilter = untilByRelay[url]?.let { JsonObject(baseFilter + ("until" to JsonPrimitive(it))) }
+                            ?: baseFilter,
                         subIdPrefix = subIdPrefix,
                         timeoutMs = perRelayTimeout,
                         maxPages = maxPages,
@@ -3757,14 +3760,13 @@ class RelayPool @Inject constructor(
 
     suspend fun fetchFollowerPage(
         subjectPubkey: String,
-        until: Long?,
+        untilByRelay: Map<String, Long>,
         onPage: (pageNum: Int, eventCount: Int) -> Unit = { _, _ -> },
     ): List<PaginatedFetchResult> {
         val filter = buildJsonObject {
             put("kinds", buildJsonArray { add(JsonPrimitive(3)) })
             put("#p", buildJsonArray { add(JsonPrimitive(subjectPubkey)) })
             put("limit", JsonPrimitive(FOLLOWERS_PAGE_SIZE))
-            until?.let { put("until", JsonPrimitive(it)) }
         }
         return fetchPaginatedEvents(
             urls = FOLLOWER_INDEX_RELAY_URLS,
@@ -3772,6 +3774,7 @@ class RelayPool @Inject constructor(
             subIdPrefix = "connections-followers",
             maxPages = 1,
             timeoutMs = 24_000,
+            untilByRelay = untilByRelay,
             onPage = onPage,
         )
     }

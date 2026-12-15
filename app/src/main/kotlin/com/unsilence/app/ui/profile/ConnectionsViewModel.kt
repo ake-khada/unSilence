@@ -12,7 +12,7 @@ import com.unsilence.app.data.relay.ProfilePipeline
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.WotHydrationCoalescer
 import com.unsilence.app.data.relay.followsViewer
-import com.unsilence.app.data.relay.nextFollowersCursor
+import com.unsilence.app.data.relay.nextFollowerCursors
 import com.unsilence.app.data.relay.reconciledFollowerCount
 import com.unsilence.app.data.relay.shouldSurfaceFollowerLoadFailure
 import com.unsilence.app.data.relay.wotRank
@@ -92,7 +92,7 @@ class ConnectionsViewModel @Inject constructor(
     private val followingFailed = MutableStateFlow(false)
     private val followersFailed = MutableStateFlow(false)
     private val indexedFollowerCount = MutableStateFlow<Long?>(null)
-    private var followersCursor: Long? = null
+    private var followerCursors = emptyMap<String, Long>()
     private var initializedKey: Pair<String, ConnectionsTab>? = null
     private val followerVerificationMutex = Mutex()
     private val verifiedContactListVersions = mutableMapOf<String, Long>()
@@ -187,7 +187,7 @@ class ConnectionsViewModel @Inject constructor(
         initializedKey = key
         subjectPubkey.value = pubkey
         selectedTab.value = initialTab
-        followersCursor = null
+        followerCursors = emptyMap()
         followerPubkeys.value = emptySet()
         indexedFollowerCount.value = null
         hasMoreFollowers.value = true
@@ -262,7 +262,7 @@ class ConnectionsViewModel @Inject constructor(
                     val pageSignals = Channel<Unit>(Channel.CONFLATED)
                     val fetch = async {
                         try {
-                            relayPool.fetchFollowerPage(subject, followersCursor) { _, _ ->
+                            relayPool.fetchFollowerPage(subject, followerCursors) { _, _ ->
                                 pageSignals.trySend(Unit)
                             }
                         } finally {
@@ -274,8 +274,7 @@ class ConnectionsViewModel @Inject constructor(
                     val anyCompleted = pages.any { it.completedPages > 0 }
                     val anyFull = pages.any { it.totalEvents >= FOLLOWERS_PAGE_SIZE }
                     if (anyCompleted || anyFull) {
-                        // All indexes share one cursor. A deeper index must not skip the next results of a shallower one.
-                        nextFollowersCursor(pages.maxOf { it.oldestCreatedAt })?.let { followersCursor = it }
+                        followerCursors = nextFollowerCursors(followerCursors, pages)
                         hasMoreFollowers.value = anyFull
                     }
                     verifyAndPublishFollowers(subject)
