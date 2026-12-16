@@ -1,6 +1,7 @@
 package com.unsilence.app.ui.drafts
 
 import com.unsilence.app.ui.theme.TextPrimary
+import com.unsilence.app.ui.shared.NameAndDetails
 import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppType
 import androidx.compose.animation.EnterExitState
@@ -116,7 +117,7 @@ internal fun DraftAuthorHeader(
         if (avatar != null) avatar(Modifier.size(Sizing.avatar))
         else if (pubkey != null) AvatarImage(pubkey, profile?.picture, Modifier.size(Sizing.avatar))
         Spacer(Modifier.width(AppType.card.gap))
-        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        val name: @Composable RowScope.() -> Unit = {
             AuthorNameRow(
                 pubkey = pubkey.orEmpty(),
                 nameFirst = nameFirst,
@@ -128,9 +129,20 @@ internal fun DraftAuthorHeader(
                 },
             )
         }
-        if (showDraftMark) Text("Draft", style = AppTextStyles.footnote, color = BrandDeep,
-            fontWeight = FontWeight.Medium)
-        actions()
+        if (nameFirst && !showDraftMark) {
+            NameAndDetails(
+                modifier = Modifier.weight(1f),
+                gap = AppType.card.inlineGap,
+                detailsAtEnd = true,
+                name = { Row(verticalAlignment = Alignment.CenterVertically, content = name) },
+                details = { Row(verticalAlignment = Alignment.CenterVertically, content = actions) },
+            )
+        } else {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = name)
+            if (showDraftMark) Text("Draft", style = AppTextStyles.footnote, color = BrandDeep,
+                fontWeight = FontWeight.Medium)
+            actions()
+        }
     }
 }
 

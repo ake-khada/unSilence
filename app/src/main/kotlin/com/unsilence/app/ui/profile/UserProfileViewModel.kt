@@ -19,10 +19,8 @@ import com.unsilence.app.data.model.ReportType
 import com.unsilence.app.data.relay.FeedWotDisplayMode
 import com.unsilence.app.data.relay.FollowerCount
 import com.unsilence.app.data.relay.ImpersonationRisk
-import com.unsilence.app.data.relay.ProtectedProfile
 import com.unsilence.app.data.relay.detectImpersonationRisk
-import com.unsilence.app.data.relay.isProtectedWotLookup
-import com.unsilence.app.data.relay.protectedProfileFor
+import com.unsilence.app.data.relay.protectedProfiles
 import com.unsilence.app.data.relay.NostrFilter
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.SubRequest
@@ -191,18 +189,20 @@ class UserProfileViewModel @Inject constructor(
     val impersonationRisk: StateFlow<ImpersonationRisk?> =
         combine(
             userFlow,
-            profileWotLookup,
             memoryEventStore.wotSignalFlow,
             memoryEventStore.profileSignalFlow,
-        ) { user, lookup, _, _ ->
-            user?.let {
-                detectImpersonationRisk(
-                    candidate = it,
-                    lookup = lookup,
-                    protectedProfiles = buildProtectedProfiles(),
-                )
-            }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+            memoryEventStore.followsFlow(myPubkey.orEmpty()),
+        ) { user, _, _, follows ->
+            if (user == null || myPubkey == null) return@combine null
+            detectImpersonationRisk(
+                candidate = user,
+                lookup = memoryEventStore.displayWotFor(user.pubkey),
+                viewer = myPubkey,
+                followed = follows,
+                protectedProfiles = { memoryEventStore.protectedProfiles(follows) },
+            )
+        }.flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val wotProvenance: StateFlow<ProfileWotProvenance> =
         combine(
@@ -443,18 +443,6 @@ class UserProfileViewModel @Inject constructor(
         if (pubkeys.isEmpty()) return
         _wotSubjects.update { current -> current + pubkeys }
         if (screenActive.value) wotHydrationCoalescer.requestHydration(pubkeys)
-    }
-
-    private fun buildProtectedProfiles(): List<ProtectedProfile> {
-        val own = myPubkey ?: return emptyList()
-        val protectedPubkeys = LinkedHashSet<String>()
-        protectedPubkeys.addAll(memoryEventStore.getFollows(own).orEmpty())
-        memoryEventStore.getWotAssertions().values
-            .filter { isProtectedWotLookup(WotLookup.Scored(it)) }
-            .forEach { protectedPubkeys.add(it.subjectPubkey) }
-        return protectedPubkeys.mapNotNull { pubkey ->
-            memoryEventStore.getUserEntity(pubkey)?.let(::protectedProfileFor)
-        }
     }
 
     fun loadMore() {

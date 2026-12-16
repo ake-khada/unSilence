@@ -2,8 +2,8 @@ package com.unsilence.app.ui.relays
 
 import android.graphics.Bitmap
 import android.graphics.Color
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
@@ -23,10 +23,12 @@ import com.unsilence.app.data.media.DirectBufferAnimatedImageDecoderFactory
 import com.unsilence.app.data.network.transport.RoomMedia
 import com.unsilence.app.data.network.transport.TransportClients
 import com.unsilence.app.data.network.transport.roomMediaCalls
+import com.unsilence.app.ui.common.AvatarLazyColumn
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.theme.UnsilenceTheme
-import com.unsilence.app.ui.thread.CachedReplyAvatar
+import com.unsilence.app.ui.thread.PrivateReplyAvatar
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -48,10 +50,22 @@ class RoomAvatarTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val requests = CopyOnWriteArrayList<String>()
     private val errors = CopyOnWriteArrayList<String>()
+    private val profilePhoto = "https://photos.example/profile.png"
     private val public = OkHttpClient.Builder().addInterceptor {
-        requests.add("unexpected public request")
-        throw IOException("Public transport disabled")
+        val request = it.request()
+        requests.add(request.url.toString())
+        if (request.url.toString() != profilePhoto) throw IOException("Public transport disabled")
+        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK")
+            .code(200).header("Content-Type", "image/png").header("Cache-Control", "no-store")
+            .body(png(Color.BLUE).toResponseBody()).build()
     }.build()
+
+    private fun png(color: Int): ByteArray = ByteArrayOutputStream().also { stream ->
+        Bitmap.createBitmap(90, 90, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(color)
+            compress(Bitmap.CompressFormat.PNG, 100, stream)
+        }
+    }.toByteArray()
 
     private fun withLoader(test: (ImageLoader) -> Unit) {
         val previous = SingletonImageLoader.get(context)
@@ -74,38 +88,76 @@ class RoomAvatarTest {
 
     @Test fun ownCachedPhotoAppearsWithoutARequest() = cachedPhoto(false)
 
-    @Test fun privateReplyUsesCachedPhotoOrIdenticonWithoutARequest() = cachedPhoto(true)
+    @Test fun privateReplyUsesCachedPhotoAndFetchesOnlyTheMissingImage() = cachedPhoto(true)
 
     private fun cachedPhoto(privateReply: Boolean) = withLoader { loader ->
         val url = "https://photos.example/${"12".repeat(32)}.png"
         val ownerPhoto = checkNotNull(RoomMedia.parse(url, null))
         val disk = checkNotNull(loader.diskCache)
         val editor = checkNotNull(disk.openEditor(url))
-        val png = ByteArrayOutputStream()
-        Bitmap.createBitmap(90, 90, Bitmap.Config.ARGB_8888).apply {
-            eraseColor(Color.GREEN)
-            compress(Bitmap.CompressFormat.PNG, 100, png)
-        }
-        disk.fileSystem.write(editor.data) { write(png.toByteArray()) }
+        disk.fileSystem.write(editor.data) { write(png(Color.GREEN)) }
         editor.commit()
         try {
             val photos = RoomPhotos()
             ui.setContent {
                 UnsilenceTheme {
                     val avatar = Modifier.size(44.dp)
-                    if (privateReply) Column {
-                        CachedReplyAvatar(author, url, avatar.testTag("mine"))
-                        CachedReplyAvatar(author, "https://photos.example/uncached.png", avatar.testTag("missing"))
-                        IdentIcon(author, avatar.testTag("fallback"))
+                    if (privateReply) AvatarLazyColumn {
+                        item {
+                            PrivateReplyAvatar(author, url, avatar.testTag("mine"))
+                            PrivateReplyAvatar(author, "https://photos.example/uncached.png", avatar.testTag("missing"))
+                            IdentIcon(author, avatar.testTag("fallback"))
+                        }
                     } else RoomAvatar(author, ownerPhoto, photos, avatar.testTag("mine"))
                 }
             }
             ui.waitUntil(5_000) { center("mine").green > 0.95f }
-            if (privateReply) ui.waitUntil(5_000) { center("missing") == center("fallback") }
-            assertTrue(requests.isEmpty())
+            if (privateReply) {
+                ui.waitUntil(5_000) { requests.isNotEmpty() && center("missing") == center("fallback") }
+                assertEquals(listOf("https://photos.example/uncached.png"), requests.toList())
+            } else assertTrue(requests.isEmpty())
         } finally {
             disk.remove(url)
         }
+    }
+
+    @Test fun privateReplyDefersProfileAndPhotoUntilVisible() = withLoader {
+        val list = LazyListState()
+        val profiles = CopyOnWriteArrayList<String>()
+        var picture by mutableStateOf<String?>(null)
+        val hidden = "https://photos.example/hidden.png"
+        ui.setContent {
+            UnsilenceTheme {
+                AvatarLazyColumn(state = list, modifier = Modifier.size(200.dp, 80.dp)) {
+                    item {
+                        Column {
+                            Spacer(Modifier.height(180.dp))
+                            PrivateReplyAvatar(author, picture, Modifier.size(44.dp).testTag("sender")) { profiles.add(it) }
+                            Spacer(Modifier.height(180.dp))
+                            PrivateReplyAvatar(author, hidden, Modifier.size(44.dp).testTag("other"))
+                        }
+                    }
+                    item { Spacer(Modifier.height(100.dp)) }
+                }
+            }
+        }
+        ui.onNodeWithTag("sender").assertExists().assertIsNotDisplayed()
+        ui.runOnIdle {
+            assertTrue(profiles.isEmpty())
+            assertTrue(requests.isEmpty())
+            runBlocking { list.scrollToItem(0, with(ui.density) { 180.dp.roundToPx() }) }
+        }
+        ui.waitUntil(5_000) { profiles.isNotEmpty() }
+        ui.onNodeWithTag("sender").assertIsDisplayed()
+        ui.runOnIdle {
+            assertEquals(listOf(author), profiles.toList())
+            assertTrue(requests.isEmpty())
+            picture = profilePhoto
+        }
+        ui.waitUntil(5_000) { requests.isNotEmpty() && center("sender").blue > 0.95f }
+        ui.onNodeWithTag("other").assertIsNotDisplayed()
+        assertEquals(listOf(profilePhoto), requests.toList())
+        assertEquals(listOf(author), profiles.toList())
     }
 
     @Test fun oneTapSharesAnimatedPhotoBetweenCardsWithoutPublicRecoveryOrDiskWrites() = exercise(false)

@@ -5,10 +5,12 @@ import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.NostrEvent
 import com.unsilence.app.data.network.transport.NetworkRouteOwner
 import com.vitorpamplona.quartz.nip01Core.core.Event
-import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import java.util.UUID
 import javax.inject.Inject
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
@@ -40,8 +42,18 @@ internal class InboxList(private val author: String) {
     }
 
     @Synchronized
-    fun addresses(blocked: Set<String>): List<String> =
-        parseNip51RelayTags(newest?.tags.orEmpty()).filterNot(blocked::contains).take(3)
+    fun listed(): List<String> = parseNip51RelayTags(newest?.tags.orEmpty()).filterNot(::isOnionRelay)
+
+    fun addresses(blocked: Set<String>): List<String> = listed().inboxTargets(blocked)
+}
+
+/** Display the signed list as published. Connections use the first three eligible addresses. */
+internal fun List<String>.inboxTargets(blocked: Set<String>) = filterNot(blocked::contains).take(3)
+
+internal sealed interface InboxUpdate {
+    class Listening(val url: String, val partial: Boolean) : InboxUpdate
+    class Stopped(val url: String) : InboxUpdate
+    class Reply(val rumor: ThreadRumor) : InboxUpdate
 }
 
 /** Retained by the active editor for manual retry only. Never serialize this object. */
@@ -87,7 +99,10 @@ internal class ThreadReplyRelays @Inject constructor(
     private val preferences: RelayPreferencesStore,
 ) {
     /** Null means the lookup was inconclusive. Only a completed search can report no usable inbox. */
-    internal suspend fun discover(author: String, active: () -> Boolean): List<String>? {
+    internal suspend fun discover(author: String, active: () -> Boolean): List<String>? =
+        listed(author, active)?.inboxTargets(pool.getBlockedUrls())
+
+    internal suspend fun listed(author: String, active: () -> Boolean): List<String>? {
         val blocked = pool.getBlockedUrls()
         fun sources(urls: List<String>) = urls.mapNotNull(::normalizeRelayUrl).distinct()
             .filterNot(blocked::contains)
@@ -114,7 +129,7 @@ internal class ThreadReplyRelays @Inject constructor(
             val outcomes = pool.fetchOneShotOutcomes(id, targets, request, 5_000,
                 includeActiveFeedRelay = true, reuseOnly = reuseOnly)
             if (!active()) return null
-            list.addresses(pool.getBlockedUrls()).takeIf { addresses ->
+            list.listed().takeIf { addresses ->
                 addresses.isNotEmpty() || targets.all { outcomes[it] == OneShotOutcome.EOSE }
             }
         } finally {
@@ -126,13 +141,14 @@ internal class ThreadReplyRelays @Inject constructor(
         owner: String,
         url: String,
         active: () -> Boolean,
+        listening: Boolean = false,
         action: suspend (RelayConnection, () -> Boolean) -> T,
     ): T? {
         val job = currentCoroutineContext().job
         val allowed = { job.isActive && active() && url !in pool.getBlockedUrls() }
-        if (normalizeRelayUrl(url) != url || !allowed()) return null
+        if (normalizeRelayUrl(url) != url || isOnionRelay(url) || !allowed()) return null
         val connection = routes.inboxConnection(owner, url, allowed) ?: return null
-        return pool.withInboxConnection(connection, allowed) { action(connection, allowed) }
+        return pool.withInboxConnection(connection, allowed, if (listening) url else null) { action(connection, allowed) }
     }
 
     internal suspend fun deliver(copies: PendingCopies, active: () -> Boolean, auth: InboxWriteAuth?) {
@@ -152,14 +168,29 @@ internal class ThreadReplyRelays @Inject constructor(
         }
     }
 
+    /** One foreground subscription per own inbox, with one shared decryption budget. */
+    internal fun listen(
+        signer: ReplySigner, listed: List<String>, skipped: SkippedWraps, active: () -> Boolean,
+    ) = channelFlow<InboxUpdate> {
+        val budget = InboxBudget(if (signer.amber) 16 else 48, skipped = skipped) { send(InboxUpdate.Reply(it)) }
+        for (url in listed.inboxTargets(pool.getBlockedUrls())) launch {
+            open(signer.pubKey, url, active, listening = true) { connection, allowed ->
+                connection.readWraps(processor, signer, null, budget, url, onLive = { partial ->
+                    send(InboxUpdate.Listening(url, partial))
+                }, active = allowed)
+            }
+            send(InboxUpdate.Stopped(url))
+        }
+    }.buffer(0).flowOn(Dispatchers.IO)
+
     internal suspend fun read(
-        signer: NostrSignerSync,
+        signer: ReplySigner,
         thread: InboxThread,
         active: () -> Boolean,
     ): InboxPage? {
         val urls = discover(signer.pubKey, active)
         if (urls.isNullOrEmpty() || !active()) return null
-        val budget = InboxBudget()
+        val budget = InboxBudget(if (signer.amber) 16 else 48)
         var completed = 0
         withTimeoutOrNull(15_000) {
             for (url in urls) {
@@ -167,7 +198,7 @@ internal class ThreadReplyRelays @Inject constructor(
                 if (!active() || budget.exhausted) break
                 val eose = withTimeoutOrNull(7_500) {
                     open(signer.pubKey, url, active) { connection, allowed ->
-                        connection.readWraps(processor, signer, thread, budget, url, allowed)
+                        connection.readWraps(processor, signer, thread, budget, url, active = allowed)
                     }
                 }
                 if (eose == true) completed++

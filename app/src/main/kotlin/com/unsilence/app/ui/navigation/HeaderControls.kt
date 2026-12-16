@@ -75,6 +75,7 @@ import com.unsilence.app.ui.common.LogoMark
 import com.unsilence.app.domain.model.GlobalFeedLens
 import com.unsilence.app.ui.notifications.NotifFilter
 import com.unsilence.app.ui.theme.AppTextStyles
+import com.unsilence.app.ui.thread.PrivateInboxButton
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Mint
 import com.unsilence.app.ui.theme.Sizing
@@ -203,7 +204,7 @@ internal fun NotificationHeader(
         motionEnabled = motionEnabled,
         start = { LogoMark(sizeDp = Spacing.xxl, static = !motionEnabled, blinkActive = blinkActive) },
         center = { NotificationFilterPill(current, showHint, motionEnabled, onToggle, minimumScore = minimumScore) },
-        end = {},
+        end = { PrivateInboxButton(motionEnabled) },
         modifier = modifier,
     )
 }

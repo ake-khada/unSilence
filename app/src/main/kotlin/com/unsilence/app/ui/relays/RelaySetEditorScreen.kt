@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,6 +73,7 @@ import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
 
 private val RELAY_SET_IMAGE_SIZE = 72.dp
+private val ADD_RELAY_SIZE = 36.dp
 
 @Composable
 fun RelaySetEditorScreen(
@@ -176,7 +180,7 @@ fun RelaySetEditorScreen(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
 
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding()) {
                 item(key = "metadata") {
                     Column(
                         modifier = Modifier.padding(
@@ -314,14 +318,15 @@ fun RelaySetEditorScreen(
                             cursorBrush = SolidColor(Brand),
                             singleLine = true,
                             decorationBox = { inner ->
-                                Box {
+                                Box(contentAlignment = Alignment.CenterStart) {
                                     if (newRelayUrl.isEmpty()) {
                                         Text("wss://relay.example.com", color = TextSecondary, style = AppTextStyles.body)
                                     }
                                     inner()
                                 }
                             },
-                            modifier = Modifier.weight(1f),
+                            // Keep the entire adjacent action in view when the keyboard opens.
+                            modifier = Modifier.weight(1f).heightIn(min = ADD_RELAY_SIZE),
                         )
                         Spacer(Modifier.width(Spacing.small))
                         IconButton(
@@ -335,7 +340,7 @@ fun RelaySetEditorScreen(
                                     newRelayUrl = ""
                                 }
                             },
-                            modifier = Modifier.size(36.dp),
+                            modifier = Modifier.size(ADD_RELAY_SIZE),
                         ) {
                             Icon(Icons.Filled.Add, contentDescription = "Add relay", tint = Brand)
                         }

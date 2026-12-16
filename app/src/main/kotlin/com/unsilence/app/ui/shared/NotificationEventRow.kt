@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -102,13 +103,14 @@ private val NotifTextStyle = TextStyle(
     ),
 )
 
-/** Name / action / count — bodySmall, tight line height, single line. */
+/** Compact notification text. Only the action may wrap in a narrow header. */
 @Composable
 private fun NotificationPrimaryText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = TextPrimary,
     fontWeight: FontWeight = FontWeight.Normal,
+    maxLines: Int = 1,
 ) {
     Text(
         text = text,
@@ -117,7 +119,7 @@ private fun NotificationPrimaryText(
         fontSize = AppType.bodySmall,
         lineHeight = AppType.bodyLarge,
         fontWeight = fontWeight,
-        maxLines = 1,
+        maxLines = maxLines,
         overflow = TextOverflow.Ellipsis,
         style = NotifTextStyle,
     )
@@ -195,16 +197,12 @@ private fun SingleNotificationRow(
 
         Spacer(Modifier.width(Spacing.small))
 
-        Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            NotificationPrimaryText(
-                text = actorLabel,
-                color = TextPrimary,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            Spacer(Modifier.width(4.dp))
-            NotificationPrimaryText(text = action, color = TextSecondary)
-        }
+        NameAndDetails(
+            modifier = Modifier.weight(1f),
+            gap = 4.dp,
+            name = { NotificationPrimaryText(text = actorLabel, fontWeight = FontWeight.SemiBold) },
+            details = { NotificationPrimaryText(text = action, color = TextSecondary, maxLines = 2) },
+        )
         Spacer(Modifier.width(Spacing.small))
         NotificationTimestamp(row.createdAt, lookup = wotLookups[row.actorPubkey], mode = feedWotDisplayMode)
     }
@@ -261,18 +259,16 @@ private fun GroupedNotificationRow(
             }
 
             // Verb line: "N verb (· sats)".
-            Row(
+            FlowRow(
                 modifier = Modifier.padding(top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 NotificationPrimaryText(text = row.people.toString(), fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.width(4.dp))
                 NotificationPrimaryText(
                     text = if (row.notifType == "zap" && row.targetNoteId == null) "zapped you" else verb,
                     color = TextSecondary,
                 )
                 if (row.notifType == "zap" && row.sumSats > 0) {
-                    Spacer(Modifier.width(4.dp))
                     NotificationPrimaryText(
                         text = "· ${formatSats(row.sumSats)} sats",
                         color = Zap,

@@ -155,3 +155,10 @@ class ThreadReplyEnvelopeTest {
         assertThrows(IllegalArgumentException::class.java) { sealThreadReply(reader, target, text, now) }
     }
 }
+
+// Exercise the same suspend port in the existing synchronous local-key fixtures.
+internal fun sealThreadReply(signer: NostrSignerSync, audience: ReplyAudience, body: String, now: Long) =
+    runBlocking { sealThreadReply(LocalReplySigner(signer), audience, body, now) }
+
+internal fun openVerifiedThreadReply(signer: NostrSignerSync, wrap: NostrEvent, root: String) =
+    runBlocking { openVerifiedThreadReply(LocalReplySigner(signer), wrap, root) }

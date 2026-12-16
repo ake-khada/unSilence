@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import com.unsilence.app.ui.common.AvatarLazyColumn
@@ -93,6 +94,7 @@ import com.unsilence.app.ui.shared.SelfDeclaredNostrAddressText
 import com.unsilence.app.ui.shared.selfDeclaredNostrAddressPresentation
 import com.unsilence.app.ui.shared.PostActionsHost
 import com.unsilence.app.ui.shared.eventFeedItems
+import com.unsilence.app.ui.thread.withPrivateReplies
 import com.unsilence.app.ui.shared.pollActionCallbacks
 import com.unsilence.app.ui.shared.rememberVideoPlaybackScope
 import com.unsilence.app.ui.shared.threadParentVideoSourceCandidateIds
@@ -111,9 +113,7 @@ import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.theme.Zap
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 
 private val BANNER_HEIGHT       = 200.dp   // φ³ region — taller for visual impact
@@ -157,6 +157,7 @@ fun UserProfileScreen(
     val posts           by viewModel.tabPostsFlow.collectProfilePostsAsState()
     val sensitiveMode   by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
     val selectedTab     by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val timeline = rememberProfileTimeline(posts, pubkeyHex, selectedTab)
     val isLoadingPosts  by viewModel.isLoadingPosts.collectAsStateWithLifecycle()
     val reactions by actionsViewModel.reactions.collectAsStateWithLifecycle()
     val reposts     by actionsViewModel.reposts.collectAsStateWithLifecycle()
@@ -181,7 +182,6 @@ fun UserProfileScreen(
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
 
     val listState = rememberLazyListState()
-    val cardWidthPx = LocalWindowInfo.current.containerSize.width
     var actionsRow by remember { mutableStateOf<FeedRow?>(null) }
     var showProfileActions by remember(pubkey) { mutableStateOf(false) }
     var showReportSheet by remember { mutableStateOf(false) }
@@ -308,59 +308,8 @@ fun UserProfileScreen(
             }
     }
 
-    // Viewport tracking for zone-aware hydration
-    @OptIn(FlowPreview::class)
-    ResumedEffect(Unit) {
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            Triple(first, last, listState.isScrollInProgress)
-        }.sample(100).collect { (first, last, isScrolling) ->
-            viewModel.onViewportChanged(first, last, isScrolling)
-        }
-    }
-
-
-    val engagementRetryRevision by actionsViewModel.engagementRetryRevision.collectAsStateWithLifecycle()
-    @OptIn(FlowPreview::class)
-    ResumedEffect(posts, cardWidthPx, engagementRetryRevision) {
-        if (posts.isEmpty()) viewModel.displayWindowReporter.clear()
-        val eventOffset = 3
-        fun warmVisibleRange(first: Int, last: Int) {
-            val dataFirst = (first - eventOffset).coerceAtLeast(0)
-            val dataLast = (last - eventOffset).coerceAtMost(posts.lastIndex)
-            if (dataFirst <= dataLast) {
-                actionsViewModel.warmCardWindow(
-                    displayWindowReporter = viewModel.displayWindowReporter,
-                    visibleIds = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet(),
-                    rows = posts,
-                    first = dataFirst,
-                    last = dataLast,
-                    cardWidthPx = cardWidthPx,
-                    hydrateEngagement = true,
-                )
-            } else {
-                viewModel.displayWindowReporter.clear()
-            }
-        }
-
-        if (posts.isNotEmpty() && cardWidthPx > 0) {
-            val info = listState.layoutInfo
-            val first = info.visibleItemsInfo.firstOrNull()?.index ?: eventOffset
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: (eventOffset + 8)
-            warmVisibleRange(first, last)
-        }
-
-        snapshotFlow {
-            val info = listState.layoutInfo
-            val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            first to last
-        }.sample(100).collect { (first, last) ->
-            warmVisibleRange(first, last)
-        }
-    }
+    ObserveProfileViewport(timeline, listState, viewModel.displayWindowReporter, actionsViewModel,
+        viewModel::onViewportChanged)
 
     val displayName = user?.displayName?.takeIf { it.isNotBlank() }
         ?: user?.name?.takeIf { it.isNotBlank() }
@@ -387,6 +336,7 @@ fun UserProfileScreen(
             state               = listState,
             modifier            = Modifier
                 .fillMaxSize()
+                .navigationBarsPadding()
                 .tabSwipe(
                     key = selectedTab,
                     onPrevious = { tabs.getOrNull(tabs.indexOf(selectedTab) - 1)?.let { viewModel.selectedTab.value = it } },
@@ -593,9 +543,9 @@ fun UserProfileScreen(
             }
 
             // ── Post list ─────────────────────────────────────────────────────
-            if (posts.isEmpty() && isLoadingPosts) {
+            if (timeline.empty && isLoadingPosts) {
                 items(3) { ShimmerNoteCard(showMedia = it == 0) }
-            } else if (posts.isEmpty()) {
+            } else if (timeline.empty) {
                 item {
                     EmptyState(
                         icon    = when (selectedTab) {
@@ -612,13 +562,15 @@ fun UserProfileScreen(
                     )
                 }
             } else {
-                eventFeedItems(
-                    events = posts,
-                    engagement = engagement,
-                    host = cardHost,
-                    role = CardRole.Profile,
-                    showThreadParents = showThreadParents,
-                )
+                withPrivateReplies(timeline, sensitiveMode, feedWotDisplayMode, onNoteClick) { rows ->
+                    eventFeedItems(
+                        events = rows,
+                        engagement = engagement,
+                        host = cardHost,
+                        role = CardRole.Profile,
+                        showThreadParents = showThreadParents,
+                    )
+                }
             }
 
             item { Spacer(Modifier.height(Spacing.xl)) }

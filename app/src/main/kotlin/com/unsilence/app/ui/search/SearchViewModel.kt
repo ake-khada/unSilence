@@ -25,7 +25,6 @@ import com.unsilence.app.data.relay.FeedWotDisplayMode
 import com.unsilence.app.data.relay.WotScoreFilter
 import com.unsilence.app.data.relay.FollowerCount
 import com.unsilence.app.data.relay.ImpersonationRisk
-import com.unsilence.app.data.relay.ProtectedProfile
 import com.unsilence.app.data.relay.ProfilePipeline
 import com.unsilence.app.data.relay.RelayPool
 import com.unsilence.app.data.relay.TRENDING_CANDIDATE_LIMIT
@@ -35,8 +34,7 @@ import com.unsilence.app.data.relay.WOT_FETCH_TIMEOUT_MS
 import com.unsilence.app.data.relay.WOT_HYDRATION_WINDOW_MS
 import com.unsilence.app.data.relay.WotHydrationCoalescer
 import com.unsilence.app.data.relay.formatFollowerCount
-import com.unsilence.app.data.relay.isProtectedWotLookup
-import com.unsilence.app.data.relay.protectedProfileFor
+import com.unsilence.app.data.relay.protectedProfiles
 import com.unsilence.app.data.relay.reconciledFollowerCount
 import com.unsilence.app.data.relay.wotLookupSnapshot
 import com.unsilence.app.data.relay.wotVerifiedFollowers
@@ -404,7 +402,10 @@ class SearchViewModel @Inject constructor(
                         eventProvider = memoryEventStore::getNostrEvent,
                         cachedModelProvider = memoryEventStore::getEventModel,
                         wotLookup = memoryEventStore::wotFor,
-                        protectedProfiles = { buildProtectedProfiles(ownPubkey) },
+                        viewer = ownPubkey,
+                        protectedProfiles = { follows ->
+                            if (ownPubkey.isBlank()) emptyList() else memoryEventStore.protectedProfiles(follows)
+                        },
                     ).collectWithInitialSearchLoading(
                         fetch = attempt.fetch,
                         isCurrent = {
@@ -452,18 +453,6 @@ class SearchViewModel @Inject constructor(
     override fun onCleared() {
         searchRequests.close()
         super.onCleared()
-    }
-
-    private fun buildProtectedProfiles(ownPubkey: String): List<ProtectedProfile> {
-        if (ownPubkey.isBlank()) return emptyList()
-        val protectedPubkeys = LinkedHashSet<String>()
-        protectedPubkeys.addAll(memoryEventStore.getFollows(ownPubkey).orEmpty())
-        memoryEventStore.getWotAssertions().values
-            .filter { isProtectedWotLookup(WotLookup.Scored(it)) }
-            .forEach { protectedPubkeys.add(it.subjectPubkey) }
-        return protectedPubkeys.mapNotNull { pubkey ->
-            memoryEventStore.getUserEntity(pubkey)?.let(::protectedProfileFor)
-        }
     }
 
     companion object {

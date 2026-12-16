@@ -28,6 +28,8 @@ import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
 
 private val LocalAvatarViewport = compositionLocalOf<LayoutBoundsHolder?> { null }
+// Loading a private sender must wait for the real list bounds, even during the first layout.
+private val LocalAvatarLoadViewport = compositionLocalOf<LayoutBoundsHolder?> { null }
 
 /**
  * Observe availability once per list, not its changing rectangle in every avatar's
@@ -44,7 +46,11 @@ internal fun ProvideAvatarViewport(
     val populated by remember(bounds) {
         derivedStateOf(structuralEqualityPolicy()) { bounds?.bounds != null }
     }
-    CompositionLocalProvider(LocalAvatarViewport provides bounds.takeIf { populated }, content = content)
+    CompositionLocalProvider(
+        LocalAvatarViewport provides bounds.takeIf { populated },
+        LocalAvatarLoadViewport provides bounds,
+        content = content,
+    )
 }
 
 /**
@@ -74,11 +80,11 @@ internal fun AvatarLazyColumn(
 
 /** Any nonzero overlap is visible. The callback runs only when eligibility flips. */
 @Composable
-internal fun Modifier.avatarVisibility(onChanged: (Boolean) -> Unit): Modifier =
+internal fun Modifier.avatarVisibility(onChanged: (Boolean) -> Unit, waitForBounds: Boolean = false): Modifier =
     onVisibilityChanged(
         minDurationMs = 0,
         minFractionVisible = 0f,
-        viewportBounds = LocalAvatarViewport.current,
+        viewportBounds = if (waitForBounds) LocalAvatarLoadViewport.current else LocalAvatarViewport.current,
         callback = onChanged,
     )
 

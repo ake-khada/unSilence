@@ -190,8 +190,8 @@ class ThreadViewModel @Inject constructor(
         CardDataFlow(memoryEventStore.userEntityFlow(pubkey)) { memoryEventStore.getUserEntity(pubkey) }
 
     internal fun loadPrivateReplies(focusedId: String): String? {
-        val account = pubkeyHex ?: return LOCAL_SIGNER_REQUIRED
-        if (!privateReplies.local(account)) return LOCAL_SIGNER_REQUIRED
+        val account = pubkeyHex ?: return REPLY_UNAVAILABLE
+        if (!privateReplies.active(account)) return REPLY_UNAVAILABLE
         val thread = privateReplies.thread(focusedId) ?: return REPLY_UNAVAILABLE
         if (thread.root != focusedId || !screenActive.value) return REPLY_UNAVAILABLE
         reader.load(thread) {
@@ -201,7 +201,7 @@ class ThreadViewModel @Inject constructor(
                     thread.root, _uiState.value.replies, account, memoryEventStore.getMuteList(account),
                     memoryEventStore.getFollows(account).orEmpty(), memoryEventStore::wotFor,
                 )
-            }.takeIf { privateReplies.local(account) && screenActive.value }
+            }.takeIf { privateReplies.active(account) && screenActive.value }
         }
         return null
     }

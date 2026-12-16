@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 
 internal class ReplyPlan(
@@ -48,8 +49,9 @@ class ThreadReplyDelivery @Inject internal constructor(
     private val session = init.currentSession
     internal val owner = keys.getPublicKeyHex()
 
-    internal fun local(account: String) = owner == account && init.isCurrent(session, account) &&
-        keys.getPublicKeyHex() == account && !keys.isAmberMode
+    internal val amber = keys.isAmberMode
+    internal fun active(account: String) = owner == account && init.isCurrent(session, account) &&
+        keys.getPublicKeyHex() == account && keys.isAmberMode == amber
 
     internal fun audience(parentId: String): ReplyAudience? =
         store.getNostrEvent(parentId)?.let(::privateReplyAudience)?.takeIf { it.recipient != owner }
@@ -63,7 +65,7 @@ class ThreadReplyDelivery @Inject internal constructor(
     }
 
     internal suspend fun prepare(account: String, target: ReplyAudience): ReplyPlan? = withContext(Dispatchers.IO) {
-        val active = { local(account) && audience(target.parent) == target }
+        val active = { this@ThreadReplyDelivery.active(account) && audience(target.parent) == target }
         if (!active()) return@withContext null
         val recipient = async { inbox.discover(target.recipient, active) }
         val me = inbox.discover(account, active)
@@ -72,25 +74,34 @@ class ThreadReplyDelivery @Inject internal constructor(
 
     internal suspend fun seal(account: String, plan: ReplyPlan, body: String): PendingCopies? =
         withContext(Dispatchers.Default) {
-            if (plan.problem != null || !local(account) || audience(plan.audience.parent) != plan.audience) {
+            if (plan.problem != null || !active(account) || audience(plan.audience.parent) != plan.audience) {
                 return@withContext null
             }
-            val signer = signing.getSignerSync()?.takeIf { it.pubKey == account } ?: return@withContext null
+            val signer = signing.replySigner(account, amber) { active(account) } ?: return@withContext null
             val packets = sealThreadReply(signer, plan.audience, body, System.currentTimeMillis() / 1000)
-            PendingCopies(account, packets, plan.recipientInbox, plan.senderInbox).takeIf { local(account) }
+            PendingCopies(account, packets, plan.recipientInbox, plan.senderInbox).takeIf { active(account) }
         }
 
     internal suspend fun send(copies: PendingCopies, selected: Set<String>): Boolean = withContext(Dispatchers.IO) {
         val sending = currentCoroutineContext().job
-        sendConfirmedReply(copies, { sending.isActive && local(copies.owner) }) { pending, active ->
-            val auth = if (selected.isEmpty()) null else InboxWriteAuth(pending, selected, signing.getSignerSync())
+        sendConfirmedReply(copies, { sending.isActive && active(copies.owner) }) { pending, active ->
+            val auth = if (selected.isEmpty()) null else InboxWriteAuth(pending, selected, signing.replySigner(copies.owner, amber, active))
             inbox.deliver(pending, active, auth)
         }
     }
 
+    internal suspend fun listed(account: String): List<String>? = withContext(Dispatchers.IO) {
+        inbox.listed(account) { active(account) }?.takeIf { active(account) }
+    }
+
+    internal fun listen(account: String, listed: List<String>, skipped: SkippedWraps): Flow<InboxUpdate>? {
+        val signer = signing.replySigner(account, amber) { active(account) } ?: return null
+        return inbox.listen(signer, listed, skipped) { active(account) }
+    }
+
     internal suspend fun read(account: String, thread: InboxThread): InboxPage? = withContext(Dispatchers.IO) {
-        if (!local(account)) return@withContext null
-        val signer = signing.getSignerSync()?.takeIf { it.pubKey == account } ?: return@withContext null
-        inbox.read(signer, thread) { local(account) }?.takeIf { local(account) }
+        if (!active(account)) return@withContext null
+        val signer = signing.replySigner(account, amber) { active(account) } ?: return@withContext null
+        inbox.read(signer, thread) { active(account) }?.takeIf { active(account) }
     }
 }

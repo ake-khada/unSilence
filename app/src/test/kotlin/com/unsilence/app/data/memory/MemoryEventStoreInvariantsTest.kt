@@ -2869,7 +2869,8 @@ class MemoryEventStoreInvariantsTest {
         store.ownPubkey = owner
         store.updateFollows(
             event(
-                id = "metadata-before-signing",
+                // "during" sorts before "prior", so the concurrent version wins a NIP-01 tie.
+                id = "metadata-prior-to-signing",
                 pubkey = owner,
                 kind = 3,
                 content = "before",
@@ -2878,6 +2879,7 @@ class MemoryEventStoreInvariantsTest {
             ),
         )
         val captured = requireNotNull(store.getFollowsSnapshot(owner))
+        assertEquals("metadata-prior-to-signing", captured.retainedContactList?.id)
 
         // Same set and createdAt, but a different raw replaceable event changed
         // the metadata while an external signer could have been in front.

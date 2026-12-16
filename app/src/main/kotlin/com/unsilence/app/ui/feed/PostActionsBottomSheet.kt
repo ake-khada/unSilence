@@ -25,7 +25,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FormatQuote
@@ -121,12 +121,15 @@ fun PostActionsBottomSheet(
                     SheetActionRow(Icons.Default.ContentCopy, "Copy text") { onCopyText(); onDismiss() }
                 }
                 if (onPrivateReply != null) {
-                SheetActionRow(Icons.Filled.Lock, "Reply privately") { onPrivateReply(); onDismiss() }
-            }
-            if (onHighlight != null) {
-                SheetActionRow(Icons.Outlined.FormatQuote, "Highlight") { onHighlight(); onDismiss() }
-            }
-            SheetActionRow(Icons.Default.Link, "Copy link") { onCopyLink(); onDismiss() }
+                    SheetActionRow(Icons.Outlined.Lock, "Reply privately", iconTint = TextSecondary) {
+                        onPrivateReply()
+                        onDismiss()
+                    }
+                }
+                if (onHighlight != null) {
+                    SheetActionRow(Icons.Outlined.FormatQuote, "Highlight") { onHighlight(); onDismiss() }
+                }
+                SheetActionRow(Icons.Default.Link, "Copy link") { onCopyLink(); onDismiss() }
                 SheetActionRow(Icons.Default.Share, "Share") { onShare(); onDismiss() }
 
                 if (relayItems.isNotEmpty()) {
@@ -224,6 +227,7 @@ internal fun SheetActionRow(
     label: String,
     tint: Color = TextPrimary,
     enabled: Boolean = true,
+    iconTint: Color = tint,
     onClick: () -> Unit,
 ) {
     Row(
@@ -233,7 +237,7 @@ internal fun SheetActionRow(
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(16.dp))
         Text(label, style = AppTextStyles.body, color = tint)
     }

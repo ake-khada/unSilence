@@ -1090,7 +1090,10 @@ class MemoryEventStore @Inject constructor(
     }
 
     private val followsByPubkey = ConcurrentHashMap<String, Set<String>>()
-    private val followsCreatedAt = ConcurrentHashMap<String, Long>()
+    // Keep only the winning signed id alongside the timestamp. Non-owner snapshots
+    // have no id, so they keep their existing set on an ambiguous same-second replay.
+    private class ContactVersion(val createdAt: Long, val id: String? = null)
+    private val followVersions = ConcurrentHashMap<String, ContactVersion>()
     /**
      * Full NIP-02 payload for the signed-in user's latest kind-3 only. Other
      * users remain derived-only so contact-list hydration stays memory-bounded.
@@ -1926,11 +1929,13 @@ class MemoryEventStore @Inject constructor(
         }
     }
 
+    private fun NostrEvent.contactPubkeys(): Set<String> = tags.asSequence()
+        .filter { it.size >= 2 && it[0] == "p" }
+        .map { it[1] }
+        .toSet()
+
     private fun handleFollows(event: NostrEvent, dirty: InsertDirty? = null) {
-        val pubkeys = event.tags
-            .filter { it.size >= 2 && it[0] == "p" }
-            .map { it[1] }
-            .toSet()
+        val pubkeys = event.contactPubkeys()
         updateFollowsInternal(
             pubkey = event.pubkey,
             followedPubkeys = pubkeys,
@@ -3921,7 +3926,7 @@ class MemoryEventStore @Inject constructor(
         if (follows != null) recordFollowsAccess(pubkey, System.currentTimeMillis())
         return follows
     }
-    fun getFollowsCreatedAt(pubkey: String): Long? = followsCreatedAt[pubkey]
+    fun getFollowsCreatedAt(pubkey: String): Long? = followVersions[pubkey]?.createdAt
 
     /**
      * Returns a set+version pair under the same per-pubkey lock used by all live
@@ -3929,11 +3934,11 @@ class MemoryEventStore @Inject constructor(
      */
     internal fun getFollowsSnapshot(pubkey: String): FollowsSnapshot? {
         var snapshot: FollowsSnapshot? = null
-        followsCreatedAt.compute(pubkey) { _, createdAt ->
+        followVersions.compute(pubkey) { _, version ->
             followsByPubkey[pubkey]?.let { follows ->
                 snapshot = FollowsSnapshot(
                     follows = follows.toSet(),
-                    createdAt = createdAt,
+                    createdAt = version?.createdAt,
                     retainedContactList = if (pubkey == ownPubkey) {
                         ownContactListEvent?.copyForContactListRetention()
                     } else {
@@ -3941,7 +3946,7 @@ class MemoryEventStore @Inject constructor(
                     },
                 )
             }
-            createdAt
+            version
         }
         if (snapshot != null) recordFollowsAccess(pubkey, System.currentTimeMillis())
         return snapshot
@@ -3959,11 +3964,7 @@ class MemoryEventStore @Inject constructor(
         if (pubkey != ownPubkey || snapshot.follows.isEmpty()) return snapshot
 
         val retained = snapshot.retainedContactList ?: return null
-        val retainedFollows = retained.tags
-            .asSequence()
-            .filter { it.size >= 2 && it[0] == "p" }
-            .map { it[1] }
-            .toSet()
+        val retainedFollows = retained.contactPubkeys()
         return snapshot.takeIf {
             retained.createdAt == snapshot.createdAt && retainedFollows == snapshot.follows
         }
@@ -4024,11 +4025,7 @@ class MemoryEventStore @Inject constructor(
      */
     internal fun updateFollows(event: NostrEvent): Int {
         if (event.kind != 3) return 0
-        val followedPubkeys = event.tags
-            .asSequence()
-            .filter { it.size >= 2 && it[0] == "p" }
-            .map { it[1] }
-            .toSet()
+        val followedPubkeys = event.contactPubkeys()
         updateFollowsInternal(
             pubkey = event.pubkey,
             followedPubkeys = followedPubkeys,
@@ -4084,18 +4081,15 @@ class MemoryEventStore @Inject constructor(
     internal fun retainAcceptedOwnContactList(event: NostrEvent): Boolean {
         val owner = ownPubkey
         if (event.kind != 3 || owner == null || event.pubkey != owner) return false
-        val eventFollows = event.tags
-            .asSequence()
-            .filter { it.size >= 2 && it[0] == "p" }
-            .map { it[1] }
-            .toSet()
+        val eventFollows = event.contactPubkeys()
         var retained = false
-        followsCreatedAt.compute(owner) { _, currentCreatedAt ->
-            if (currentCreatedAt == event.createdAt && followsByPubkey[owner] == eventFollows) {
-                ownContactListEvent = event.copyForContactListRetention()
-                retained = true
-            }
-            currentCreatedAt
+        followVersions.compute(owner) { _, current ->
+            if (current?.createdAt != event.createdAt || followsByPubkey[owner] != eventFollows ||
+                (current.id != null && current.id < event.id)
+            ) return@compute current
+            ownContactListEvent = event.copyForContactListRetention()
+            retained = true
+            ContactVersion(event.createdAt, event.id)
         }
         return retained
     }
@@ -4109,20 +4103,24 @@ class MemoryEventStore @Inject constructor(
         updatedCreatedAt: Long?,
     ): Boolean {
         var applied = false
-        followsCreatedAt.compute(pubkey) { _, currentCreatedAt ->
+        followVersions.compute(pubkey) { _, current ->
             val currentFollows = followsByPubkey[pubkey]
             val currentContactListEventId =
                 if (pubkey == ownPubkey) ownContactListEvent?.id else null
-            if (currentCreatedAt != expectedCreatedAt ||
+            if (current?.createdAt != expectedCreatedAt ||
                 currentFollows != expectedFollows ||
                 currentContactListEventId != expectedContactListEventId
             ) {
-                return@compute currentCreatedAt
+                return@compute current
             }
             followsByPubkey[pubkey] = updatedFollows.toSet()
             recordFollowsAccess(pubkey, System.currentTimeMillis())
             applied = true
-            updatedCreatedAt
+            updatedCreatedAt?.let { time ->
+                // Optimistic edits advance the time. A rollback restores the old id too.
+                val retained = ownContactListEvent?.takeIf { it.pubkey == pubkey && it.createdAt == time }
+                ContactVersion(time, retained?.id)
+            }
         }
         if (applied) _followsSignal.value = System.nanoTime()
         return applied
@@ -4136,11 +4134,15 @@ class MemoryEventStore @Inject constructor(
         retainedEvent: NostrEvent? = null,
     ): Boolean {
         var accepted = false
-        followsCreatedAt.compute(pubkey) { _, existingTs ->
-            if (existingTs != null && existingTs > createdAt) {
-                Log.d("MES", "updateFollows: stale for ${pubkey.take(8)}… (existing=$existingTs > new=$createdAt)")
-                return@compute existingTs // stale — ignore
-            }
+        followVersions.compute(pubkey) { _, current ->
+            val incomingId = retainedEvent?.id
+            // A legacy or optimistic owner list needs its signed NIP-02 metadata
+            // before a subsequent follow can safely be published.
+            val sameSecondFallback = current?.createdAt == createdAt &&
+                (incomingId == null || (current.id == null && pubkey == ownPubkey))
+            if (!sameSecondFallback &&
+                !shouldAcceptProfileRelayEvent(current?.createdAt, createdAt, current?.id, incomingId)
+            ) return@compute current
             val existing = followsByPubkey[pubkey]
             val changed = existing == null || existing != followedPubkeys
             followsByPubkey[pubkey] = followedPubkeys
@@ -4154,7 +4156,7 @@ class MemoryEventStore @Inject constructor(
                 else _followsSignal.value = System.nanoTime()
             }
             Log.d("MES", "updateFollows: ${pubkey.take(8)}… → ${followedPubkeys.size} follows (createdAt=$createdAt, changed=$changed)")
-            createdAt
+            ContactVersion(createdAt, incomingId)
         }
         return accepted
     }
@@ -6565,7 +6567,7 @@ class MemoryEventStore @Inject constructor(
         val followed = own?.let { followsByPubkey[it] }.orEmpty()
         return selectSnapshotFollowsForPersistence(
             followsByPubkey = followsByPubkey.toMap(),
-            followsCreatedAt = followsCreatedAt.toMap(),
+            followsCreatedAt = followVersions.mapValues { it.value.createdAt },
             followsAccessedAt = followsAccessedAt.toMap(),
             ownPubkey = own,
             followedPubkeys = followed,
@@ -7159,7 +7161,7 @@ class MemoryEventStore @Inject constructor(
             val pks = HashSet<String>(followCount)
             for (j in 0 until followCount) pks.add(input.readStr())
             followsByPubkey[pubkey] = pks
-            followsCreatedAt[pubkey] = createdAt
+            followVersions[pubkey] = ContactVersion(createdAt)
             recordFollowsAccess(pubkey, createdAt * 1_000L)
         }
 
@@ -7193,6 +7195,11 @@ class MemoryEventStore @Inject constructor(
                 throw IOException("Invalid retained owner contact list")
             }
             ownContactListEvent = retained.copyForContactListRetention()
+            followVersions.computeIfPresent(owner) { _, version ->
+                if (version.createdAt == retained.createdAt && followsByPubkey[owner] == retained.contactPubkeys()) {
+                    ContactVersion(version.createdAt, retained.id)
+                } else version
+            }
         }
 
         onFollowsRestored(snapshotFollowsOutcome())
@@ -7996,7 +8003,7 @@ class MemoryEventStore @Inject constructor(
         val createdAt = parts[2].toLongOrNull() ?: return
         val pks = parts[3].split(",").filterTo(mutableSetOf()) { it.isNotBlank() }
         followsByPubkey[pubkey] = pks
-        followsCreatedAt[pubkey] = createdAt
+        followVersions[pubkey] = ContactVersion(createdAt)
         recordFollowsAccess(pubkey, createdAt * 1_000L)
     }
 
@@ -8128,7 +8135,7 @@ class MemoryEventStore @Inject constructor(
         requestedEvents.clear()
         requestedIds.forEach(::reclassifyRequestedEvent)
         followsByPubkey.clear()
-        followsCreatedAt.clear()
+        followVersions.clear()
         ownContactListEvent = null
         followsAccessedAt.clear()
         followerCountCache.clear()
@@ -8213,7 +8220,7 @@ class MemoryEventStore @Inject constructor(
         feedRowCache.clear()
         feedRowAccessedAt.clear()
         followsByPubkey.clear()
-        followsCreatedAt.clear()
+        followVersions.clear()
         ownContactListEvent = null
         followsAccessedAt.clear()
         followerCountCache.clear()

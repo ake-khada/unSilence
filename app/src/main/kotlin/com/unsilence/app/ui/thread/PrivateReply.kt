@@ -5,7 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,7 +16,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.relay.PRIVATE_REPLY_LIMIT
-import com.unsilence.app.ui.common.IdentIcon
+import com.unsilence.app.ui.common.LocalNip05VerificationController
+import com.unsilence.app.ui.common.NoOpNip05VerificationController
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.SecureWindow
@@ -36,12 +37,11 @@ internal fun PrivateReplyScreen(
     val owner = delivery.owner
     val target = remember(parentId, model) { delivery.audience(parentId) }
     val notice = LocalShowSnackbar.current
-    if (model.sent || target == null || owner == null || !delivery.local(owner)) {
+    if (model.sent || target == null || owner == null || !delivery.active(owner)) {
         LaunchedEffect(model) {
             when {
                 model.sent -> notice("Private reply sent")
-                target == null -> notice(REPLY_UNAVAILABLE)
-                else -> notice(LOCAL_SIGNER_REQUIRED)
+                else -> notice(REPLY_UNAVAILABLE)
             }
             onDismiss()
         }
@@ -50,7 +50,7 @@ internal fun PrivateReplyScreen(
 
     val profile = remember(target) { delivery.recipientProfile(target.recipient) }
     PrivateReplyEditor(
-        recipient = target.recipient, profile = profile, text = model.text,
+        recipient = target.recipient, profile = profile, text = model.text, amber = delivery.amber,
         reviewing = model.plan != null, pending = model.copies != null,
         busy = model.busy, error = model.error,
         onChange = { model.text = it }, onReview = { model.prepare(target) },
@@ -66,6 +66,7 @@ internal fun PrivateReplyEditor(
     onChange: (String) -> Unit, onReview: () -> Unit, onEdit: () -> Unit,
     onConfirm: (Set<String>) -> Unit, onDismiss: () -> Unit,
     authRelays: List<String> = emptyList(),
+    amber: Boolean = false,
 ) {
     SecureWindow()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -101,15 +102,19 @@ internal fun PrivateReplyEditor(
         HorizontalDivider(color = BorderFaint)
         ComposerBody(Modifier.fillMaxWidth().weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppType.card.gap)) {
-                Icon(Icons.Filled.Lock, null, tint = BrandDeep)
+                Icon(Icons.Outlined.Lock, null, tint = TextSecondary)
                 Text("Only you and", color = TextSecondary, style = AppTextStyles.bodySmall)
             }
-            DraftAuthorHeader(recipient, profile, false, avatar = { IdentIcon(recipient, it) })
+            CompositionLocalProvider(LocalNip05VerificationController provides NoOpNip05VerificationController) {
+                DraftAuthorHeader(recipient, profile, false, avatar = { PrivateReplyAvatar(recipient, profile?.picture, it) })
+            }
             if (reviewing) {
                 val npub = remember(recipient) { recipient.hexToByteArray().toNpub() }
                 Text(npub, color = TextSecondary, style = AppTextStyles.footnote)
             }
-            Text("This reply will only appear in the thread for the two of you.",
+            Text("This reply will only appear for the two of you.",
+                color = TextSecondary, style = AppTextStyles.bodySmall)
+            if (amber) Text("Amber encrypts and signs your reply. It can read the text and see any relay authentication request.",
                 color = TextSecondary, style = AppTextStyles.bodySmall)
             if (reviewing) {
                 Text("Encrypted copies go to both private inboxes. Relays can see the addressed accounts. Some apps don’t show private replies.",

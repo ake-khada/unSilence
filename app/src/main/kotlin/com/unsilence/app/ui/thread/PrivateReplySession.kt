@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.unsilence.app.data.relay.AmberReplyUnavailable
 import com.unsilence.app.data.relay.PendingCopies
 import com.unsilence.app.data.relay.ReplyAudience
 import com.unsilence.app.data.memory.*
@@ -24,11 +25,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
-internal const val LOCAL_SIGNER_REQUIRED = "Private replies require a local key."
+internal const val AMBER_REQUIRED = "Check Amber permissions in Settings → Keys → Re-authorize, then try again."
 internal const val REPLY_UNAVAILABLE = "Private reply unavailable."
 
 internal fun PendingCopies.unconfirmedMessage(): String {
     val reason = when (failure) {
+        InboxWrite.AmberUnavailable -> AMBER_REQUIRED
         InboxWrite.AuthRequired -> "An inbox relay refused a copy. It requires authentication."
         InboxWrite.AuthFailed -> "Couldn’t authenticate with a selected inbox relay."
         InboxWrite.Restricted -> "An inbox relay denied permission to post."
@@ -100,6 +102,8 @@ internal class PrivateReplyViewModel @Inject constructor(
                 action()
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: AmberReplyUnavailable) {
+                error = if (copies == null) AMBER_REQUIRED else copies!!.unconfirmedMessage() + " " + AMBER_REQUIRED
             } catch (_: Exception) {
                 error = copies?.unconfirmedMessage() ?: REPLY_UNAVAILABLE
             } finally {
@@ -122,6 +126,8 @@ internal class PrivateReplyReader(private val scope: CoroutineScope) {
         private set
     var replies by mutableStateOf<PrivateReplies?>(null)
         private set
+    var amberUnavailable by mutableStateOf(false)
+        private set
     var loading by mutableStateOf(false)
         private set
     private var request: Job? = null
@@ -133,6 +139,9 @@ internal class PrivateReplyReader(private val scope: CoroutineScope) {
         request = scope.launch {
             val result = try {
                 read()
+            } catch (_: AmberReplyUnavailable) {
+                if (isActive && thread == target) amberUnavailable = true
+                null
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -148,6 +157,7 @@ internal class PrivateReplyReader(private val scope: CoroutineScope) {
     fun hide() {
         request?.cancel()
         request = null
+        amberUnavailable = false
         replies = null
         thread = null
         loading = false
@@ -159,6 +169,7 @@ internal class PrivateReplies(
     val children: Map<String, List<DepthRow>>,
     val scores: Map<String, WotLookup>,
     val complete: Boolean,
+    val followed: Set<String>,
 )
 
 internal fun InboxPage.forThread(
@@ -171,9 +182,23 @@ internal fun InboxPage.forThread(
 ): PrivateReplies {
     val rows = replies.map { it.forModeration() }
     val muted = rows.filter { isMuted(it, mutes) }.mapTo(mutableSetOf()) { it.id }
+    return projectPrivateThread(root, publicRows, rows, owner, muted, follows, complete, lookup = lookup)
+}
+
+internal fun projectPrivateThread(
+    root: String,
+    publicRows: List<DepthRow>,
+    rows: List<FeedRow>,
+    owner: String,
+    muted: Set<String>,
+    follows: Set<String>,
+    complete: Boolean,
+    lookup: (String) -> WotLookup,
+): PrivateReplies {
     val ordered = flattenThreadReplies(root, rows, coordinateScoped = false, mutedIds = muted)
     val scores = replyAuthorScores(ordered, lookup = lookup)
-    val moderated = markLikelyCoordinatedSpam(ordered) { it == owner || it in follows || scores[it] is WotLookup.Scored }
+    val followed = scores.keys.filterTo(mutableSetOf()) { it in follows }
+    val moderated = markLikelyCoordinatedSpam(ordered) { it == owner || it in followed || scores[it] is WotLookup.Scored }
     // The existing flattener places missing parents at the root and walks private descendants together.
     // Reattach each such branch to its public parent if that parent is present.
     val parents = publicRows.mapTo(mutableSetOf()) { it.row.id }
@@ -182,10 +207,10 @@ internal fun InboxPage.forThread(
         if (it.depth == 1) branch = it.row.replyToId?.takeIf(parents::contains) ?: root
         branch
     }
-    return PrivateReplies(slots, scores, complete)
+    return PrivateReplies(slots, scores, complete, followed)
 }
 
-private fun ThreadRumor.forModeration(): FeedRow {
+internal fun ThreadRumor.forModeration(): FeedRow {
     val (parent, root) = parseNip10Threading(tags)
     val (warning, reason) = parseContentWarning(tags)
     return FeedRow(

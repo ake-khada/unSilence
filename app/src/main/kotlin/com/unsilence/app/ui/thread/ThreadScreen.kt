@@ -110,6 +110,14 @@ fun ThreadScreen(
     val presentation = remember(viewModel, eventId) { viewModel.presentation(eventId) }
     val state           by presentation.collectCardDataAsState()
     val sensitiveMode   by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
+    val inbox = LocalPrivateInbox.current
+    val inboxPage = inbox?.page
+    val loaded = viewModel.reader.replies.takeIf { viewModel.reader.thread?.root == state.focusedNote?.id }
+    val live = remember(inboxPage, loaded, state.focusedNote?.id, state.replies) {
+        val root = state.focusedNote?.takeIf { it.kind == 1 }?.id
+        if (root == null || inbox?.owner == null) null else inboxPage?.inThread(root, state.replies, inbox.owner, loaded)
+    }
+    val privateReplies = live ?: loaded
     val scoreFilter = rememberWotReplyFilter(eventId, viewModel.wotScoreFilter, state.authorScores)
     // The destination is what the reader opened. Its resolved parent can be a different row.
     val hiddenByWot = remember(eventId, scoreFilter) {
@@ -307,7 +315,8 @@ fun ThreadScreen(
                 val focused = state.focusedNote
                 if (focused?.kind == 1) {
                     key(focused.id) {
-                        ThreadInboxAction(viewModel.reader) { viewModel.loadPrivateReplies(focused.id) }
+                        ThreadInboxAction(viewModel.reader, privateReplies, viewModel.privateReplies.amber,
+                            onHide = { if (live != null) inbox?.hideForVisit() }) { viewModel.loadPrivateReplies(focused.id) }
                     }
                 }
             }
@@ -349,7 +358,7 @@ fun ThreadScreen(
                                 }
                                 FeedDivider()
                                 if (!hiddenByWot(note)) {
-                                    viewModel.reader.replies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode,
+                                    privateReplies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode,
                                         feedWotDisplayMode, viewModel::privateProfileFlow)
                                 }
                                 InlineReplyDrafts(replyDrafts[note.id], actionsViewModel.currentPubkey,
@@ -429,7 +438,7 @@ fun ThreadScreen(
                                 if (threadItem is ReplyListItem.Reply && !threadItem.depthRow.muted) {
                                     val id = threadItem.depthRow.row.id
                                     if (!hiddenByWot(threadItem.depthRow.row)) {
-                                        viewModel.reader.replies?.Below(id, depth, scoreFilter.policy, sensitiveMode,
+                                        privateReplies?.Below(id, depth, scoreFilter.policy, sensitiveMode,
                                             feedWotDisplayMode, viewModel::privateProfileFlow)
                                     }
                                     InlineReplyDrafts(replyDrafts[id], actionsViewModel.currentPubkey,

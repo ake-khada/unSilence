@@ -2,6 +2,7 @@ package com.unsilence.app.data.network.transport
 
 import com.unsilence.app.data.relay.InboxWrite
 import com.unsilence.app.data.relay.InboxWriteAuth
+import com.unsilence.app.data.relay.LocalReplySigner
 import com.unsilence.app.data.relay.PendingCopies
 import com.unsilence.app.data.relay.RelayState
 import com.unsilence.app.data.relay.deliverWraps
@@ -72,7 +73,7 @@ class InboxSocketTest {
         }))
         val url = "ws://inbox.example:${peer.port}"
         val pending = PendingCopies(sender.pubKey, copies, listOf(url), listOf(url))
-        val auth = if (optIn) InboxWriteAuth(pending, setOf(url), sender) else null
+        val auth = if (optIn) InboxWriteAuth(pending, setOf(url), LocalReplySigner(sender)) else null
         val conn = lane.privateConnection(clients.inbox, url) { true }
         try {
             conn.connect()

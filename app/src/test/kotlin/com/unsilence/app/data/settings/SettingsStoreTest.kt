@@ -13,6 +13,21 @@ import org.junit.rules.TemporaryFolder
 class SettingsStoreTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun livePrivateRepliesAreOffByDefaultAndOnlyTheOwnerOptInPersists() = runTest {
+        val data = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            temporary.root.resolve("settings.preferences_pb")
+        }
+        val store = SettingsStore(data)
+        assertFalse(store.liveReplies("a"))
+        store.setLiveReplies("a", true)
+        val fresh = SettingsStore(data)
+        assertTrue(fresh.liveReplies("a"))
+        assertFalse(fresh.liveReplies("b"))
+        assertEquals(listOf(true), data.data.first().asMap().values.toList())
+        fresh.setLiveReplies("a", false)
+        assertTrue(data.data.first().asMap().isEmpty())
+    }
+
     @Test fun `notification education is initially visible and dismissal survives store recreation`() = runTest {
         val data = PreferenceDataStoreFactory.create(scope = backgroundScope) {
             temporary.root.resolve("settings.preferences_pb")

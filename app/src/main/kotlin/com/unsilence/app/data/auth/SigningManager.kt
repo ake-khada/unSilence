@@ -1,6 +1,11 @@
 package com.unsilence.app.data.auth
 
 import android.content.ContentResolver
+import android.content.Context
+import com.unsilence.app.data.relay.AmberReplySigner
+import com.unsilence.app.data.relay.LocalReplySigner
+import com.unsilence.app.data.relay.ReplySigner
+import dagger.hilt.android.qualifiers.ApplicationContext
 import android.content.Intent
 import android.util.Log
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -26,6 +31,7 @@ private const val TAG = "SigningManager"
 class SigningManager @Inject constructor(
     private val keyManager: KeyManager,
     private val contentResolver: ContentResolver,
+    @ApplicationContext private val context: Context? = null,
 ) {
     @Volatile
     private var signer: NostrSigner? = null
@@ -78,6 +84,18 @@ class SigningManager @Inject constructor(
         val privKeyHex = keyManager.getPrivateKeyHex(pubkey) ?: return null
         return NostrSignerSync(KeyPair(privKey = privKeyHex.hexToByteArray()))
             .also { signerSync = it }
+    }
+
+    // Inbox traffic must never trigger a foreground intent or fall back to NIP-04.
+    internal fun replySigner(account: String, amber: Boolean, active: () -> Boolean): ReplySigner? {
+        if (!active() || keyManager.getPublicKeyHex() != account || keyManager.isAmberMode != amber) return null
+        if (!amber) return getSignerSync()?.takeIf { it.pubKey == account }?.let(::LocalReplySigner)
+        val packages = context?.packageManager ?: return null
+        return AmberReplySigner(account, active) { method, payload, peer ->
+            amberReplyQuery(contentResolver, account, method, payload, peer, active) { authority ->
+                packages.resolveContentProvider(authority, 0)?.packageName
+            }
+        }
     }
 
     suspend fun <T : Event> sign(template: EventTemplate<T>, expectedPubkey: String? = null): T? {

@@ -376,6 +376,47 @@ class SearchResultProjectionTest {
             assertEquals(listOf(person), trusted.people)
         }
     }
+    @Test fun `warning never changes search order or score requests and exempts followed keys even without anchors`() = runTest {
+        val trusted = checkNotNull(protectedProfileFor(UserEntity(pubkey = quotedAuthor, name = "Alex")))
+        val copy = UserEntity(pubkey = author, name = "guest", displayName = "Al\u0435x")
+        val other = UserEntity(pubkey = "c".repeat(64), name = "guest2")
+        val bundle = SearchResultsBundle(emptyList(), emptyList(), emptyList(), listOf(other, copy))
+        suspend fun project(followed: Set<String>) = flowOf(bundle.copy(followedPubkeys = followed))
+            .projectSearchResults("guest", false, { null }, { null }, { WotLookup.Absent }, { listOf(trusted) }).first()
+        val result = project(emptySet())
+        assertEquals(listOf(copy, other), result.people)
+        assertEquals(setOf(author, other.pubkey), result.wotSubjects)
+        assertEquals(trusted, result.impersonationRisks[author]?.protectedProfile)
+        assertTrue(project(setOf(author)).impersonationRisks.isEmpty())
+        val self = flowOf(bundle).projectSearchResults("guest", false, { null }, { null },
+            { WotLookup.Absent }, { listOf(trusted) }, viewer = author).first()
+        assertTrue(self.impersonationRisks.isEmpty())
+    }
+
+    @Test fun `followed profile with unrecognized display name never receives a warning for its handle`() = runTest {
+        val person = UserEntity(pubkey = author, name = "Alex", displayName = "\u6771\u4EAC")
+        assertNull(protectedProfileFor(person))
+        val trusted = checkNotNull(protectedProfileFor(UserEntity(pubkey = quotedAuthor, name = "Alex")))
+        val bundle = SearchResultsBundle(emptyList(), emptyList(), emptyList(), listOf(person), followedPubkeys = setOf(author))
+        val result = flowOf(bundle).projectSearchResults("alex", false, { null }, { null },
+            { WotLookup.Absent }, { listOf(trusted) }).first()
+        assertTrue(result.impersonationRisks.isEmpty())
+        assertEquals(listOf(person), result.people)
+    }
+
+    @Test fun `fully exempt people skip protected profile scans`() = runTest {
+        val person = UserEntity(pubkey = author, name = "Alex")
+        val bundle = SearchResultsBundle(emptyList(), emptyList(), emptyList(), listOf(person))
+        val trusted = WotLookup.Scored(WotAssertionEntity(subjectPubkey = author, providerPubkey = quotedAuthor, rank = 10))
+        for (lookup in listOf(WotLookup.Pending, trusted, WotLookup.Absent)) {
+            val follows = if (lookup == WotLookup.Absent) setOf(author) else emptySet()
+            val result = flowOf(bundle.copy(followedPubkeys = follows))
+                .projectSearchResults("alex", false, { null }, { null }, { lookup }, { error("ineligible candidate") }).first()
+            assertTrue(result.impersonationRisks.isEmpty())
+            assertEquals(listOf(person), result.people)
+        }
+    }
+
     @Test fun `threshold precedes the display limit and pending candidates can qualify later`() = runTest {
         val exact = (1..51).map { UserEntity(it.toString(16).padStart(64, '0'), name = "alice") }
         val partial = UserEntity(author, name = "alice smith")

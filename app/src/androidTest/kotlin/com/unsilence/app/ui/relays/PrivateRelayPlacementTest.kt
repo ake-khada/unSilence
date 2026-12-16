@@ -1,5 +1,7 @@
 package com.unsilence.app.ui.relays
 
+import android.view.WindowManager
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -7,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -90,6 +93,15 @@ class PrivateRelayPlacementTest {
     @Test fun scrollingToThePublicListAndBackPreservesThePrivateEditor() {
         val added = mutableListOf<String>()
         ui.setContent {
+            // Mirror MainActivity's adjustResize. The default test window can pan the entire list
+            // above the screen when the private editor keeps focus during the jump to the top.
+            val window = requireNotNull(LocalActivity.current).window
+            DisposableEffect(window) {
+                val previous = window.attributes.softInputMode
+                @Suppress("DEPRECATION")
+                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                onDispose { window.setSoftInputMode(previous) }
+            }
             UnsilenceTheme {
                 PrivateRelayList(emptyList(), NetworkRoute.Direct, { error("Unexpected open") },
                     add = { added += it.url }, remove = { error("Unexpected remove") }) {

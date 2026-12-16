@@ -25,6 +25,8 @@ object AmberSigner {
      */
     private val FULL_PERMISSIONS: List<Permission> = listOf(
         Permission(CommandType.SIGN_EVENT),
+        Permission(CommandType.SIGN_EVENT, 13),
+        Permission(CommandType.SIGN_EVENT, 22242),
         Permission(CommandType.NIP44_ENCRYPT),
         Permission(CommandType.NIP44_DECRYPT),
         Permission(CommandType.NIP04_ENCRYPT),

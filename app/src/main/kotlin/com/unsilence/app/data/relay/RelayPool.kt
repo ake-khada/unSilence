@@ -723,17 +723,34 @@ class RelayPool @Inject constructor(
     internal suspend fun <T> withInboxConnection(
         connection: RelayConnection,
         active: () -> Boolean,
+        listeningTo: String? = null,
         action: suspend () -> T,
     ): T? = try {
-        if (!active() || !connectTrackedEphemeral(connection)) null else {
-            connection.awaitConnected()
+        // Foreground subscriptions have their own three-relay bound. They share the
+        // shutdown registry without holding permits needed by short one-shot requests.
+        val opened = when {
+            !active() -> false
+            listeningTo == null -> connectTrackedEphemeral(connection)
+            relayCapabilitiesStore.inTorCooldown(listeningTo) -> false
+            else -> {
+                activeEphemeralConnections.add(connection)
+                connectIfTransportActive(connection)
+            }
+        }
+        if (!opened) null else {
+            connection.awaitConnected(if (listeningTo != null && connection.usesTorTimeouts) 12_000 else 5_000)
             if (active()) action() else null
         }
+    } catch (e: AmberReplyUnavailable) {
+        throw e
     } catch (_: Exception) {
         currentCoroutineContext().ensureActive()
         null
     } finally {
-        closeTrackedEphemeral(connection)
+        if (listeningTo == null) closeTrackedEphemeral(connection) else {
+            activeEphemeralConnections.remove(connection)
+            connection.close()
+        }
     }
 
     private fun closeTrackedEphemeral(connection: RelayConnection) {

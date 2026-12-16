@@ -53,6 +53,7 @@ fun WotFeedMetaTimestamp(
     modifier: Modifier = Modifier,
     timestampColor: Color = TextSecondary,
     timestampFontSize: TextUnit = AppTextStyles.metadata.fontSize,
+    beforeTimestamp: (@Composable () -> Unit)? = null,
 ) {
     val signal = wotFeedSignal(lookup, mode)
     Row(
@@ -85,6 +86,7 @@ fun WotFeedMetaTimestamp(
             }
         }
         if (createdAt != null) {
+            beforeTimestamp?.invoke()
             RelativeTimestamp(createdAt, timestampColor, timestampFontSize)
         }
     }

@@ -187,6 +187,9 @@ import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
 import com.unsilence.app.ui.thread.PrivateReplyScreen
+import com.unsilence.app.ui.thread.LocalPrivateInbox
+import com.unsilence.app.ui.thread.PrivateInbox
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.unsilence.app.ui.thread.ThreadScreen
 
 
@@ -339,6 +342,11 @@ internal fun AppNavigation(
         navigator.popToTabs()
         selectedTab = 0
     }
+    val privateInbox: PrivateInbox = hiltViewModel(key = "private-inbox-$sessionKey")
+    LifecycleResumeEffect(privateInbox) {
+        privateInbox.resume()
+        onPauseOrDispose { privateInbox.pause() }
+    }
     val notifViewModel: NotificationsViewModel? = if (selectedTab == 2) {
         hiltViewModel(key = "notif-$sessionKey")
     } else null
@@ -444,6 +452,7 @@ internal fun AppNavigation(
 
     CompositionLocalProvider(
         LocalAppSessionKey provides sessionKey,
+        LocalPrivateInbox provides privateInbox,
         LocalOpenRelayDetail provides { url -> navigator.push(AppDestination.RelayDetail(url)) },
         LocalOpenHighlight provides { id -> navigator.push(AppDestination.Compose(highlightId = id)) },
         LocalZapPreferences provides zapPreferences,
@@ -689,7 +698,7 @@ internal fun AppNavigation(
                                                     .background(Brand, CircleShape),
                                             )
                                         }
-                                        if (index == 2 && hasNewNotifications) {
+                                        if (index == 2 && (hasNewNotifications || privateInbox.unread)) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(6.dp)

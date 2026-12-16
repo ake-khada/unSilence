@@ -1,6 +1,7 @@
 package com.unsilence.app.data.relay
 
 import com.unsilence.app.data.memory.FeedRow
+import com.unsilence.app.data.memory.MemoryEventStore
 import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.model.EventModel
@@ -231,27 +232,42 @@ fun protectedProfileFor(user: UserEntity): ProtectedProfile? {
     )
 }
 
-fun detectImpersonationRisk(
+internal fun MemoryEventStore.protectedProfiles(followed: Set<String>?): List<ProtectedProfile> {
+    val keys = LinkedHashSet(followed.orEmpty())
+    for (assertion in getWotAssertions().values) {
+        if (isProtectedWotLookup(WotLookup.Scored(assertion))) keys.add(assertion.subjectPubkey)
+    }
+    return keys.mapNotNull { getUserEntity(it)?.let(::protectedProfileFor) }
+}
+
+internal inline fun detectImpersonationRisk(
     candidate: UserEntity,
     lookup: WotLookup?,
-    protectedProfiles: List<ProtectedProfile>,
+    protectedProfiles: () -> List<ProtectedProfile>,
+    viewer: String? = null,
+    followed: Set<String>? = null,
 ): ImpersonationRisk? {
     if (lookup == null || lookup == WotLookup.Pending) return null
     val rank = (lookup as? WotLookup.Scored)?.assertion?.rank
     if (rank != null && rank >= IMPERSONATION_LOW_RANK_THRESHOLD) return null
 
-    val candidatePubkey = normalizeWotPubkey(candidate.pubkey) ?: return null
-    if (protectedProfiles.any { normalizeWotPubkey(it.pubkey) == candidatePubkey }) return null
+    // A followed key stays exempt even if its display name cannot be a comparison label.
+    val key = normalizeWotPubkey(candidate.pubkey) ?: return null
+    if (key == viewer || key in followed.orEmpty()) return null
+    val profiles = protectedProfiles()
+    if (profiles.isEmpty() || profiles.any { normalizeWotPubkey(it.pubkey) == key }) return null
 
-    val candidateNames = candidate.identitySearchFields()
-        .map(::normalizeImpersonationName)
-        .filter { it.isNotBlank() }
-        .distinct()
-    if (candidateNames.isEmpty()) return null
+    val names = ArrayList<String>(3)
+    var mixed: List<String> = emptyList()
+    for (field in candidate.identitySearchFields()) {
+        val ascii = normalizeImpersonationName(field)
+        if (ascii.isNotEmpty()) names.add(ascii)
+        else mixedLookalike(field)?.let { mixed = mixed + it }
+    }
+    if (names.isEmpty() && mixed.isEmpty()) return null
 
-    return protectedProfiles.firstOrNull { protected ->
-        normalizeWotPubkey(protected.pubkey) != candidatePubkey &&
-            candidateNames.any { namesMatchForImpersonation(it, protected.normalizedName) }
+    return profiles.firstOrNull { protected ->
+        protected.normalizedName in mixed || names.any { namesMatchForImpersonation(it, protected.normalizedName) }
     }?.let(::ImpersonationRisk)
 }
 
@@ -274,13 +290,7 @@ private fun String.wordBoundaryContains(query: String): Boolean {
     return false
 }
 
-/**
- * V1 detector intentionally normalizes only ASCII letters/digits.
- *
- * Unicode homoglyph/lookalike detection is out of scope for this first pass; if a
- * name contains non-ASCII letters or digits, the detector leaves it unflagged
- * rather than guessing at script-equivalence.
- */
+/** Protected labels and the edit-distance comparison remain ASCII-only. */
 internal fun normalizeImpersonationName(value: String): String {
     var hasNonAsciiAlphanumeric = false
     val normalized = buildString {
@@ -292,6 +302,56 @@ internal fun normalizeImpersonationName(value: String): String {
         }
     }
     return if (hasNonAsciiAlphanumeric) "" else normalized
+}
+
+/**
+ * Warning only. Compare exact mixed spellings against the existing ASCII labels, never
+ * transliterate whole scripts or combine a substitution with another edit. Conservative
+ * subset of Unicode UTS #39 lookalikes, plus the single-letter full-width ASCII forms.
+ */
+private fun mixedLookalike(value: String): String? {
+    if (value.length !in 4..64) return null
+    var latin = false
+    var substituted = false
+    val name = StringBuilder(value.length)
+    for (c in value) {
+        when (c) {
+            in 'A'..'Z', in 'a'..'z' -> {
+                latin = true
+                name.append(c.lowercaseChar())
+            }
+            in '0'..'9' -> name.append(c)
+            in '\u0000'..'\u007F' -> continue
+            else -> {
+                val mapped = when (c) {
+                    '\u0391', '\u0410', '\u03B1', '\u0430' -> 'a'
+                    '\u0392', '\u0412' -> 'b'
+                    '\u0421', '\u0441', '\u03F2' -> 'c'
+                    '\u0395', '\u0415', '\u0435' -> 'e'
+                    '\u0397', '\u041D', '\u04BB' -> 'h'
+                    '\u03B9', '\u0456' -> 'i'
+                    '\u0408', '\u0458' -> 'j'
+                    '\u039A', '\u041A' -> 'k'
+                    '\u0399', '\u0406', '\u04CF' -> 'l'
+                    '\u039C', '\u041C' -> 'm'
+                    '\u039D' -> 'n'
+                    '\u039F', '\u041E', '\u03BF', '\u043E' -> 'o'
+                    '\u03A1', '\u0420', '\u03C1', '\u0440' -> 'p'
+                    '\u0405', '\u0455' -> 's'
+                    '\u03A4', '\u0422' -> 't'
+                    '\u03A7', '\u0425', '\u0445' -> 'x'
+                    '\u03A5', '\u0423', '\u0443' -> 'y'
+                    '\u0396' -> 'z'
+                    in '\uFF10'..'\uFF19', in '\uFF21'..'\uFF3A', in '\uFF41'..'\uFF5A' ->
+                        (c - 0xFEE0).lowercaseChar()
+                    else -> return null
+                }
+                substituted = true
+                name.append(mapped)
+            }
+        }
+    }
+    return if (latin && substituted && name.length >= 4) name.toString() else null
 }
 
 private fun namesMatchForImpersonation(candidate: String, protected: String): Boolean =

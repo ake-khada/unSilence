@@ -69,7 +69,8 @@ internal fun Flow<SearchResultsBundle>.projectSearchResults(
     eventProvider: (String) -> NostrEvent?,
     cachedModelProvider: (String) -> EventModel?,
     wotLookup: (String) -> WotLookup,
-    protectedProfiles: () -> List<ProtectedProfile>,
+    protectedProfiles: (Set<String>?) -> List<ProtectedProfile>,
+    viewer: String? = null,
 ): Flow<SearchResultProjection> = flow {
     // One bounded weak verdict cache per collection/query, released on cover,
     // query replacement or account teardown. Never retain normalized bodies.
@@ -97,9 +98,18 @@ internal fun Flow<SearchResultsBundle>.projectSearchResults(
         )
         val people = if (policy.enabled) ranked.asSequence().filter { policy.admits(scores[it.pubkey]) }
             .take(SEARCH_PEOPLE_LIMIT).toList() else ranked
-        val protected = if (people.isEmpty()) emptyList() else protectedProfiles()
+        // Build once per projection and only when a visible person needs a comparison.
+        var anchors: List<ProtectedProfile>? = null
         val risks = people.mapNotNull { user ->
-            detectImpersonationRisk(user, lookup(user.pubkey), protected)?.let { user.pubkey to it }
+            detectImpersonationRisk(
+                candidate = user,
+                lookup = lookup(user.pubkey),
+                viewer = viewer,
+                followed = results.followedPubkeys,
+                protectedProfiles = {
+                    anchors ?: protectedProfiles(results.followedPubkeys).also { anchors = it }
+                },
+            )?.let { user.pubkey to it }
         }.toMap()
         val subjects = buildSet {
             if (policy.enabled) {

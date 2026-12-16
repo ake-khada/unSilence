@@ -50,6 +50,10 @@ import com.unsilence.app.ui.shared.EmbeddedEventCard
 import com.unsilence.app.ui.shared.FeedDivider
 import com.unsilence.app.ui.shared.MutedContentHiddenCard
 import com.unsilence.app.ui.shared.NotificationEventRow
+import com.unsilence.app.ui.thread.LocalPrivateInbox
+import com.unsilence.app.ui.thread.ReplyTimeline
+import com.unsilence.app.ui.thread.withPrivateReplies
+import com.unsilence.app.ui.common.SecureWindow
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
@@ -73,7 +77,19 @@ fun NotificationsScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val inbox = LocalPrivateInbox.current
+    val page = inbox?.page
+    val filter by viewModel.filter.collectAsStateWithLifecycle()
+    val timeline = remember(state.items, page, filter) {
+        ReplyTimeline(state.items, page?.incoming(filter == NotifFilter.Following).orEmpty()) { it.mostRecentAt }
+    }
+    if (timeline.locked.isNotEmpty()) SecureWindow()
     val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, timeline.locked) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (timeline.locked.isNotEmpty()) inbox?.markSeen(timeline.locked)
+        }
+    }
     LaunchedEffect(viewModel, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             viewModel.uiState.collect { viewModel.markSeen() }
@@ -99,9 +115,9 @@ fun NotificationsScreen(
         }
     }
     com.unsilence.app.ui.shared.ObserveDisplayWindowLifecycle(viewModel.displayWindowReporter)
-    val visiblePreviewIds by remember(state.items, listState) {
+    val visiblePreviewIds by remember(timeline, listState) {
         androidx.compose.runtime.derivedStateOf {
-            listState.layoutInfo.visibleItemsInfo.mapNotNull { state.items.getOrNull(it.index)?.previewTargetId() }.toSet()
+            listState.layoutInfo.visibleItemsInfo.mapNotNull { timeline.publicAt(it.index)?.previewTargetId() }.toSet()
         }
     }
     com.unsilence.app.ui.shared.ResumedEffect(warmIds, cardWidthPx, visiblePreviewIds) {
@@ -114,13 +130,13 @@ fun NotificationsScreen(
         )
     }
 
-    LaunchedEffect(state.items, listState) {
+    LaunchedEffect(timeline, listState) {
         snapshotFlow {
             val visible = listState.layoutInfo.visibleItemsInfo
             notificationPreviewTargets(
                 state.items,
-                visible.firstOrNull()?.index ?: -1,
-                visible.lastOrNull()?.index ?: -1,
+                timeline.publicIndex(visible.firstOrNull()?.index ?: -1),
+                timeline.publicIndex(visible.lastOrNull()?.index ?: -1, end = true),
             )
         }.distinctUntilChanged().collect { ids ->
             targets = ids
@@ -173,14 +189,14 @@ fun NotificationsScreen(
             .background(Background),
     ) {
         when {
-            state.loading -> {
+            state.loading && timeline.empty -> {
                 CircularProgressIndicator(
                     color    = Brand,
                     modifier = Modifier.align(Alignment.Center),
                 )
             }
 
-            state.items.isEmpty() -> {
+            timeline.empty -> {
                 EmptyState(
                     icon    = Icons.Outlined.Notifications,
                     message = if (scoreFilter?.enabled == true) "No matching notifications" else "No notifications yet",
@@ -194,24 +210,26 @@ fun NotificationsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(top = staticTopPadding, bottom = staticBottomPadding),
                 ) {
-                    items(state.items, key = { it.key }) { row ->
-                        Column {
-                            NotificationEventRow(
-                                row = row,
-                                wotLookups = wotLookups,
-                                feedWotDisplayMode = feedWotDisplayMode,
-                                onNoteClick = onNoteClick,
-                                onProfileClick = onProfileClick,
-                            )
-                            row.previewTargetId()?.let { id ->
-                                NotificationContentPreview(
-                                    targetId = id,
-                                    preview = previews[id],
-                                    loading = id in loadingTargets,
-                                    host = host,
+                    withPrivateReplies(timeline, sensitiveMode, feedWotDisplayMode, onNoteClick, showActions = false) { rows ->
+                        items(rows, key = { it.key }) { row ->
+                            Column {
+                                NotificationEventRow(
+                                    row = row,
+                                    wotLookups = wotLookups,
+                                    feedWotDisplayMode = feedWotDisplayMode,
+                                    onNoteClick = onNoteClick,
+                                    onProfileClick = onProfileClick,
                                 )
+                                row.previewTargetId()?.let { id ->
+                                    NotificationContentPreview(
+                                        targetId = id,
+                                        preview = previews[id],
+                                        loading = id in loadingTargets,
+                                        host = host,
+                                    )
+                                }
+                                FeedDivider()
                             }
-                            FeedDivider()
                         }
                     }
                 }

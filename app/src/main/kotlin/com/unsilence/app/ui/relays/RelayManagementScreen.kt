@@ -7,6 +7,7 @@ import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 
@@ -29,7 +30,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -53,6 +57,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.BottomSheetDefaults
@@ -101,6 +106,8 @@ import com.unsilence.app.data.relay.normalizeRelayEndpoint
 import com.unsilence.app.data.memory.RelayConfig
 import com.unsilence.app.data.memory.RelaySet
 import com.unsilence.app.ui.common.LocalAppSessionKey
+import com.unsilence.app.ui.thread.LocalPrivateInbox
+import com.unsilence.app.ui.thread.PrivateInboxRelays
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Like
 import com.unsilence.app.ui.theme.Mint
@@ -120,6 +127,7 @@ import kotlinx.coroutines.launch
 
 private enum class RelayCategory(val label: String, val icon: ImageVector, val description: String) {
     Mine("My relays", Icons.Filled.Dns, "where your notes are published & read"),
+    Inbox("Private inbox", Icons.Outlined.Lock, "where you receive private replies"),
     Index("Index", Icons.Filled.PersonSearch, "where unSilence looks up profiles & follow lists"),
     Search("Search", Icons.Filled.Search, "relays used for full-text search"),
     Sets("Sets", Icons.Filled.Layers, "your saved relay groupings"),
@@ -146,7 +154,7 @@ private fun RelayCategoryRail(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+                modifier = Modifier.selectableGroup().padding(top = 4.dp, bottom = 12.dp),
             ) {
                 itemsIndexed(RelayCategory.entries) { i, cat ->
                     val active = i == selectedIndex
@@ -156,7 +164,7 @@ private fun RelayCategoryRail(
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (active) Brand else Surface1)
                             .then(if (active) Modifier else Modifier.border(1.dp, BorderSubtle, RoundedCornerShape(999.dp)))
-                            .clickable { onSelect(i) }
+                            .selectable(selected = active, role = Role.Tab) { onSelect(i) }
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -271,11 +279,15 @@ fun RelayManagementScreen(
                 RelayCategory.Search -> searchRelays
                 RelayCategory.Favorites -> favoriteRelays.filter { it.setRef == null }.mapNotNull { it.url }
                 RelayCategory.Blocked -> blockedRelays
-                RelayCategory.Sets -> emptyList()
+                RelayCategory.Inbox, RelayCategory.Sets -> emptyList()
             }
             RelayCategoryRail(
                 selectedIndex = pagerState.currentPage,
-                count = if (category == RelayCategory.Sets) relaySets.size else activeRelayUrls.size,
+                count = when (category) {
+                    RelayCategory.Sets -> relaySets.size
+                    RelayCategory.Inbox -> LocalPrivateInbox.current?.listed.orEmpty().size
+                    else -> activeRelayUrls.size
+                },
                 onSelect = { scope.launch { pagerState.animateScrollToPage(it) } },
             )
 
@@ -297,9 +309,12 @@ fun RelayManagementScreen(
             // ── Pager ────────────────────────────────────────────────────────
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
             ) { page ->
                 when (RelayCategory.entries[page]) {
+                    RelayCategory.Inbox -> PrivateInboxRelays(
+                        visible = pagerState.settledPage == page, blocked = blockedRelays,
+                    )
                     RelayCategory.Mine -> MyRelaysPage(onOpenPrivateRoom) {
                         item {
                             AddRelayInput(placeholder = "wss://relay.example.com") { url ->
@@ -651,14 +666,18 @@ private fun ReadWriteRelayRow(
         ) {
             RelayLatencyDot(testedMs ?: health?.ping, deviceTest = testedMs != null)
             Spacer(Modifier.width(8.dp))
-            Text(
-                text     = displayUrl(relay.url),
-                color    = TextPrimary,
-                style = AppTextStyles.bodySmall,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = displayUrl(relay.url),
+                    color = TextPrimary,
+                    style = AppTextStyles.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (relay.url in LocalPrivateInbox.current?.listed.orEmpty()) {
+                    Text("Also on your inbox list", color = TextSecondary, style = AppTextStyles.footnote)
+                }
+            }
             PingLabel(testedMs ?: health?.ping)
             Spacer(Modifier.width(8.dp))
             // Two INDEPENDENT toggles. Can't disable both (a relay must read or write) —

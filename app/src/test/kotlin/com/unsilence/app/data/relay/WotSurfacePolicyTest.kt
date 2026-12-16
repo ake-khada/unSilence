@@ -314,13 +314,13 @@ class WotSurfacePolicyTest {
             detectImpersonationRisk(
                 candidate = candidate,
                 lookup = WotLookup.Absent,
-                protectedProfiles = listOf(protected),
+                protectedProfiles = { listOf(protected) },
             ),
         )
     }
 
     @Test
-    fun `impersonation risk does not claim unicode homoglyph detection in v1`() {
+    fun `mixed script copy warns but cannot become a protected anchor`() {
         val protected = ProtectedProfile(
             pubkey = hex("e"),
             normalizedName = "calle",
@@ -329,13 +329,63 @@ class WotSurfacePolicyTest {
         val candidate = user("d", displayName = "\u0441alle")
 
         assertEquals("", normalizeImpersonationName("\u0441alle"))
-        assertNull(
-            detectImpersonationRisk(
-                candidate = candidate,
-                lookup = WotLookup.Absent,
-                protectedProfiles = listOf(protected),
-            ),
+        assertNull(protectedProfileFor(candidate))
+        assertEquals(ImpersonationRisk(protected), detectImpersonationRisk(candidate, WotLookup.Absent, { listOf(protected) }))
+    }
+
+    @Test
+    fun `exact copies in any identity field warn without fuzzy mixed script matches`() {
+        val anchor = protectedProfileFor(user("e", displayName = "Oscar"))!!
+        fun risk(candidate: UserEntity) = detectImpersonationRisk(candidate, scored(rank = 9), { listOf(anchor) })
+        for (person in listOf(
+            user("a", displayName = "\u039Fscar"),
+            user("a", name = "O\u0455car"),
+            user("a", nip05 = "Osc\u0430r@example.invalid"),
+            user("a", displayName = "\u03BFs-\u0441aR"),
+            user("a", displayName = "\uFF2Fscar"),
+        )) {
+            assertEquals(ImpersonationRisk(anchor), risk(person))
+        }
+        assertNull(risk(user("a", nip05 = "somebody@Osc\u0430r.example")))
+        assertNull(risk(user("a", about = "Osc\u0430r")))
+        assertNull(risk(user("a", displayName = "\u039Fscer"))) // would also require an edit
+        assertNull(risk(user("a", displayName = "Osc\u0430r\u6587")))
+        assertNull(risk(user("a", displayName = "Osc\u0430r\u0301")))
+        assertNull(risk(user("a", displayName = "Osc\u0430r / \u0393\u03b9\u03ac\u03bd\u03bd\u03b7\u03c2")))
+    }
+
+    @Test
+    fun `avoid single script short and unbounded name matches`() {
+        fun risk(name: String, trusted: String) = detectImpersonationRisk(
+            user("a", displayName = name), WotLookup.Absent,
+            { listOf(protectedProfileFor(user("e", displayName = trusted))!!) },
         )
+        assertNull(risk("\u0421\u043E\u0441\u0430", "Coca"))
+        assertNull(risk("\u039C\u0391\u03A4\u0397", "Math"))
+        assertNull(risk("\u0421\u043E\u0441\u04301", "Coca1"))
+        assertNull(risk("\uFF2D\uFF21\uFF34\uFF28", "Math"))
+        assertNull(risk("\u0421at", "Cat"))
+        assertNull(risk("O\u0455car" + "-".repeat(60), "Oscar"))
+        assertNotNull(risk("O\u0455car" + "-".repeat(59), "Oscar"))
+        assertNull(risk("Jos\u00E9", "Jose"))
+        assertNull(risk("\uFB01ona", "Fiona"))
+        assertNotNull(risk("\uFF41lice", "alice"))
+        assertNotNull(risk("Alice\uFF11", "alice1"))
+    }
+
+    @Test
+    fun `mixed spelling observes the existing score and identity exemptions`() {
+        val copy = user("a", displayName = "P\u0430ul")
+        val anchor = protectedProfileFor(user("b", displayName = "Paul"))!!
+        fun risk(lookup: WotLookup?, target: UserEntity = copy) =
+            detectImpersonationRisk(target, lookup, { listOf(anchor) })
+        assertNull(risk(null))
+        assertNull(risk(WotLookup.Pending))
+        assertNull(risk(scored(rank = 10)))
+        assertNull(risk(WotLookup.Absent, copy.copy(pubkey = anchor.pubkey)))
+        assertNull(detectImpersonationRisk(copy, WotLookup.Absent, { error("self") }, viewer = copy.pubkey))
+        assertNull(detectImpersonationRisk(copy, WotLookup.Absent, { error("followed") }, followed = setOf(copy.pubkey)))
+        assertEquals(ImpersonationRisk(anchor), risk(scored(rank = 9)))
     }
 
     @Test
@@ -347,7 +397,7 @@ class WotSurfacePolicyTest {
             detectImpersonationRisk(
                 candidate = followed,
                 lookup = WotLookup.Absent,
-                protectedProfiles = listOf(protected),
+                protectedProfiles = { listOf(protected) },
             ),
         )
     }
@@ -365,21 +415,21 @@ class WotSurfacePolicyTest {
             detectImpersonationRisk(
                 candidate = candidate,
                 lookup = WotLookup.Pending,
-                protectedProfiles = listOf(protected),
+                protectedProfiles = { listOf(protected) },
             ),
         )
         assertNull(
             detectImpersonationRisk(
                 candidate = candidate,
                 lookup = scored(rank = 10),
-                protectedProfiles = listOf(protected),
+                protectedProfiles = { listOf(protected) },
             ),
         )
         assertNotNull(
             detectImpersonationRisk(
                 candidate = candidate,
                 lookup = scored(rank = 9),
-                protectedProfiles = listOf(protected),
+                protectedProfiles = { listOf(protected) },
             ),
         )
     }

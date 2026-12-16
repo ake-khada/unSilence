@@ -14,6 +14,8 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.memory.UserEntity
@@ -115,9 +117,22 @@ class PrivateReplyDeviceTest {
             }
         }
         ui.runOnIdle { assertTrue(window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0) }
+        fun postFromEditor() {
+            // Cancel focuses the editor again. Its bottom bar moves while the IME slides in.
+            val decor = window.decorView
+            val ime = WindowInsetsCompat.Type.ime()
+            val post = ui.onNodeWithText("Post")
+            ui.waitUntil(5_000) {
+                val insets = ViewCompat.getRootWindowInsets(decor) ?: return@waitUntil false
+                insets.isVisible(ime) && insets.getInsets(ime).bottom > 0 &&
+                    post.fetchSemanticsNode().boundsInWindow.bottom <= decor.height - insets.getInsets(ime).bottom
+            }
+            post.assertIsDisplayed().assertIsEnabled().performClick()
+            ui.waitUntil(5_000) { ViewCompat.getRootWindowInsets(decor)?.isVisible(ime) == false }
+        }
         ui.onNodeWithText("Post").assertIsNotEnabled()
         ui.onNode(hasSetTextAction()).performTextInput(message)
-        ui.onNodeWithText("Post").performClick()
+        postFromEditor()
         ui.onNodeWithText("This reply will only appear", substring = true).assertExists()
         ui.onNodeWithText("public", substring = true).assertDoesNotExist()
         ui.onNodeWithText("npub1", substring = true).assertExists()
@@ -125,7 +140,7 @@ class PrivateReplyDeviceTest {
         ui.onNodeWithText("Cancel").performClick()
         ui.onNode(hasSetTextAction()).assertTextContains(message)
         ui.runOnIdle { assertEquals(0, confirmations) }
-        ui.onNodeWithText("Post").performClick()
+        postFromEditor()
         ui.onNode(hasClickAction() and hasText("Confirm")).performClick()
         ui.onNode(hasSetTextAction()).assertDoesNotExist()
         ui.onNodeWithText("Retry").performClick()
@@ -210,17 +225,23 @@ class PrivateReplyDeviceTest {
         ui.onNodeWithText("Mira Chen").assertDoesNotExist()
     }
 
-    @Test fun smallScreenKeepsShortSenderNameBesideLockInDeepReply() {
+    @Test fun smallScreenKeepsShortSenderNameBesideLockInDeepReply() =
+        checkSenderHeader(scale = 1.3f, ageSeconds = 480L, timestamp = "8m")
+
+    @Test fun accessibilityTextKeepsTheSenderAndLockInDeepReply() =
+        checkSenderHeader(scale = 1.7f, ageSeconds = 17 * 3600L, timestamp = "17h")
+
+    private fun checkSenderHeader(scale: Float, ageSeconds: Long, timestamp: String) {
         val sender = MutableStateFlow(UserEntity(other, name = "Mira", nip05 = "mira@example.org"))
         val sent = 1_700_000_000L
-        val now = mutableLongStateOf((sent + 480) * 1_000)
+        val now = mutableLongStateOf((sent + ageSeconds) * 1_000)
         val note = ThreadRumor("private", other, sent, 1, listOf(listOf("e", "root")), message)
         val rows = InboxPage(listOf(note), true).forThread("root", emptyList(), "me", null, emptySet()) {
             WotLookup.Scored(WotAssertionEntity(other, "me", 95))
         }
         ui.setContent {
             CompositionLocalProvider(
-                LocalDensity provides Density(LocalDensity.current.density, 1.3f),
+                LocalDensity provides Density(LocalDensity.current.density, scale),
                 LocalMinuteClock provides now,
             ) {
                 UnsilenceTheme(textSize = AppTextSize.Larger) {
@@ -234,7 +255,17 @@ class PrivateReplyDeviceTest {
         }
         ui.onNodeWithContentDescription("Private reply").assertIsDisplayed()
         ui.onNodeWithText("95").assertIsDisplayed()
-        ui.onNodeWithText("8m").assertIsDisplayed()
+        ui.onNodeWithText(timestamp).assertIsDisplayed()
+        val time = ui.onNodeWithText(timestamp, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val lock = ui.onNodeWithContentDescription("Private reply").fetchSemanticsNode().boundsInRoot
+        val dots = ui.onAllNodesWithText(" · ", useUnmergedTree = true).fetchSemanticsNodes()
+        val score = ui.onNodeWithText("95", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected score, lock, time", score.right <= lock.left && lock.right <= time.left)
+        assertTrue("Missing dot between lock and time", dots.any {
+            it.boundsInRoot.center.x > lock.right && it.boundsInRoot.center.x < time.left
+        })
+        ui.onNodeWithContentDescription("Private reply").assertWidthIsEqualTo(14.dp).assertHeightIsEqualTo(14.dp)
+        assertTrue("Lock outside the timestamp line", lock.center.y in time.top..time.bottom)
         val layout = mutableListOf<TextLayoutResult>()
         ui.onNodeWithText("Mira").assertIsDisplayed().assertHasNoClickAction()
             .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layout) }
@@ -243,7 +274,7 @@ class PrivateReplyDeviceTest {
 
     @Test fun loadRequiresConfirmationHidesOnDisposeAndNeverCreatesPublicActions() {
         var loads = 0
-        var local by mutableStateOf(false)
+        var authorized by mutableStateOf(false)
         var attached by mutableStateOf(true)
         lateinit var reader: PrivateReplyReader
         lateinit var window: Window
@@ -256,7 +287,7 @@ class PrivateReplyDeviceTest {
             UnsilenceTheme {
                 if (attached) Column {
                     ThreadInboxAction(reader) {
-                        if (!local) LOCAL_SIGNER_REQUIRED else {
+                        if (!authorized) AMBER_REQUIRED else {
                             reader.load(thread) { loads++; rows }
                             null
                         }
@@ -271,7 +302,7 @@ class PrivateReplyDeviceTest {
         }
         review()
         ui.onNodeWithText("Load").performClick()
-        ui.runOnIdle { assertNull(reader.thread); local = true }
+        ui.runOnIdle { assertNull(reader.thread); authorized = true }
         review()
         ui.onNodeWithText("Cancel").performClick()
         ui.onNodeWithContentDescription("Private reply").assertDoesNotExist()

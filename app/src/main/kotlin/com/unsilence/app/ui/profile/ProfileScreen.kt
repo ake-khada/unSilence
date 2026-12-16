@@ -47,9 +47,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +75,7 @@ import com.unsilence.app.data.memory.toEventModel
 import com.unsilence.app.data.relay.formatFollowerCount
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalAppSessionKey
+import com.unsilence.app.ui.thread.withPrivateReplies
 import com.unsilence.app.ui.common.LocalNip05VerificationController
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.ShimmerNoteCard
@@ -152,9 +151,9 @@ fun ProfileScreen(
     val user            by viewModel.userFlow.collectAsStateWithLifecycle(initialValue = null)
     val posts           by viewModel.tabPostsFlow.collectProfilePostsAsState()
 
-    val engagementRetryRevision by actionsViewModel.engagementRetryRevision.collectAsStateWithLifecycle()
     val sensitiveMode   by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
     val selectedTab     by viewModel.selectedTab.collectAsStateWithLifecycle()
+    val timeline = rememberProfileTimeline(posts, viewModel.pubkeyHex, selectedTab)
     val followingCount  by viewModel.followingCount.collectAsStateWithLifecycle()
     val followerCount   by viewModel.followerCount.collectAsStateWithLifecycle()
     val relayCount      by viewModel.relayCount.collectAsStateWithLifecycle()
@@ -187,7 +186,6 @@ fun ProfileScreen(
         actionsViewModel.actionError.collect { showSnackbar(it) }
     }
     val listState = rememberLazyListState()
-    val cardWidthPx = LocalWindowInfo.current.containerSize.width
     val scope = rememberCoroutineScope()
 
     var handledTopTrigger by rememberSaveable { mutableStateOf(scrollToTopTrigger) }
@@ -508,9 +506,9 @@ fun ProfileScreen(
             }
 
             // ── Post list ────────────────────────────────────────────────────
-            if (posts.isEmpty() && isLoadingPosts) {
+            if (timeline.empty && isLoadingPosts) {
                 items(3) { ShimmerNoteCard(showMedia = it == 0) }
-            } else if (posts.isEmpty()) {
+            } else if (timeline.empty) {
                 item {
                     EmptyState(
                         icon    = when (selectedTab) {
@@ -527,13 +525,15 @@ fun ProfileScreen(
                     )
                 }
             } else {
-                eventFeedItems(
-                    events = posts,
-                    engagement = engagement,
-                    host = cardHost,
-                    role = CardRole.Profile,
-                    showThreadParents = showThreadParents,
-                )
+                withPrivateReplies(timeline, sensitiveMode, feedWotDisplayMode, onNoteClick) { rows ->
+                    eventFeedItems(
+                        events = rows,
+                        engagement = engagement,
+                        host = cardHost,
+                        role = CardRole.Profile,
+                        showThreadParents = showThreadParents,
+                    )
+                }
             }
 
             item { Spacer(Modifier.height(Spacing.xl)) }
@@ -559,57 +559,8 @@ fun ProfileScreen(
                 }
         }
 
-        // Viewport tracking for zone-aware hydration
-        @OptIn(FlowPreview::class)
-        ResumedEffect(Unit) {
-            snapshotFlow {
-                val info = listState.layoutInfo
-                val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-                val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                Triple(first, last, listState.isScrollInProgress)
-            }.sample(100).collect { (first, last, isScrolling) ->
-                viewModel.onViewportChanged(first, last, isScrolling)
-            }
-        }
-
-        @OptIn(FlowPreview::class)
-        ResumedEffect(posts, cardWidthPx, engagementRetryRevision) {
-            if (posts.isEmpty()) viewModel.displayWindowReporter.clear()
-            val eventOffset = 3
-            fun warmVisibleRange(first: Int, last: Int) {
-                val dataFirst = (first - eventOffset).coerceAtLeast(0)
-                val dataLast = (last - eventOffset).coerceAtMost(posts.lastIndex)
-                if (dataFirst <= dataLast) {
-                    actionsViewModel.warmCardWindow(
-                        displayWindowReporter = viewModel.displayWindowReporter,
-                        visibleIds = listState.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.toSet(),
-                        rows = posts,
-                        first = dataFirst,
-                        last = dataLast,
-                        cardWidthPx = cardWidthPx,
-                        hydrateEngagement = true,
-                    )
-                } else {
-                    viewModel.displayWindowReporter.clear()
-                }
-            }
-
-            if (posts.isNotEmpty() && cardWidthPx > 0) {
-                val info = listState.layoutInfo
-                val first = info.visibleItemsInfo.firstOrNull()?.index ?: eventOffset
-                val last = info.visibleItemsInfo.lastOrNull()?.index ?: (eventOffset + 8)
-                warmVisibleRange(first, last)
-            }
-
-            snapshotFlow {
-                val info = listState.layoutInfo
-                val first = info.visibleItemsInfo.firstOrNull()?.index ?: 0
-                val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-                first to last
-            }.sample(100).collect { (first, last) ->
-                warmVisibleRange(first, last)
-            }
-        }
+        ObserveProfileViewport(timeline, listState, viewModel.displayWindowReporter, actionsViewModel,
+            viewModel::onViewportChanged)
 
         // ── Own top bar overlay ───────────────────────────────────────────────
         Box(
