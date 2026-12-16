@@ -88,7 +88,7 @@ class NavigationBarClearanceTest {
                 store.insert(EventDto(id(), other, 1, "Public sample $i", now - i, emptyList(), "0".repeat(128)).toNostrEvent(""))
             }
             val inbox = ui.runOnIdle { ViewModelProvider(activity)[PrivateInbox::class.java] }
-            ui.waitUntil(5_000) { inbox.ready }
+            ui.runOnIdle { assertEquals(owner, inbox.owner) }
             ui.runOnIdle {
                 @Suppress("UNCHECKED_CAST")
                 val listed = field(inbox, "listed\$delegate") as MutableState<List<String>?>

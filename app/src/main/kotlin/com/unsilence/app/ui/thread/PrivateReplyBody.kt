@@ -12,12 +12,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -35,73 +35,13 @@ import com.unsilence.app.ui.common.avatarVisibility
 import com.unsilence.app.ui.common.rememberAvatarAnimationTransform
 import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.common.LocalNip05VerificationController
-import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.NoOpNip05VerificationController
-import com.unsilence.app.ui.common.SecureWindow
 import com.unsilence.app.ui.drafts.DraftAuthorHeader
 import com.unsilence.app.ui.feed.ActionTint
+import com.unsilence.app.ui.feed.EventActionButton
 import com.unsilence.app.ui.feed.AvatarImage
 import com.unsilence.app.ui.shared.*
 import com.unsilence.app.ui.theme.*
-
-/** A neutral action on every eligible thread. No probe or existence indicator on entry. */
-@Composable
-internal fun ThreadInboxAction(
-    reader: PrivateReplyReader,
-    page: PrivateReplies? = reader.replies,
-    amber: Boolean = false,
-    onHide: () -> Unit = {},
-    load: () -> String?,
-) {
-    val notice = LocalShowSnackbar.current
-    var asking by remember { mutableStateOf(false) }
-    val hasRows = page != null && page.children.isNotEmpty()
-    if (hasRows) SecureWindow()
-    DisposableEffect(reader) { onDispose { reader.hide() } }
-    LaunchedEffect(reader.thread, reader.loading, reader.replies) {
-        if (reader.thread != null && !reader.loading) {
-            when {
-                reader.amberUnavailable -> notice(AMBER_REQUIRED)
-                reader.replies == null -> notice("Couldn’t load your private inbox.")
-                reader.replies?.complete == false -> notice("Some private replies may be missing.")
-                !hasRows -> notice("No recent private replies found.")
-            }
-        }
-    }
-
-    TextButton(onClick = {
-        if (reader.loading || hasRows) {
-            reader.hide()
-            onHide()
-        } else asking = true
-    }) {
-        if (reader.loading) {
-            CircularProgressIndicator(Modifier.size(16.dp), color = BrandDeep, strokeWidth = 2.dp)
-            Spacer(Modifier.width(Spacing.small))
-        }
-        Text(
-            when {
-                reader.loading -> "Cancel"
-                hasRows -> "Hide private replies"
-                else -> "Private replies"
-            },
-            maxLines = 1, overflow = TextOverflow.Ellipsis, color = BrandDeep, style = AppTextStyles.bodySmall,
-        )
-    }
-    if (asking) AlertDialog(
-        onDismissRequest = { asking = false },
-        title = { Text("Load private replies?") },
-        text = {
-            Text("Check your private inbox for recent replies to this thread. This may sign you in to your inbox relays." +
-                (if (amber) " Amber decrypts the envelopes and can read their contents." else "") +
-                " " + PROFILE_NOTICE)
-        },
-        confirmButton = {
-            TextButton(onClick = { asking = false; load()?.let { notice(it) } }) { Text("Load") }
-        },
-        dismissButton = { TextButton(onClick = { asking = false }) { Text("Cancel") } },
-    )
-}
 
 /** Neither private IDs nor reveal choices are saved. Plain text keeps media, links and public actions inert. */
 @Composable
@@ -111,6 +51,7 @@ internal fun PrivateReplies.Below(
     policy: WotScoreFilter?,
     sensitiveMode: SensitiveContentMode,
     scoreMode: FeedWotDisplayMode = FeedWotDisplayMode.NUMBERS,
+    onProfileClick: ((String) -> Unit)? = null,
     profile: (String) -> CardDataFlow<UserEntity?>?,
 ) {
     val replies = children[parent] ?: return
@@ -137,7 +78,8 @@ internal fun PrivateReplies.Below(
                             filter.hides(row) -> WotHiddenReply(row, filter)
                             visibility == SensitiveContentVisibility.REVEALABLE ->
                                 TextButton(onClick = { viewed = true }) { Text("Sensitive content · Show text", color = BrandDeep) }
-                            else -> PrivateNoteCard(row, scores[row.pubkey], scoreMode, profile)
+                            else -> PrivateNoteCard(row, scores[row.pubkey], scoreMode, profile,
+                                onProfileClick = onProfileClick, replyCount = underPrivate(row.id))
                         }
                         FeedDivider()
                     }
@@ -147,7 +89,7 @@ internal fun PrivateReplies.Below(
     }
 }
 
-/** Shared across Thread, Notifications and profile Replies. The action bar stays inert. */
+/** Shared across Thread, Notifications and profile Replies. Only an incoming reply can be answered. */
 @Composable
 internal fun PrivateNoteCard(
     row: FeedRow,
@@ -155,14 +97,18 @@ internal fun PrivateNoteCard(
     scoreMode: FeedWotDisplayMode,
     profile: (String) -> CardDataFlow<UserEntity?>?,
     notification: Boolean = false,
+    onProfileClick: ((String) -> Unit)? = null,
+    replyCount: Int = 0,
     onOpen: (() -> Unit)? = null,
 ) {
     val inbox = LocalPrivateInbox.current
     val sender = remember(row.pubkey) { profile(row.pubkey) }?.collectCardDataAsState()?.value
-    val link = if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = "Open public thread", onClick = onOpen)
+    val link = if (onOpen == null) Modifier else Modifier.clickable(
+        onClickLabel = if (notification) "Open reply" else "Open public thread", onClick = onOpen,
+    )
     if (notification) {
         Column(link.fillMaxWidth()) {
-            PrivateReplyNotification(row, sender, score, scoreMode) { inbox?.requestVisibleProfile(it) }
+            PrivateReplyNotification(row, sender, score, scoreMode, onProfileClick) { inbox?.requestVisibleProfile(it) }
         }
         return
     }
@@ -172,7 +118,9 @@ internal fun PrivateNoteCard(
                 row.pubkey, sender, false,
                 modifier = Modifier.padding(horizontal = AppType.card.side, vertical = AppType.card.gap),
                 avatar = { modifier ->
-                    PrivateReplyAvatar(row.pubkey, sender?.picture, modifier) { inbox?.requestVisibleProfile(it) }
+                    PrivateReplyAvatar(row.pubkey, sender?.picture, modifier.senderProfile(row.pubkey, onProfileClick)) {
+                        inbox?.requestVisibleProfile(it)
+                    }
                 },
                 nameFirst = true,
             ) {
@@ -185,7 +133,10 @@ internal fun PrivateNoteCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = AppType.card.side)
                 .padding(bottom = AppType.card.gap))
     }
-    DisabledReplyActions()
+    val reply = LocalReplyToPrivate.current
+    PrivateReplyActions(replyCount, if (reply != null && inbox?.owner != null && row.pubkey != inbox.owner) {
+        { reply(row) }
+    } else null)
 }
 
 @Composable
@@ -194,6 +145,10 @@ private fun PrivateReplyLock() {
     Text(" · ", color = Text3, style = AppTextStyles.metadata, maxLines = 1)
 }
 
+private fun Modifier.senderProfile(pubkey: String, onProfileClick: ((String) -> Unit)?): Modifier =
+    if (onProfileClick == null) this else clickable { onProfileClick(pubkey) }
+        .semantics { contentDescription = "Open sender profile" }
+
 /** Both copies share one gated profile request, image load and animation for this row. */
 @Composable
 internal fun PrivateReplyNotification(
@@ -201,6 +156,7 @@ internal fun PrivateReplyNotification(
     sender: UserEntity?,
     score: WotLookup?,
     scoreMode: FeedWotDisplayMode,
+    onProfileClick: ((String) -> Unit)? = null,
     requestMissing: suspend (String) -> Unit,
 ) {
     val name = notificationActorLabel(sender?.displayName, sender?.name, row.pubkey)
@@ -215,7 +171,7 @@ internal fun PrivateReplyNotification(
         transform = rememberAvatarAnimationTransform(active),
     )
     val avatar: @Composable (Modifier) -> Unit = { modifier ->
-        Box(modifier) {
+        Box(modifier.senderProfile(row.pubkey, onProfileClick)) {
             if (active) {
                 IdentIcon(row.pubkey, Modifier.fillMaxSize())
                 if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -272,20 +228,31 @@ private fun visibleAvatarUrl(pubkey: String, picture: String?, requestMissing: (
 
 /** Match the public action slots without giving a private rumor ID to any public action. */
 @Composable
-private fun DisabledReplyActions() {
+private fun PrivateReplyActions(count: Int, onReply: (() -> Unit)?) {
     Row(
-        Modifier.fillMaxWidth().padding(bottom = AppType.card.gap).height(48.dp).semantics {
-            disabled()
-            contentDescription = "Actions unavailable for private replies"
-        },
+        Modifier.fillMaxWidth().padding(bottom = AppType.card.gap).height(48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val slot = Modifier.weight(1f).size(Sizing.actionIcon)
         val tint = ActionTint.copy(alpha = 0.38f)
-        Icon(Icons.Outlined.ChatBubbleOutline, null, slot, tint)
-        Icon(Icons.Filled.Repeat, null, slot, tint)
-        Icon(Icons.Filled.FavoriteBorder, null, slot, tint)
-        Icon(Icons.Filled.ElectricBolt, null, slot, tint)
-        Icon(Icons.Filled.ExpandMore, null, slot, tint)
+        val disabledReply = if (onReply == null) Modifier.alpha(0.38f).semantics(mergeDescendants = true) { disabled() }
+            else Modifier
+        Box(Modifier.weight(1f).then(disabledReply), contentAlignment = Alignment.Center) {
+            EventActionButton(
+                icon = Icons.Outlined.ChatBubbleOutline,
+                count = count,
+                contentDescription = if (onReply == null) "Reply unavailable" else "Reply privately",
+                onClick = onReply,
+            )
+        }
+        Row(Modifier.weight(4f).semantics {
+            disabled()
+            contentDescription = "Public actions unavailable for private replies"
+        }) {
+            Icon(Icons.Filled.Repeat, null, slot, tint)
+            Icon(Icons.Filled.FavoriteBorder, null, slot, tint)
+            Icon(Icons.Filled.ElectricBolt, null, slot, tint)
+            Icon(Icons.Filled.ExpandMore, null, slot, tint)
+        }
     }
 }

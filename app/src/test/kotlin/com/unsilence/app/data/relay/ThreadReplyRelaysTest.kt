@@ -24,7 +24,7 @@ import org.junit.Test
 class ThreadReplyRelaysTest {
     private val sender = NostrSignerSync(KeyPair())
     private val viewer = NostrSignerSync(KeyPair())
-    private val now = 1_790_000_000L
+    private val now = System.currentTimeMillis() / 1000
     private val body = "Confidential text"
     private val inbox = "wss://inbox.example"
     private val peer = AdmissionSocket()
@@ -34,12 +34,23 @@ class ThreadReplyRelaysTest {
     private val parent = viewer.sign<Event>(now - 100, 1, emptyArray(), "Hello").local()
     private val audience = requireNotNull(privateReplyAudience(parent))
     private val packets = sealThreadReply(sender, audience, body, now)
-    private val thread = InboxThread(parent.id, parent.createdAt)
 
     private fun Event.local() = NostrJson.decodeFromString<EventDto>(toEventJson(this)).toNostrEvent(inbox)
     private fun receive(frame: String) = peer.listener.onMessage(peer, frame)
     private fun sub() = NostrJson.parseToJsonElement(peer.sent.last()).jsonArray[1].jsonPrimitive.content
     private fun wrap(id: String, e: Event) = receive("""["EVENT","$id",${toEventJson(e)}]""")
+
+    // Terminate a real live read after its first page to exercise the same control and AUTH handling.
+    private suspend fun readPage(
+        signer: ReplySigner, budget: InboxBudget, active: () -> Boolean = { true },
+    ): Boolean {
+        var complete = false
+        conn.readWraps(processor, signer, budget, inbox, onLive = { partial ->
+            complete = !partial
+            receive("""["CLOSED","${sub()}","fixture done"]""")
+        }, active = active)
+        return complete
+    }
 
     @Test fun onlyNewestSignedInboxListIsEligibleNoPublicRelayFallback() {
         val lists = InboxList(viewer.pubKey)
@@ -325,10 +336,11 @@ class ThreadReplyRelaysTest {
         }
     }
 
-    @Test fun readsMatchThreadAndViewerDeduplicateAndDoNotTouchPublicState() = runTest {
-        val budget = InboxBudget()
+    @Test fun foregroundReadsDeduplicateAndDoNotTouchPublicState() = runTest {
+        val replies = mutableListOf<ThreadRumor>()
+        val budget = InboxBudget { replies.add(it) }
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, budget, inbox) { true }
+            readPage(LocalReplySigner(viewer), budget)
         }
         val id = sub()
         assertFalse(peer.sent.single().contains(parent.id))
@@ -347,7 +359,9 @@ class ThreadReplyRelaysTest {
         wrap(id, sealThreadReply(sender, audience, body, now).recipient)
         receive("""["EOSE","$id"]""")
         assertTrue(result.await())
-        assertEquals(listOf("Other", body), budget.replies().map { it.content })
+        // Distinct gift wraps of one rumor are deduplicated at the shared UI buffer.
+        assertEquals(listOf("Other", body, body), replies.map { it.content })
+        assertEquals(replies[1].id, replies[2].id)
         assertFalse(budget.first(other.id))
         assertFalse(budget.first(packets.recipient.id))
         assertTrue(processor.seenIds.isEmpty())
@@ -358,9 +372,10 @@ class ThreadReplyRelaysTest {
     @Test fun oneReadAuthenticationForOwnerOnlyInEitherChallengeOrder() = runTest {
         for (closedFirst in listOf(true, false)) {
             peer.sent.clear()
-            val budget = InboxBudget()
+            val replies = mutableListOf<ThreadRumor>()
+            val budget = InboxBudget { replies.add(it) }
             val result = async(start = CoroutineStart.UNDISPATCHED) {
-                conn.readWraps(processor, LocalReplySigner(viewer), thread, budget, inbox) { true }
+                readPage(LocalReplySigner(viewer), budget)
             }
             val id = sub()
             val close = """["CLOSED","$id","auth-required: restricted"]"""
@@ -387,7 +402,7 @@ class ThreadReplyRelaysTest {
             wrap(sub(), packets.recipient)
             receive("""["EOSE","${sub()}"]""")
             assertTrue(result.await())
-            assertEquals(body, budget.replies().single().content)
+            assertEquals(body, replies.single().content)
         }
     }
 
@@ -396,7 +411,7 @@ class ThreadReplyRelaysTest {
         val replies = mutableListOf<ThreadRumor>()
         val page = InboxBudget(16) { replies.add(it) }
         val read = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, amber.signer, null, page, inbox, onLive = { assertFalse(it) }) { true }
+            conn.readWraps(processor, amber.signer, page, inbox, onLive = { assertFalse(it) }) { true }
         }
         val first = sub()
         receive("""["AUTH","this challenge"]""")
@@ -436,7 +451,7 @@ class ThreadReplyRelaysTest {
         val incoming = sealThreadReply(sender, audience, "Later", time).recipient
         val status = mutableListOf<Boolean>()
         val read = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, amber.signer, null, page, inbox, onLive = { status += it }) { true }
+            conn.readWraps(processor, amber.signer, page, inbox, onLive = { status += it }) { true }
         }
         val id = sub()
         val request = peer.sent.single()
@@ -447,6 +462,8 @@ class ThreadReplyRelaysTest {
         assertEquals(0L, since % 86_400L)
         assertTrue(time - since in 7 * 86_400L..8 * 86_400L)
         assertEquals(16, filter.getValue("limit").jsonPrimitive.int)
+        // An older signed packet must be rejected before either of the two Amber decryptions.
+        wrap(id, sealThreadReply(sender, audience, "outside the window", time - 9 * 86_400L).recipient)
         wrap(id, initial)
         receive("""["EOSE","$id"]""")
         yield()
@@ -476,8 +493,8 @@ class ThreadReplyRelaysTest {
         repeat(2) {
             val rows = mutableListOf<ThreadRumor>()
             val page = InboxBudget(16, skipped = skipped) { rows.add(it) }
-            page.collect(amber.signer, chat, null)
-            page.collect(amber.signer, packets.recipient.local(), null)
+            page.collect(amber.signer, chat)
+            page.collect(amber.signer, packets.recipient.local())
             assertEquals(body, rows.single().content)
             assertTrue(chat.id in skipped)
             assertFalse(packets.recipient.id in skipped)
@@ -511,7 +528,7 @@ class ThreadReplyRelaysTest {
         val amber = DisposableAmber(viewer)
         amber.transform = { null }
         val read = async(start = CoroutineStart.UNDISPATCHED) {
-            runCatching { conn.readWraps(processor, amber.signer, thread, InboxBudget(16), inbox) { true } }
+            runCatching { readPage(amber.signer, InboxBudget(16) { fail() }) }
         }
         val id = sub()
         wrap(id, packets.recipient)
@@ -527,31 +544,33 @@ class ThreadReplyRelaysTest {
     }
 
     @Test fun eoseAtThePageLimitDoesNotGuaranteeCompleteHistory() = runTest {
-        val budget = InboxBudget()
+        val replies = mutableListOf<ThreadRumor>()
+        val budget = InboxBudget { replies.add(it) }
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, budget, inbox) { true }
+            readPage(LocalReplySigner(viewer), budget)
         }
         val id = sub()
         repeat(32) { wrap(id, packets.recipient) }
         receive("""["EOSE","$id"]""")
         assertFalse(result.await())
-        assertEquals(body, budget.replies().single().content)
+        assertEquals(body, replies.single().content)
     }
 
     @Test fun countInvalidFramesForTheActivePageButNotOtherSubscriptions() = runTest {
-        val budget = InboxBudget()
+        val replies = mutableListOf<ThreadRumor>()
+        val budget = InboxBudget { replies.add(it) }
         val result = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, budget, inbox) { true }
+            readPage(LocalReplySigner(viewer), budget)
         }
         val id = sub()
         repeat(31) { wrap(id, packets.recipient) }
         receive("""["EVENT","$id",{}]""")
         receive("""["EOSE","$id"]""")
         assertFalse(result.await())
-        assertEquals(1, budget.replies().size)
+        assertEquals(1, replies.size)
 
         val next = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, budget, inbox) { true }
+            readPage(LocalReplySigner(viewer), budget)
         }
         repeat(32) { receive("""["EVENT","$id",{}]""") }
         val active = sub()
@@ -562,12 +581,12 @@ class ThreadReplyRelaysTest {
 
     @Test fun inboxFilterDoesNotDiscloseTheExactTimeOfThePublicNote() = runTest {
         val read = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, InboxBudget(), inbox) { true }
+            readPage(LocalReplySigner(viewer), InboxBudget { fail() }) { true }
         }
         val query = NostrJson.parseToJsonElement(peer.sent.single()).jsonArray[2].jsonObject
         val since = query.getValue("since").jsonPrimitive.long
-        assertTrue(since <= parent.createdAt - WRAP_JITTER_SECONDS)
-        assertTrue(since > parent.createdAt - WRAP_JITTER_SECONDS - 86_400L)
+        assertTrue(System.currentTimeMillis() / 1000 - since in 7 * 86_400L..8 * 86_400L)
+        assertFalse(peer.sent.single().contains(parent.id))
         assertEquals(0L, since % 86_400L)
         assertEquals(setOf("kinds", "#p", "since", "limit"), query.keys)
         assertEquals(32, query.getValue("limit").jsonPrimitive.int)
@@ -580,38 +599,39 @@ class ThreadReplyRelaysTest {
         val note = sender.sign<Event>(now, 1, audience.tags().map { it.toTypedArray() }.toTypedArray(), content)
         val seal = SealedRumorEvent.create(note, viewer.pubKey, NostrSignerInternal(sender.keyPair))
         val envelope = GiftWrapEvent.create(seal, viewer.pubKey)
-        assertEquals(content, openVerifiedThreadReply(viewer, envelope.local(), thread.root)?.content)
+        assertEquals(content, openVerifiedThreadReply(viewer, envelope.local(), parent.id)?.content)
     }
 
     @Test fun ownerChangeStopsRequestsDecryptionAndPublish() = runTest {
         var active = true
         val read = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, InboxBudget(), inbox) { active }
+            readPage(LocalReplySigner(viewer), InboxBudget { fail() }) { active }
         }
         active = false
         wrap(sub(), packets.recipient)
         assertFalse(read.await())
         conn.deliverWraps(inbox, listOf(packets.sender), { active }) { _, _ -> fail() }
-        assertFalse(conn.readWraps(processor, LocalReplySigner(sender), thread, InboxBudget(), inbox) { active })
+        assertFalse(readPage(LocalReplySigner(sender), InboxBudget { fail() }) { active })
         assertEquals(1, peer.sent.size)
     }
 
     @Test fun rejectRechallengeAndBoundMalformedFramesAcrossRelays() = runTest {
         val read = async(start = CoroutineStart.UNDISPATCHED) {
-            conn.readWraps(processor, LocalReplySigner(viewer), thread, InboxBudget(), inbox) { true }
+            readPage(LocalReplySigner(viewer), InboxBudget { fail() }) { true }
         }
         receive("""["AUTH","verify"]""")
         receive("""["CLOSED","${sub()}","auth-required: restricted"]""")
         receive("""["AUTH","new"]""")
         assertFalse(read.await())
         assertEquals(2, peer.sent.size)
-        val budget = InboxBudget()
+        val budget = InboxBudget { fail() }
         assertTrue(budget.admit("a".repeat(1_048_575)))
         assertFalse(budget.admit("é"))
         assertTrue(budget.exhausted)
-        val another = InboxBudget()
+        val another = InboxBudget { fail() }
         repeat(48) { another.first("$it") }
         assertTrue(another.exhausted)
-        assertFalse(another.admit("more"))
+        assertFalse(another.first("more"))
+        assertTrue("control frames still needed for a live subscription", another.admit("EOSE"))
     }
 }

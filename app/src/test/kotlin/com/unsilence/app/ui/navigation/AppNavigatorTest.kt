@@ -7,12 +7,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppNavigatorTest {
-    @Test fun privateReplyProtectsEditorAndCanOnlySerializeItsPublicParent() {
+    @Test fun privateReplyRestoresOnlyTheLockedModeWithoutParentRecipientOrText() {
         val nav = navigator()
-        val editor = AppDestination.PrivateReply("parent")
+        val editor = AppDestination.Compose(privateParent = true)
         nav.push(editor)
         assertTrue(nav.hasOpenEditorOrRoom())
-        assertEquals("""{"parentId":"parent"}""", Json.encodeToString(editor))
+        val json = Json.encodeToString(editor)
+        assertEquals("""{"privateParent":true}""", json)
+        val restored = Json.decodeFromString<AppDestination.Compose>(json)
+        assertTrue(restored.privateParent)
+        assertNull(restored.replyToEventId)
+        assertNull(restored.share)
         nav.pop()
         assertFalse(nav.hasOpenEditorOrRoom())
     }
@@ -46,7 +51,7 @@ class AppNavigatorTest {
             AppDestination.RelayDetail("wss://relay.example"),
             AppDestination.RelaySettings, AppDestination.RelayDiscovery,
             AppDestination.PrivateRoom("ws://localhost:4869"),
-            AppDestination.PrivateReply("public-parent"),
+            AppDestination.Compose(privateParent = true),
             AppDestination.CreateRelaySet, AppDestination.EmojiSettings,
             AppDestination.ZapSettings, AppDestination.StartGraph,
             AppDestination.Settings, AppDestination.EditProfile,

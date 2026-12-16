@@ -20,13 +20,14 @@ internal sealed interface AppDestination {
     ) : AppDestination
     @Serializable data class Profile(val pubkey: String) : AppDestination
     @Serializable data class Search(val query: String) : AppDestination
-    @Serializable data class PrivateReply(val parentId: String) : AppDestination
     @Serializable data class Compose(
         val replyToEventId: String? = null,
         val quoteEventId: String? = null,
         val articleComment: com.unsilence.app.ui.compose.ArticleCommentTarget? = null,
         @Transient val share: SharedItem? = null,
         val highlightId: String? = null,
+        // A restored visit with no in-memory recipient must close, never become a public post.
+        val privateParent: Boolean = false,
     ) : AppDestination
     @Serializable data class Article(
         val eventId: String,
@@ -90,7 +91,7 @@ internal class AppNavigator(
 
     fun hasOpenEditorOrRoom(): Boolean = backStack.any { key ->
         when ((key as AppEntry).destination) {
-            is AppDestination.Compose, is AppDestination.ResumeDraft, is AppDestination.PrivateRoom, is AppDestination.PrivateReply,
+            is AppDestination.Compose, is AppDestination.ResumeDraft, is AppDestination.PrivateRoom,
             is AppDestination.EditRelaySet, AppDestination.CreateRelaySet, AppDestination.EditProfile -> true
             else -> false
         }

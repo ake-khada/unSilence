@@ -50,7 +50,7 @@ class DeepLinkNavigationTest {
         beginLookup()
         val source = SharedMedia(android.net.Uri.parse("content://fixture/photo"), "image/png")
         for (destination in listOf(
-            AppDestination.PrivateReply("a".repeat(64)), AppDestination.PrivateRoom("local"),
+            AppDestination.Compose(privateParent = true), AppDestination.PrivateRoom("local"),
             AppDestination.Compose(), AppDestination.ResumeDraft("draft"),
         )) {
             ui.runOnIdle {

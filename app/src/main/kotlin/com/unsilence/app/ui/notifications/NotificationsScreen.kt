@@ -57,12 +57,14 @@ import com.unsilence.app.ui.shared.EmbeddedEventCard
 import com.unsilence.app.ui.shared.FeedDivider
 import com.unsilence.app.ui.shared.MutedContentHiddenCard
 import com.unsilence.app.ui.shared.NotificationEventRow
+import com.unsilence.app.ui.thread.AMBER_REQUIRED
 import com.unsilence.app.ui.thread.LocalPrivateInbox
 import com.unsilence.app.ui.thread.ReplyTimeline
 import com.unsilence.app.ui.thread.withPrivateReplies
 import com.unsilence.app.ui.common.SecureWindow
 import com.unsilence.app.ui.theme.Brand
 import com.unsilence.app.ui.theme.Spacing
+import com.unsilence.app.ui.theme.Text3
 import com.unsilence.app.ui.theme.TextSecondary
 import kotlinx.coroutines.flow.distinctUntilChanged
 
@@ -255,11 +257,17 @@ fun NotificationsScreen(
         )
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Background),
-    ) {
+    // Keep permission guidance outside the list so it cannot change notification indices.
+    val needsAmber = inbox?.amber == true && inbox.problem == AMBER_REQUIRED
+    Column(Modifier.fillMaxSize().background(Background)) {
+        if (needsAmber) {
+            Text(
+                "Private replies · $AMBER_REQUIRED",
+                modifier = Modifier.padding(top = staticTopPadding)
+                    .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+                color = Text3, style = AppTextStyles.footnote,
+            )
+        }
         when {
             projecting -> Unit
             timeline.empty -> {
@@ -274,9 +282,12 @@ fun NotificationsScreen(
                 AvatarLazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(top = staticTopPadding, bottom = staticBottomPadding),
+                    contentPadding = PaddingValues(top = if (needsAmber) 0.dp else staticTopPadding, bottom = staticBottomPadding),
                 ) {
-                    withPrivateReplies(timeline, sensitiveMode, feedWotDisplayMode, onNoteClick, notification = true) { rows ->
+                    withPrivateReplies(
+                        timeline, sensitiveMode, feedWotDisplayMode, onNoteClick,
+                        notification = true, onProfileClick = onProfileClick,
+                    ) { rows ->
                         items(rows, key = { it.key }) { row ->
                             Column {
                                 NotificationEventRow(

@@ -65,18 +65,6 @@ class SettingsStore internal constructor(
         }
     }
 
-    // This is the only private-reply setting on disk. A new account always starts off.
-    internal suspend fun liveReplies(owner: String): Boolean =
-        dataStore.data.first()[liveRepliesKey(owner)] == true
-
-    internal suspend fun setLiveReplies(owner: String, enabled: Boolean) {
-        dataStore.edit { prefs ->
-            if (enabled) prefs[liveRepliesKey(owner)] = true else prefs.remove(liveRepliesKey(owner))
-        }
-    }
-
-    private fun liveRepliesKey(owner: String) = booleanPreferencesKey("${owner}_live_private_replies")
-
     private fun pinnedEmojiKey(owner: String) =
         stringSetPreferencesKey("${owner}_pinned_emoji_shortcodes")
 }

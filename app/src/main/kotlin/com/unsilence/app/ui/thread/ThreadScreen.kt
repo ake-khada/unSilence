@@ -52,6 +52,7 @@ import com.unsilence.app.data.memory.toEventModel
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalAppSessionKey
 import com.unsilence.app.ui.common.LocalShowSnackbar
+import com.unsilence.app.ui.common.SecureWindow
 import com.unsilence.app.ui.common.ShimmerNoteCard
 import com.unsilence.app.ui.feed.EventCard
 import com.unsilence.app.ui.feed.EventCardActions
@@ -98,7 +99,6 @@ fun ThreadScreen(
     ),
     drafts: List<Draft> = emptyList(),
     onResumeDraft: (String, String) -> Unit = { _, _ -> },
-    onPrivateReply: (String) -> Unit = {},
 ) {
     // NavDisplay owns back and the ViewModel store. Covering is not destruction.
     com.unsilence.app.ui.shared.ObserveDisplayWindowLifecycle(viewModel.displayWindowReporter)
@@ -112,12 +112,12 @@ fun ThreadScreen(
     val sensitiveMode   by viewModel.sensitiveContentMode.collectAsStateWithLifecycle()
     val inbox = LocalPrivateInbox.current
     val inboxPage = inbox?.page
-    val loaded = viewModel.reader.replies.takeIf { viewModel.reader.thread?.root == state.focusedNote?.id }
-    val live = remember(inboxPage, loaded, state.focusedNote?.id, state.replies) {
+    val privateReplies = remember(inboxPage, state.focusedNote?.id, state.replies) {
         val root = state.focusedNote?.takeIf { it.kind == 1 }?.id
-        if (root == null || inbox?.owner == null) null else inboxPage?.inThread(root, state.replies, inbox.owner, loaded)
+        if (root == null || inbox?.owner == null) null else inboxPage?.inThread(root, state.replies, inbox.owner)
     }
-    val privateReplies = live ?: loaded
+    if (privateReplies != null) SecureWindow()
+    val replyCount = state.replies.size + (state.focusedNote?.let { privateReplies?.underPublic(it.id) } ?: 0)
     val scoreFilter = rememberWotReplyFilter(eventId, viewModel.wotScoreFilter, state.authorScores)
     // The destination is what the reader opened. Its resolved parent can be a different row.
     val hiddenByWot = remember(eventId, scoreFilter) {
@@ -312,13 +312,6 @@ fun ThreadScreen(
                     color    = TextPrimary,
                     style = AppTextStyles.subheading,
                 )
-                val focused = state.focusedNote
-                if (focused?.kind == 1) {
-                    key(focused.id) {
-                        ThreadInboxAction(viewModel.reader, privateReplies, viewModel.privateReplies.amber,
-                            onHide = { if (live != null) inbox?.hideForVisit() }) { viewModel.loadPrivateReplies(focused.id) }
-                    }
-                }
             }
 
             HorizontalDivider(color = com.unsilence.app.ui.theme.DividerColor, thickness = 1.dp)
@@ -353,23 +346,20 @@ fun ThreadScreen(
                                         ),
                                         presentation = EventCardPresentation(
                                             focused = state.focusedReplyId == null,
+                                            privateReplyCount = privateReplies?.underPublic(note.id) ?: 0,
                                         ),
                                     )
                                 }
                                 FeedDivider()
-                                if (!hiddenByWot(note)) {
-                                    privateReplies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode,
-                                        feedWotDisplayMode, viewModel::privateProfileFlow)
-                                }
                                 InlineReplyDrafts(replyDrafts[note.id], actionsViewModel.currentPubkey,
                                     viewModel::profileFlow, "root", 1, onResumeDraft)
                             }
                         }
 
-                        if (state.replies.isNotEmpty()) {
+                        if (replyCount > 0) {
                             item {
                                 Text(
-                                    text     = "${state.replies.size} ${if (state.replies.size == 1) "reply" else "replies"}",
+                                    text     = "$replyCount ${if (replyCount == 1) "reply" else "replies"}",
                                     color    = TextSecondary,
                                     style = AppTextStyles.footnote,
                                     modifier = Modifier.padding(
@@ -377,6 +367,11 @@ fun ThreadScreen(
                                         vertical   = Spacing.small,
                                     ),
                                 )
+                                val note = state.focusedNote
+                                if (note != null && !hiddenByWot(note)) {
+                                    privateReplies?.Below(note.id, 0, scoreFilter.policy, sensitiveMode,
+                                        feedWotDisplayMode, onAuthorClick, viewModel::privateProfileFlow)
+                                }
                             }
                             items(threadItems, key = { it.key }) { threadItem ->
                                 val depth = when (threadItem) {
@@ -428,6 +423,7 @@ fun ThreadScreen(
                                                     ),
                                                     presentation = EventCardPresentation(
                                                         focused = reply.id == state.focusedReplyId,
+                                                        privateReplyCount = privateReplies?.underPublic(reply.id) ?: 0,
                                                     ),
                                                 )
                                             }
@@ -439,7 +435,7 @@ fun ThreadScreen(
                                     val id = threadItem.depthRow.row.id
                                     if (!hiddenByWot(threadItem.depthRow.row)) {
                                         privateReplies?.Below(id, depth, scoreFilter.policy, sensitiveMode,
-                                            feedWotDisplayMode, viewModel::privateProfileFlow)
+                                            feedWotDisplayMode, onAuthorClick, viewModel::privateProfileFlow)
                                     }
                                     InlineReplyDrafts(replyDrafts[id], actionsViewModel.currentPubkey,
                                         viewModel::profileFlow, id, depth + 1, onResumeDraft)
@@ -465,8 +461,6 @@ fun ThreadScreen(
 
     PostActionsHost(
         row = actionsRow,
-        onPrivateReply = actionsRow?.takeIf { it.kind == 1 && viewModel.privateReplies.audience(it.id) != null }
-            ?.let { row -> { onPrivateReply(row.id) } },
         profileFlow = viewModel::profileFlow,
         canDelete = { row -> actionsViewModel.isOwnPubkey(row.pubkey) },
         onMuteUser = actionsViewModel::muteUser,

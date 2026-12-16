@@ -13,6 +13,8 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -43,6 +45,8 @@ internal fun ComposerTopBar(
     onDelete: (() -> Unit)? = null,
     saving: Boolean = false,
     failed: Boolean = false,
+    locked: Boolean = false,
+    onTogglePrivacy: (() -> Unit)? = null,
 ) {
     Row(
         Modifier.fillMaxWidth().height(Sizing.topBarHeight).padding(start = Spacing.medium, end = 12.dp),
@@ -50,6 +54,19 @@ internal fun ComposerTopBar(
     ) {
         Text(title, color = if (failed) Like else TextSecondary, style = AppTextStyles.body, letterSpacing = 0.5.appSp)
         Spacer(Modifier.weight(1f))
+        if (locked || onTogglePrivacy != null) {
+            IconButton(onClick = { onTogglePrivacy?.invoke() }, enabled = onTogglePrivacy != null) {
+                Icon(
+                    if (locked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                    when {
+                        !locked -> "Reply privately"
+                        onTogglePrivacy != null -> "Switch to public reply"
+                        else -> "Private reply only"
+                    },
+                    modifier = Modifier.size(22.dp), tint = TextSecondary,
+                )
+            }
+        }
         if (onDelete != null) {
             IconButton(onClick = onDelete, enabled = !saving) {
                 Icon(Icons.Outlined.Delete, "Delete draft", tint = TextSecondary)

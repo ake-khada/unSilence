@@ -3,59 +3,22 @@ package com.unsilence.app.ui.thread
 import com.unsilence.app.data.memory.MuteList
 import com.unsilence.app.data.memory.SensitiveContentMode
 import com.unsilence.app.data.memory.WotLookup
-import com.unsilence.app.data.relay.InboxPage
-import com.unsilence.app.data.relay.InboxThread
 import com.unsilence.app.data.relay.ThreadRumor
 import com.unsilence.app.data.relay.WotScoreFilter
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
 class PrivateReplySessionTest {
-    private val thread = InboxThread("root", 20)
     private fun note(id: String, author: String, parent: String = "root", body: String = "Private", time: Long = 50L) =
         ThreadRumor(id, author, time, 1, listOf(listOf("e", "root", "", "root"),
             listOf("e", parent, "", "reply"), listOf("p", "me")), body)
 
     private fun page(vararg notes: ThreadRumor, muted: MuteList? = null, parents: List<DepthRow> = emptyList()) =
-        InboxPage(notes.toList(), true).forThread("root", parents, "me", muted, emptySet()) { WotLookup.Pending }
-
-    @Test fun changingThreadsOrPausingDropsEvenALateResultForTheSameThread() = runTest {
-        val reader = PrivateReplyReader(this)
-        val late = CompletableDeferred<PrivateReplies>()
-        val current = page(note("new", "author"))
-        reader.load(thread) { withContext(NonCancellable) { late.await() } }
-        yield()
-        assertTrue(reader.loading)
-        reader.hide()
-        reader.load(thread) { current }
-        yield()
-        late.complete(page(note("stale", "other")))
-        yield()
-        assertSame(current, reader.replies)
-        val next = page(note("next", "author"))
-        reader.load(thread.copy(root = "next")) { next }
-        assertNull(reader.replies)
-        yield()
-        assertSame(next, reader.replies)
-        reader.hide()
-        assertNull(reader.replies)
-        assertNull(reader.thread)
-        assertFalse(reader.loading)
-    }
-
-    @Test fun failureDoesNotExposePayloadAndClearsLoading() = runTest {
-        val reader = PrivateReplyReader(this)
-        reader.load(thread) { error("secret") }
-        yield()
-        assertNull(reader.replies)
-        assertFalse(reader.loading)
-        assertEquals(thread, reader.thread)
-    }
+        requireNotNull(inboxRows(
+            visibleInboxRows(notes.mapIndexed { i, note -> InboxRow(i.toLong(), note.forModeration()) },
+                muted, SensitiveContentMode.BLUR),
+            "me", emptySet(), WotScoreFilter(),
+        ) { WotLookup.Pending }.inThread("root", parents, "me"))
 
     @Test fun nestsRepliesBeneathKnownParentsAndAttachesOrphansToRoot() {
         val public = page(note("public", "them")).children.getValue("root")
@@ -69,26 +32,47 @@ class PrivateReplySessionTest {
         assertEquals(4, rows.scores.size)
     }
 
-    @Test fun manualAndLiveRowsShareOneOrderedTreeAndKeepMutedBranchesHidden() {
+    @Test fun privateCountsAreUniqueAndStayOnTheRightBranchAcrossBothKindsOfParent() {
+        val ancestors = page(note("a", "ann"), note("b", "ben", "a"), note("c", "cal")).children.getValue("root")
+        val own = note("own", "me", "one")
+        val replies = page(
+            note("one", "friend", "b"), own, own, note("two", "friend", "one"),
+            note("three", "friend", "two"), note("orphan", "friend", "missing"), parents = ancestors,
+        )
+        assertEquals(5, replies.underPublic("root"))
+        assertEquals(4, replies.underPublic("a"))
+        assertEquals(4, replies.underPublic("b"))
+        assertEquals(0, replies.underPublic("c"))
+        assertEquals(0, replies.underPublic("missing"))
+        assertEquals(0, replies.underPublic("one"))
+        assertEquals(0, replies.underPrivate("b"))
+        assertEquals(3, replies.underPrivate("one"))
+        assertEquals(1, replies.underPrivate("two"))
+        assertEquals(0, replies.underPrivate("own"))
+    }
+
+    @Test fun initialPageAndLaterArrivalsShareOneOrderedTreeAndKeepMutedBranchesHidden() {
         val blocked = MuteList(setOf("muted"), emptySet(), emptySet(), emptySet())
         val old = note("old", "friend", time = 30)
         val parent = note("parent", "muted", time = 35)
         val child = note("child", "reader", "parent", time = 40)
-        val explicit = InboxPage(listOf(child, parent, old), false).forThread(
-            "root", emptyList(), "me", blocked, setOf("friend"),
-        ) { WotLookup.Pending }
         val rows = listOf(
+            old, parent,
             note("last", "guest", time = 44), note("nested", "guest", "child", time = 41),
             note("hidden", "muted", time = 42), child,
         ).mapIndexed { index, rumor -> InboxRow(index.toLong(), rumor.forModeration()) }
         val visible = visibleInboxRows(rows, blocked, SensitiveContentMode.BLUR)
-        val live = inboxRows(visible, "me", setOf("reader"), WotScoreFilter()) { WotLookup.Absent }
-        val merged = requireNotNull(live.inThread("root", emptyList(), "me", explicit))
+        val live = inboxRows(visible, "me", setOf("reader", "friend"), WotScoreFilter()) {
+            if (it == "friend") WotLookup.Pending else WotLookup.Absent
+        }
+        val merged = requireNotNull(live.inThread("root", emptyList(), "me"))
         val branch = merged.children.getValue("root")
         assertEquals(listOf("old", "parent", "child", "nested", "last"), branch.map { it.row.id })
         assertEquals(listOf(1, 1, 2, 3, 1), branch.map { it.depth })
         assertTrue(branch[1].muted)
-        assertFalse("a partial manual page must stay partial", merged.complete)
+        assertEquals(5, merged.underPublic("root"))
+        assertEquals(2, merged.underPrivate("parent"))
+        assertEquals(1, merged.underPrivate("child"))
         assertEquals(setOf("friend", "reader"), merged.followed)
         assertEquals(WotLookup.Pending, merged.scores["friend"])
         assertEquals(WotLookup.Absent, merged.scores["reader"])

@@ -59,6 +59,7 @@ internal fun <T> LazyListScope.withPrivateReplies(
     scoreMode: FeedWotDisplayMode,
     onNoteClick: (String) -> Unit,
     notification: Boolean = false,
+    onProfileClick: ((String) -> Unit)? = null,
     publicItems: LazyListScope.(List<T>) -> Unit,
 ) {
     if (timeline.locked.isEmpty()) return publicItems(timeline.publicRows)
@@ -67,7 +68,7 @@ internal fun <T> LazyListScope.withPrivateReplies(
         val end = timeline.positions[index] - index
         if (end > start) publicItems(timeline.publicRows.subList(start, end))
         item(key = reply.slot, contentType = "private-reply") {
-            PrivateTimelineCard(reply, sensitiveMode, scoreMode, onNoteClick, notification)
+            PrivateTimelineCard(reply, sensitiveMode, scoreMode, onNoteClick, notification, onProfileClick)
         }
         start = end
     }
@@ -81,11 +82,13 @@ private fun PrivateTimelineCard(
     scoreMode: FeedWotDisplayMode,
     onNoteClick: (String) -> Unit,
     notification: Boolean,
+    onProfileClick: ((String) -> Unit)?,
 ) {
     val inbox = LocalPrivateInbox.current ?: return
     val page = inbox.page ?: return
     if (entry !in page.rows) return
     val notice = LocalShowSnackbar.current
+    val reply = LocalReplyToPrivate.current
     val row = entry.note
     var viewed by remember(entry, sensitiveMode) { mutableStateOf(false) }
     Column {
@@ -94,10 +97,15 @@ private fun PrivateTimelineCard(
             SensitiveContentVisibility.REVEALABLE -> TextButton(onClick = { viewed = true }) {
                 Text("Sensitive content · Show text", color = BrandDeep)
             }
-            SensitiveContentVisibility.VISIBLE -> PrivateNoteCard(row, page.scores[row.pubkey], scoreMode, inbox::profile, notification) {
+            SensitiveContentVisibility.VISIBLE -> PrivateNoteCard(
+                row, page.scores[row.pubkey], scoreMode, inbox::profile, notification, onProfileClick,
+            ) {
                 val root = inbox.knownRoot(row)
-                if (root == null) notice("The public thread isn’t available on this device yet.")
-                else onNoteClick(root)
+                when {
+                    root != null -> onNoteClick(root)
+                    notification && reply != null -> reply(row)
+                    else -> notice("The public thread isn’t available on this device yet.")
+                }
             }
         }
         FeedDivider()

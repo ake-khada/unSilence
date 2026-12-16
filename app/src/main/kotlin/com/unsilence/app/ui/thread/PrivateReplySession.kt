@@ -6,12 +6,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.unsilence.app.data.relay.AmberReplyUnavailable
+import com.unsilence.app.data.relay.InboxWrite
 import com.unsilence.app.data.relay.PendingCopies
 import com.unsilence.app.data.relay.ReplyAudience
 import com.unsilence.app.data.memory.*
-import com.unsilence.app.data.relay.InboxPage
-import com.unsilence.app.data.relay.InboxThread
-import com.unsilence.app.data.relay.InboxWrite
 import com.unsilence.app.data.relay.ThreadRumor
 import com.unsilence.app.data.relay.parseContentWarning
 import com.unsilence.app.data.relay.parseNip10Threading
@@ -20,9 +18,6 @@ import com.unsilence.app.ui.shared.replyAuthorScores
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal const val AMBER_REQUIRED = "Check Amber permissions in Settings → Keys → Re-authorize, then try again."
@@ -120,69 +115,16 @@ internal class PrivateReplyViewModel @Inject constructor(
     }
 }
 
-/** A thread read is entirely transient. No state survives Hide, leaving the thread or a pause. */
-internal class PrivateReplyReader(private val scope: CoroutineScope) {
-    var thread by mutableStateOf<InboxThread?>(null)
-        private set
-    var replies by mutableStateOf<PrivateReplies?>(null)
-        private set
-    var amberUnavailable by mutableStateOf(false)
-        private set
-    var loading by mutableStateOf(false)
-        private set
-    private var request: Job? = null
-
-    fun load(target: InboxThread, read: suspend () -> PrivateReplies?) {
-        hide()
-        thread = target
-        loading = true
-        request = scope.launch {
-            val result = try {
-                read()
-            } catch (_: AmberReplyUnavailable) {
-                if (isActive && thread == target) amberUnavailable = true
-                null
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            if (isActive && thread == target) {
-                replies = result
-                loading = false
-            }
-        }
-    }
-
-    fun hide() {
-        request?.cancel()
-        request = null
-        amberUnavailable = false
-        replies = null
-        thread = null
-        loading = false
-    }
-}
-
 /** A temporary projection for the private slots only. No public card, cache, hydration or saved state. */
 internal class PrivateReplies(
     val children: Map<String, List<DepthRow>>,
     val scores: Map<String, WotLookup>,
-    val complete: Boolean,
     val followed: Set<String>,
-)
-
-internal fun InboxPage.forThread(
-    root: String,
-    publicRows: List<DepthRow>,
-    owner: String,
-    mutes: MuteList?,
-    follows: Set<String>,
-    lookup: (String) -> WotLookup,
-): PrivateReplies {
-    val rows = replies.map { it.forModeration() }
-    val muted = rows.filter { isMuted(it, mutes) }.mapTo(mutableSetOf()) { it.id }
-    return projectPrivateThread(root, publicRows, rows, owner, muted, follows, complete, lookup = lookup)
+    private val publicParents: Map<String, Int>,
+    private val privateParents: Map<String, Int>,
+) {
+    fun underPublic(id: String) = publicParents[id] ?: 0
+    fun underPrivate(id: String) = privateParents[id] ?: 0
 }
 
 internal fun projectPrivateThread(
@@ -192,7 +134,6 @@ internal fun projectPrivateThread(
     owner: String,
     muted: Set<String>,
     follows: Set<String>,
-    complete: Boolean,
     lookup: (String) -> WotLookup,
 ): PrivateReplies {
     val ordered = flattenThreadReplies(root, rows, coordinateScoped = false, mutedIds = muted)
@@ -207,7 +148,27 @@ internal fun projectPrivateThread(
         if (it.depth == 1) branch = it.row.replyToId?.takeIf(parents::contains) ?: root
         branch
     }
-    return PrivateReplies(slots, scores, complete, followed)
+    // Both lists are unique and parent-first. Propagate each branch once, including self copies.
+    // These are display counts for this protected thread only. Never change public event stats.
+    val publicParents = mutableMapOf(root to moderated.size)
+    val privateParents = mutableMapOf<String, Int>()
+    for ((id, replies) in slots) {
+        if (id != root) publicParents[id] = replies.size
+        for (reply in replies.asReversed()) {
+            if (reply.depth == 1) continue // Already credited to the public branch (or the root for orphans).
+            val parent = reply.row.replyToId ?: continue
+            privateParents[parent] = (privateParents[parent] ?: 0) + 1 + (privateParents[reply.row.id] ?: 0)
+        }
+    }
+    if (publicParents.size > 1) {
+        for (reply in publicRows.asReversed()) {
+            val count = publicParents[reply.row.id] ?: continue
+            if (reply.depth == 1) continue // The root already includes every retained reply.
+            val parent = reply.row.replyToId ?: continue
+            publicParents[parent] = (publicParents[parent] ?: 0) + count
+        }
+    }
+    return PrivateReplies(slots, scores, followed, publicParents, privateParents)
 }
 
 internal fun ThreadRumor.forModeration(): FeedRow {

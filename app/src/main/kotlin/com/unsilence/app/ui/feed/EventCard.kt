@@ -212,7 +212,7 @@ fun EventCard(
             flow.collectCardDataAsState().value
         }
     } else null
-    val liveReplyCount    = liveStats?.replyCount    ?: row.replyCount
+    val liveReplyCount    = (liveStats?.replyCount ?: row.replyCount) + presentation.privateReplyCount
     val liveRepostCount   = liveStats?.repostCount   ?: row.repostCount
     val liveReactionCount = liveStats?.reactionCount ?: row.reactionCount
     val liveZapTotalSats  = liveStats?.zapTotalSats  ?: row.zapTotalSats

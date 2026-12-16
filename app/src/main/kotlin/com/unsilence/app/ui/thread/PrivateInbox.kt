@@ -12,7 +12,6 @@ import com.unsilence.app.data.network.transport.NetworkRouteOwner
 import com.unsilence.app.data.network.transport.RoutePhase
 import com.unsilence.app.data.relay.*
 import com.unsilence.app.data.repository.UserRepository
-import com.unsilence.app.data.settings.SettingsStore
 import com.unsilence.app.ui.shared.CardDataFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -20,6 +19,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
 internal val LocalPrivateInbox = staticCompositionLocalOf<PrivateInbox?> { null }
+
+internal val LocalReplyToPrivate = staticCompositionLocalOf<((FeedRow) -> Unit)?> { null }
 
 internal enum class InboxStatus { Connecting, Listening, Partial, Disconnected }
 
@@ -36,25 +37,13 @@ internal class InboxRows(
 ) {
     val rows get() = visible.rows
 
-    /** Rebuild branches once across both sources. A child can arrive before its parent. */
-    fun inThread(
-        root: String, publicRows: List<DepthRow>, owner: String, loaded: PrivateReplies? = null,
-    ): PrivateReplies? {
-        val live = rows.mapNotNull { it.note.takeIf { note -> note.rootId == root } }
+    /** Build the branch once from the same foreground page shown in Notifications. */
+    fun inThread(root: String, publicRows: List<DepthRow>, owner: String): PrivateReplies? {
+        val notes = rows.mapNotNull { it.note.takeIf { note -> note.rootId == root } }
+        if (notes.isEmpty()) return null
         val hidden = visible.muted.filter { it.rootId == root }
-        if (live.isEmpty() && (hidden.isEmpty() || loaded?.children.isNullOrEmpty())) return null
-        val earlier = loaded?.children?.values?.flatten().orEmpty()
-        val notes = when {
-            earlier.isNotEmpty() -> (hidden + earlier.map { it.row } + live).distinctBy { it.id }
-            hidden.isEmpty() -> live
-            else -> live + hidden
-        }
-        val muted = earlier.filter { it.muted }.mapTo(mutableSetOf()) { it.row.id }
-        hidden.mapTo(muted) { it.id }
-        // The live page has current follow state for its own authors only.
-        val knownFollows = if (loaded == null) follows else follows + (loaded.followed - scores.keys)
-        return projectPrivateThread(root, publicRows, notes, owner, muted, knownFollows, loaded?.complete != false) {
-            scores[it] ?: loaded?.scores?.get(it) ?: WotLookup.Pending
+        return projectPrivateThread(root, publicRows, notes + hidden, owner, hidden.mapTo(mutableSetOf()) { it.id }, follows) {
+            scores[it] ?: WotLookup.Pending
         }
     }
 
@@ -96,7 +85,7 @@ internal fun inboxRows(
     return InboxRows(visible, authors.filterTo(mutableSetOf()) { it in follows }, scores, notifications)
 }
 
-/** The bounded page belongs to one foreground visit. Only the opt-in survives a restart. */
+/** The bounded page belongs to one foreground visit. */
 internal class InboxPageBuffer {
     private var sequence = 0L
     val items = MutableStateFlow<List<InboxRow>>(emptyList())
@@ -117,7 +106,6 @@ internal class InboxPageBuffer {
 @HiltViewModel
 internal class PrivateInbox @Inject constructor(
     private val delivery: ThreadReplyDelivery,
-    private val settings: SettingsStore,
     private val store: MemoryEventStore,
     private val preferences: RelayPreferencesStore,
     private val routes: NetworkRouteOwner,
@@ -126,10 +114,6 @@ internal class PrivateInbox @Inject constructor(
 ) : ViewModel() {
     val owner = delivery.owner
     val amber get() = delivery.amber
-    var enabled by mutableStateOf(false)
-        private set
-    var ready by mutableStateOf(false)
-        private set
     var loading by mutableStateOf(false)
         private set
     var listed by mutableStateOf<List<String>?>(null)
@@ -151,39 +135,18 @@ internal class PrivateInbox @Inject constructor(
     private val buffer = InboxPageBuffer()
     // Opaque ids suppress duplicate badges when a relay replays its initial page.
     private val read = linkedSetOf<String>()
-    private var skipped = SkippedWraps()
-
-    init {
-        viewModelScope.launch {
-            if (owner == null) return@launch
-            enabled = try {
-                settings.liveReplies(owner)
-            } catch (_: java.io.IOException) {
-                false
-            }
-            ready = true
-            if (enabled && foreground) refresh()
-        }
-    }
+    private val skipped = SkippedWraps()
+    private var pendingReply: ReplyAudience? = null
 
     fun resume() {
+        if (foreground) return
         foreground = true
-        if (enabled) refresh()
+        refresh()
     }
 
     fun pause() {
         foreground = false
-        clearPage()
-    }
-
-    fun hideForVisit() {
-        clearPage()
-        read.clear()
-        skipped = SkippedWraps()
-        if (enabled) problem = "Hidden until you reopen the app or refresh."
-    }
-
-    private fun clearPage() {
+        pendingReply = null
         connectionJob?.cancel()
         displayJob?.cancel()
         connectionJob = null
@@ -193,35 +156,6 @@ internal class PrivateInbox @Inject constructor(
         connections = emptyMap()
         loading = false
         unread = false
-    }
-
-    fun setListening(value: Boolean) {
-        val account = owner ?: return
-        if (!ready || !delivery.active(account)) return
-        if (!value) {
-            clearPage()
-            read.clear()
-            skipped = SkippedWraps()
-            enabled = false
-        }
-        ready = false
-        viewModelScope.launch {
-            try {
-                settings.setLiveReplies(account, value)
-                if (!delivery.active(account)) return@launch
-                enabled = value
-                problem = null
-                if (value && foreground) refresh()
-            } catch (_: java.io.IOException) {
-                problem = "Couldn’t save your private inbox setting. Try again."
-            } finally {
-                ready = true
-            }
-        }
-    }
-
-    fun inspect() {
-        if (listed == null && !loading && !enabled) refresh()
     }
 
     fun refresh() {
@@ -239,9 +173,7 @@ internal class PrivateInbox @Inject constructor(
                     gate.awaitRelays()
                 }
                 val changes = combine(routes.state, store.blockedRelayUrlsFlow(account)) { route, blocked -> route to blocked }
-                // Inspecting the list with live replies off is strictly one lookup.
-                val requests = if (enabled) changes.distinctUntilChanged() else changes.take(1)
-                requests.collectLatest { (route, blocked) ->
+                changes.distinctUntilChanged().collectLatest { (route, blocked) ->
                     connections = emptyMap()
                     if (route.phase != RoutePhase.Ready) {
                         loading = false
@@ -260,11 +192,11 @@ internal class PrivateInbox @Inject constructor(
                     }
                     listed = addresses
                     checkedAt = System.currentTimeMillis() / 1000
-                    if (!enabled) return@collectLatest
                     val targets = addresses.inboxTargets(blocked.toSet())
                     if (targets.isEmpty()) {
-                        problem = if (addresses.isEmpty()) "No private inbox relays found."
-                            else "All your private inbox relays are blocked."
+                        problem = if (addresses.isEmpty()) {
+                            "No usable inbox relays found. Set your DM relays in another client, then refresh."
+                        } else "All your private inbox relays are blocked."
                         return@collectLatest
                     }
                     connections = targets.associateWith { InboxStatus.Connecting }
@@ -284,7 +216,7 @@ internal class PrivateInbox @Inject constructor(
     /** The only input here is the verified, account-bound private socket stream. */
     internal fun receive(update: InboxUpdate) {
         val account = owner ?: return
-        if (!foreground || !enabled || connectionJob?.isActive != true || !delivery.active(account)) return
+        if (!foreground || connectionJob?.isActive != true || !delivery.active(account)) return
         when (update) {
             is InboxUpdate.Listening -> connections = connections + (update.url to
                 if (update.partial) InboxStatus.Partial else InboxStatus.Listening)
@@ -328,11 +260,25 @@ internal class PrivateInbox @Inject constructor(
 
     fun profile(pubkey: String) = CardDataFlow(store.userEntityFlow(pubkey)) { store.getUserEntity(pubkey) }
 
-    /** Navigation may reference an independently known public root only on an explicit tap. */
-    fun knownRoot(row: FeedRow): String? {
-        if (owner == null || !delivery.active(owner) || page?.rows?.none { it.note === row } != false) return null
-        val root = row.rootId ?: return null
-        return root.takeIf { delivery.thread(it)?.root == root }
+    private fun current(row: FeedRow) = foreground && owner != null && delivery.active(owner) &&
+        page?.rows?.any { it.note === row } == true
+
+    // A sender could supply a unique, unpublished root. Fetching it would reveal that we read the reply.
+    fun knownRoot(row: FeedRow): String? =
+        row.rootId?.takeIf { current(row) && delivery.knownRoot(it) }
+
+    /** Hand only the verified thread coordinates to the next editor, never to the navigation stack. */
+    fun beginReply(row: FeedRow): Boolean {
+        val root = row.rootId ?: return false
+        if (row.kind != 1 || row.pubkey == owner || !current(row) || pendingReply != null) return false
+        pendingReply = ReplyAudience(root, row.id, row.pubkey)
+        return true
+    }
+
+    fun takeReply(account: String): ReplyAudience? {
+        val target = pendingReply
+        pendingReply = null
+        return target?.takeIf { foreground && delivery.active(account) }
     }
 
     override fun onCleared() {

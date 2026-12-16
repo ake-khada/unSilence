@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.FormatQuote
@@ -71,7 +70,6 @@ fun PostActionsBottomSheet(
     onDelete: () -> Unit = {},
     showModerationActions: Boolean = true,
     onHighlight: (() -> Unit)? = null,
-    onPrivateReply: (() -> Unit)? = null,
 ) {
     val relayItems = remember { relayItemsProvider() }
     var relaysExpanded by remember { mutableStateOf(false) }
@@ -119,12 +117,6 @@ fun PostActionsBottomSheet(
 
                 if (onCopyText != null) {
                     SheetActionRow(Icons.Default.ContentCopy, "Copy text") { onCopyText(); onDismiss() }
-                }
-                if (onPrivateReply != null) {
-                    SheetActionRow(Icons.Outlined.Lock, "Reply privately", iconTint = TextSecondary) {
-                        onPrivateReply()
-                        onDismiss()
-                    }
                 }
                 if (onHighlight != null) {
                     SheetActionRow(Icons.Outlined.FormatQuote, "Highlight") { onHighlight(); onDismiss() }

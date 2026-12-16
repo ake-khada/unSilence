@@ -4,8 +4,6 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,14 +26,22 @@ import com.vitorpamplona.quartz.nip01Core.core.hexToByteArray
 import com.vitorpamplona.quartz.nip19Bech32.toNpub
 
 @Composable
+internal fun privateReplyModel(): PrivateReplyViewModel =
+    hiltViewModel(key = "private-reply-${LocalAppSessionKey.current}")
+
+@Composable
 internal fun PrivateReplyScreen(
-    parentId: String,
+    parentId: String?,
     onDismiss: () -> Unit,
-    model: PrivateReplyViewModel = hiltViewModel(key = "private-reply-${LocalAppSessionKey.current}-$parentId"),
+    onUnlock: (() -> Unit)? = null,
+    model: PrivateReplyViewModel = privateReplyModel(),
 ) {
     val delivery = model.delivery
     val owner = delivery.owner
-    val target = remember(parentId, model) { delivery.audience(parentId) }
+    val inbox = LocalPrivateInbox.current
+    val target = remember(parentId, model, inbox) {
+        if (parentId == null) inbox?.let(delivery::incoming) else delivery.audience(parentId)
+    }
     val notice = LocalShowSnackbar.current
     if (model.sent || target == null || owner == null || !delivery.active(owner)) {
         LaunchedEffect(model) {
@@ -51,6 +57,13 @@ internal fun PrivateReplyScreen(
     val profile = remember(target) { delivery.recipientProfile(target.recipient) }
     PrivateReplyEditor(
         recipient = target.recipient, profile = profile, text = model.text, amber = delivery.amber,
+        onUnlock = if (parentId == null || onUnlock == null) null else {
+            {
+                model.text = ""
+                model.edit()
+                onUnlock()
+            }
+        },
         reviewing = model.plan != null, pending = model.copies != null,
         busy = model.busy, error = model.error,
         onChange = { model.text = it }, onReview = { model.prepare(target) },
@@ -67,11 +80,12 @@ internal fun PrivateReplyEditor(
     onConfirm: (Set<String>) -> Unit, onDismiss: () -> Unit,
     authRelays: List<String> = emptyList(),
     amber: Boolean = false,
+    onUnlock: (() -> Unit)? = null,
 ) {
     SecureWindow()
     val keyboard = LocalSoftwareKeyboardController.current
     val notice = LocalShowSnackbar.current
-    var leaving by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
     var selected by remember(recipient, reviewing, pending, authRelays) { mutableStateOf(emptySet<String>()) }
     fun confirm() {
         val once = selected
@@ -82,9 +96,9 @@ internal fun PrivateReplyEditor(
         selected = emptySet()
         when {
             busy -> notice("Waiting for relay…")
-            pending -> leaving = true
+            pending -> leaving = onDismiss
             reviewing -> onEdit()
-            text.isNotBlank() -> leaving = true
+            text.isNotBlank() -> leaving = onDismiss
             else -> onDismiss()
         }
     }
@@ -98,13 +112,14 @@ internal fun PrivateReplyEditor(
                 else -> "Private reply"
             },
             onClose = if (busy) null else ::close,
+            locked = true,
+            onTogglePrivacy = if (onUnlock == null || busy || reviewing) null else {
+                { if (text.isEmpty()) onUnlock() else leaving = onUnlock }
+            },
         )
         HorizontalDivider(color = BorderFaint)
         ComposerBody(Modifier.fillMaxWidth().weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(AppType.card.gap)) {
-                Icon(Icons.Outlined.Lock, null, tint = TextSecondary)
-                Text("Only you and", color = TextSecondary, style = AppTextStyles.bodySmall)
-            }
+            Text("Only you and", color = TextSecondary, style = AppTextStyles.bodySmall)
             CompositionLocalProvider(LocalNip05VerificationController provides NoOpNip05VerificationController) {
                 DraftAuthorHeader(recipient, profile, false, avatar = { PrivateReplyAvatar(recipient, profile?.picture, it) })
             }
@@ -157,16 +172,18 @@ internal fun PrivateReplyEditor(
             reviewing -> ConfirmActions(onCancel = ::close, onConfirm = ::confirm)
             else -> ComposerActions {
                 Spacer(Modifier.weight(1f))
-                ComposerButton(if (error == null) "Post" else "Retry", text.isNotBlank()) { keyboard?.hide(); onReview() }
+                ComposerButton(if (error == null) "Review" else "Retry", text.isNotBlank()) { keyboard?.hide(); onReview() }
             }
         }
     }
-    if (leaving) AlertDialog(
-        onDismissRequest = { leaving = false },
-        title = { Text(if (pending) "Close without retrying?" else "Discard private reply?") },
-        text = { Text(if (pending) "Copies may have arrived. Closing removes the retry option."
-            else "Private replies aren’t saved as drafts.") },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(if (pending) "Close" else "Discard") } },
-        dismissButton = { TextButton(onClick = { leaving = false }) { Text("Cancel") } },
-    )
+    leaving?.let { discard ->
+        AlertDialog(
+            onDismissRequest = { leaving = null },
+            title = { Text(if (pending) "Close without retrying?" else "Discard private reply?") },
+            text = { Text(if (pending) "Copies may have arrived. Closing removes the retry option."
+                else "Private replies aren’t saved as drafts.") },
+            confirmButton = { TextButton(onClick = discard) { Text(if (pending) "Close" else "Discard") } },
+            dismissButton = { TextButton(onClick = { leaving = null }) { Text("Cancel") } },
+        )
+    }
 }

@@ -113,9 +113,6 @@ internal suspend fun RelayConnection.deliverWraps(
 private const val INBOX_PAGE_SIZE = 32
 private const val DAY_SECONDS = 86_400L
 
-internal data class InboxThread(val root: String, val createdAt: Long)
-internal class InboxPage(val replies: List<ThreadRumor>, val complete: Boolean)
-
 /** An opaque, account-local id is enough to skip a replay of an unrelated envelope
  * after pause. No decrypted content, sender, thread or ciphertext is retained. */
 internal class SkippedWraps {
@@ -135,14 +132,13 @@ internal class InboxBudget(
     private val wrapLimit: Int = 48,
     private val now: () -> Long = System::nanoTime,
     private val skipped: SkippedWraps? = null,
-    private val onReply: (suspend (ThreadRumor) -> Unit)? = null,
+    private val onReply: suspend (ThreadRumor) -> Unit,
 ) {
     private class Window(var bytes: Long = 1_048_576L, var frames: Int = 100, var wraps: Int = 0)
     private val page = Window()
     private var tail = Window()
     private var started = now()
     private val seen = linkedSetOf<String>()
-    private val matches = linkedMapOf<String, ThreadRumor>()
     private val decrypt = Mutex()
     @get:Synchronized val liveLimitReached get() = tail.wraps >= wrapLimit
     @get:Synchronized val exhausted get() = page.frames <= 0 || page.bytes <= 0 || page.wraps >= wrapLimit
@@ -154,7 +150,7 @@ internal class InboxBudget(
             started = now()
         }
         val window = if (live) tail else page
-        if (window.frames <= 0 || window.bytes <= 0 || (onReply == null && exhausted)) return false
+        if (window.frames <= 0 || window.bytes <= 0) return false
         window.frames--
         window.bytes -= frame.utf8Size()
         return window.bytes >= 0
@@ -169,34 +165,27 @@ internal class InboxBudget(
         return true
     }
 
-    suspend fun collect(signer: ReplySigner, wrap: NostrEvent, root: String?, live: Boolean = false) {
+    suspend fun collect(signer: ReplySigner, wrap: NostrEvent, live: Boolean = false) {
         if (skipped?.contains(wrap.id) == true || !first(wrap.id, live)) return
         decrypt.withLock {
-            val reply = openVerifiedThreadReply(signer, wrap, root)
-            if (reply == null) {
-                if (root == null) skipped?.remember(wrap.id)
-            } else if (onReply != null) onReply.invoke(reply) else matches.putIfAbsent(reply.id, reply)
+            val reply = openVerifiedThreadReply(signer, wrap, null)
+            if (reply == null) skipped?.remember(wrap.id) else onReply(reply)
         }
     }
-
-    fun replies() = matches.values.toList()
 }
 
-/** Called only on an explicit read or opted-in foreground subscription to the viewer's signed inboxes.
- * Read directly from this socket so unrelated gift wraps never enter the event store. */
+/** Foreground only, directly on the viewer's signed inbox connections. Never index gift wraps. */
 internal suspend fun RelayConnection.readWraps(
     processor: EventProcessor,
     signer: ReplySigner,
-    thread: InboxThread?,
     budget: InboxBudget,
     inbox: String,
-    onLive: (suspend (partial: Boolean) -> Unit)? = null,
+    onLive: suspend (partial: Boolean) -> Unit,
     active: () -> Boolean,
-): Boolean {
-    if (!active()) return false
-    // Never reveal a thread or its precise date. Live subscriptions use a recent week.
-    val since = if (thread != null) thread.createdAt - WRAP_JITTER_SECONDS
-        else System.currentTimeMillis() / 1000 - 7 * DAY_SECONDS
+) {
+    if (!active()) return
+    // A single day-rounded week covers the two-day gift-wrap jitter without revealing any thread date.
+    val since = System.currentTimeMillis() / 1000 - 7 * DAY_SECONDS
     val limit = if (signer.amber) 16 else INBOX_PAGE_SIZE
     val filter = NostrFilter(
         kinds = listOf(1059), tags = mapOf("p" to listOf(signer.pubKey)),
@@ -204,7 +193,7 @@ internal suspend fun RelayConnection.readWraps(
     )
     var count = 0
     var id = UUID.randomUUID().toString()
-    if (!send(threadRequest(id, filter))) return false
+    if (!send(threadRequest(id, filter))) return
     var challenge: String? = null
     var closed = false
     var proofId: String? = null
@@ -212,20 +201,21 @@ internal suspend fun RelayConnection.readWraps(
     var partial = false
     val start = System.nanoTime()
     while (true) {
-        val frame = if (onLive != null && !live) {
+        val frame = if (!live) {
             val remaining = 15_000L - (System.nanoTime() - start) / 1_000_000
             withTimeoutOrNull(remaining) { messages.receiveCatching().getOrNull() }
         } else messages.receiveCatching().getOrNull()
-        if (frame == null || !active() || !budget.admit(frame, live)) return false
+        if (frame == null || !active() || !budget.admit(frame, live)) return
         if (frame.startsWith("[\"EVENT\"")) {
             if (closed || extractSubscriptionIdFromRaw(frame) != id) continue
             count++
-            if (frame.length > 90_000) continue
+            // Still process EOSE, AUTH and other controls after the shared decrypt budget is spent.
+            if (frame.length > 90_000 || (if (live) budget.liveLimitReached else budget.exhausted)) continue
             val wrap = processor.parseAndVerify(frame, this) ?: continue
-            budget.collect(signer, wrap, thread?.root, live)
+            budget.collect(signer, wrap, live)
             if (live && !partial && budget.liveLimitReached) {
                 partial = true
-                onLive?.invoke(true)
+                onLive(true)
             }
             continue
         }
@@ -233,48 +223,47 @@ internal suspend fun RelayConnection.readWraps(
         val token = reply.stringAt(1) ?: continue
         when (reply.stringAt(0)) {
             "AUTH" -> {
-                if (live) return false
+                if (live) return
                 if (token == challenge) continue
-                if (proofId != null || reply.size != 2 || token.isBlank() || token.length > 1_024) return false
+                if (proofId != null || reply.size != 2 || token.isBlank() || token.length > 1_024) return
                 challenge = token
             }
             "CLOSED", "EOSE" -> {
                 if (id != token || closed) continue
                 if (live) {
-                    if (reply.stringAt(0) == "CLOSED") return false
+                    if (reply.stringAt(0) == "CLOSED") return
                     continue
                 }
                 if (reply.stringAt(0) == "EOSE" && (proofId != null || challenge == null)) {
                     val complete = count < limit && !budget.exhausted
-                    if (onLive == null) return complete
                     live = true
                     partial = !complete
                     onLive(partial)
                     continue
                 }
-                if (proofId != null) return false
+                if (proofId != null) return
                 if (reply.stringAt(0) == "CLOSED") {
-                    if (reply.stringAt(2)?.startsWith("auth-required:") != true) return false
+                    if (reply.stringAt(2)?.startsWith("auth-required:") != true) return
                     requests.request(id)?.let(requests::close)
                 } else {
                     // EOSE leaves a subscription open. Retire it before the authenticated REQ.
-                    if (!send("""["CLOSE","$id"]""")) return false
+                    if (!send("""["CLOSE","$id"]""")) return
                 }
                 closed = true
             }
             "OK" -> if (closed && token == proofId) {
-                if (reply.writeResult() != InboxWrite.Accepted) return false
+                if (reply.writeResult() != InboxWrite.Accepted) return
                 count = 0
                 id = UUID.randomUUID().toString()
-                if (!active() || !send(threadRequest(id, filter))) return false
+                if (!active() || !send(threadRequest(id, filter))) return
                 closed = false
             }
         }
         if (closed && challenge != null && proofId == null) {
-            if (!active()) return false
+            if (!active()) return
             val proof = signer.authenticate(inbox, challenge)
             proofId = proof.id
-            if (!active() || !proofCurrent(signer) || !send("""["AUTH",${toEventJson(proof)}]""")) return false
+            if (!active() || !proofCurrent(signer) || !send("""["AUTH",${toEventJson(proof)}]""")) return
         }
     }
 }

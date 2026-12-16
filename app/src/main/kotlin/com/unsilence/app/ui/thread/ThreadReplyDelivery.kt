@@ -58,14 +58,22 @@ class ThreadReplyDelivery @Inject internal constructor(
 
     internal fun recipientProfile(recipient: String) = store.getUserEntity(recipient)
 
-    internal fun thread(note: String): InboxThread? {
-        val parent = store.getNostrEvent(note) ?: return null
-        val root = privateReplyAudience(parent)?.root ?: return null
-        return InboxThread(root, store.getNostrEvent(root)?.createdAt ?: 0L)
+    internal fun knownRoot(id: String) = store.getNostrEvent(id)?.let(::privateReplyAudience)?.root == id
+
+    // Each editor owns its delivery instance. Pin the verified private parent for its lifetime.
+    // A private ID must never go through the public parent lookup, even on Retry.
+    private var incoming: ReplyAudience? = null
+
+    internal fun incoming(inbox: PrivateInbox): ReplyAudience? {
+        val account = owner ?: return null
+        if (incoming == null && active(account)) incoming = inbox.takeReply(account)
+        return incoming
     }
 
+    private fun matches(target: ReplyAudience) = incoming?.let { it === target } ?: (audience(target.parent) == target)
+
     internal suspend fun prepare(account: String, target: ReplyAudience): ReplyPlan? = withContext(Dispatchers.IO) {
-        val active = { this@ThreadReplyDelivery.active(account) && audience(target.parent) == target }
+        val active = { this@ThreadReplyDelivery.active(account) && matches(target) }
         if (!active()) return@withContext null
         val recipient = async { inbox.discover(target.recipient, active) }
         val me = inbox.discover(account, active)
@@ -74,7 +82,7 @@ class ThreadReplyDelivery @Inject internal constructor(
 
     internal suspend fun seal(account: String, plan: ReplyPlan, body: String): PendingCopies? =
         withContext(Dispatchers.Default) {
-            if (plan.problem != null || !active(account) || audience(plan.audience.parent) != plan.audience) {
+            if (plan.problem != null || !active(account) || !matches(plan.audience)) {
                 return@withContext null
             }
             val signer = signing.replySigner(account, amber) { active(account) } ?: return@withContext null
@@ -97,11 +105,5 @@ class ThreadReplyDelivery @Inject internal constructor(
     internal fun listen(account: String, listed: List<String>, skipped: SkippedWraps): Flow<InboxUpdate>? {
         val signer = signing.replySigner(account, amber) { active(account) } ?: return null
         return inbox.listen(signer, listed, skipped) { active(account) }
-    }
-
-    internal suspend fun read(account: String, thread: InboxThread): InboxPage? = withContext(Dispatchers.IO) {
-        if (!active(account)) return@withContext null
-        val signer = signing.replySigner(account, amber) { active(account) } ?: return@withContext null
-        inbox.read(signer, thread) { active(account) }?.takeIf { active(account) }
     }
 }

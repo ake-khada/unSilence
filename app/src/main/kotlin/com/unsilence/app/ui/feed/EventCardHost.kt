@@ -133,6 +133,7 @@ data class EventCardPresentation(
     val focused: Boolean = false,
     val newPostAnimated: (() -> Unit)? = null,
     val parent: EventCardParent? = null,
+    val privateReplyCount: Int = 0,
 )
 
 /** Build the shared, screen-independent half once instead of unpacking this VM at every card. */

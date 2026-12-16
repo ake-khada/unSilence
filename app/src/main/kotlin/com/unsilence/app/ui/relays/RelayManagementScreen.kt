@@ -312,9 +312,7 @@ fun RelayManagementScreen(
                 modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
             ) { page ->
                 when (RelayCategory.entries[page]) {
-                    RelayCategory.Inbox -> PrivateInboxRelays(
-                        visible = pagerState.settledPage == page, blocked = blockedRelays,
-                    )
+                    RelayCategory.Inbox -> PrivateInboxRelays(blockedRelays)
                     RelayCategory.Mine -> MyRelaysPage(onOpenPrivateRoom) {
                         item {
                             AddRelayInput(placeholder = "wss://relay.example.com") { url ->

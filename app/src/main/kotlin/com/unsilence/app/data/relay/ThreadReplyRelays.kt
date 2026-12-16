@@ -11,7 +11,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.job
@@ -175,35 +174,11 @@ internal class ThreadReplyRelays @Inject constructor(
         val budget = InboxBudget(if (signer.amber) 16 else 48, skipped = skipped) { send(InboxUpdate.Reply(it)) }
         for (url in listed.inboxTargets(pool.getBlockedUrls())) launch {
             open(signer.pubKey, url, active, listening = true) { connection, allowed ->
-                connection.readWraps(processor, signer, null, budget, url, onLive = { partial ->
+                connection.readWraps(processor, signer, budget, url, onLive = { partial ->
                     send(InboxUpdate.Listening(url, partial))
                 }, active = allowed)
             }
             send(InboxUpdate.Stopped(url))
         }
     }.buffer(0).flowOn(Dispatchers.IO)
-
-    internal suspend fun read(
-        signer: ReplySigner,
-        thread: InboxThread,
-        active: () -> Boolean,
-    ): InboxPage? {
-        val urls = discover(signer.pubKey, active)
-        if (urls.isNullOrEmpty() || !active()) return null
-        val budget = InboxBudget(if (signer.amber) 16 else 48)
-        var completed = 0
-        withTimeoutOrNull(15_000) {
-            for (url in urls) {
-                currentCoroutineContext().ensureActive()
-                if (!active() || budget.exhausted) break
-                val eose = withTimeoutOrNull(7_500) {
-                    open(signer.pubKey, url, active) { connection, allowed ->
-                        connection.readWraps(processor, signer, thread, budget, url, active = allowed)
-                    }
-                }
-                if (eose == true) completed++
-            }
-        }
-        return if (active()) InboxPage(budget.replies(), completed == urls.size) else null
-    }
 }

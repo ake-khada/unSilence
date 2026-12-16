@@ -186,7 +186,9 @@ import com.unsilence.app.ui.theme.Sizing
 import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.Surface1
 import com.unsilence.app.ui.theme.TextSecondary
+import com.unsilence.app.ui.thread.LocalReplyToPrivate
 import com.unsilence.app.ui.thread.PrivateReplyScreen
+import com.unsilence.app.ui.thread.REPLY_UNAVAILABLE
 import com.unsilence.app.ui.thread.LocalPrivateInbox
 import com.unsilence.app.ui.thread.PrivateInbox
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -455,6 +457,10 @@ internal fun AppNavigation(
     CompositionLocalProvider(
         LocalAppSessionKey provides sessionKey,
         LocalPrivateInbox provides privateInbox,
+        LocalReplyToPrivate provides { row ->
+            if (privateInbox.beginReply(row)) navigator.push(AppDestination.Compose(privateParent = true))
+            else showSnackbar(REPLY_UNAVAILABLE)
+        },
         LocalOpenRelayDetail provides { url -> navigator.push(AppDestination.RelayDetail(url)) },
         LocalOpenHighlight provides { id -> navigator.push(AppDestination.Compose(highlightId = id)) },
         LocalZapPreferences provides zapPreferences,
@@ -737,9 +743,7 @@ internal fun AppNavigation(
                         )
                     }
                 }
-                is AppDestination.PrivateReply -> PrivateReplyScreen(destination.parentId, navigator::pop)
                 is AppDestination.Thread -> ThreadScreen(
-                    onPrivateReply = { navigator.push(AppDestination.PrivateReply(it)) },
                     drafts = drafts,
                     onResumeDraft = resumeCard,
                     onArticleClick = { row, focus -> navigator.push(articleDestination(row, focus)) },
@@ -769,7 +773,9 @@ internal fun AppNavigation(
                     actionsViewModel = noteActionsVm,
                 )
 
-                is AppDestination.Compose -> ComposeScreen(
+                is AppDestination.Compose -> if (destination.privateParent) {
+                    PrivateReplyScreen(parentId = null, onDismiss = navigator::pop)
+                } else ComposeScreen(
                     navigationOwnsBack = true,
                     replyToEventId = destination.replyToEventId,
                     quoteEventId = destination.quoteEventId,

@@ -56,6 +56,26 @@ class ThreadReplyEnvelopeTest {
         }
     }
 
+    @Test fun answerToAnIncomingReplyKeepsThePrivateParentInsideBothEncryptedCopies() {
+        val incoming = requireNotNull(openVerifiedThreadReply(reader, packets.recipient.verified(), root))
+        val answer = ReplyAudience(root, incoming.id, incoming.pubkey)
+        val copies = sealThreadReply(reader, answer, "Answer", now + 1)
+        for ((key, wrap) in listOf(author to copies.recipient, reader to copies.sender)) {
+            val event = wrap.verified()
+            assertEquals(listOf(listOf("p", key.pubKey)), event.tags)
+            for (secret in listOf(root, parent.id, incoming.id, "Answer")) assertFalse(toEventJson(wrap).contains(secret))
+            val opened = requireNotNull(openVerifiedThreadReply(key, event, root))
+            assertEquals(reader.pubKey, opened.pubkey)
+            assertEquals(listOf(
+                listOf("e", root, "", "root"),
+                listOf("e", incoming.id, "", "reply", author.pubKey),
+                listOf("p", author.pubKey),
+            ), opened.tags)
+            assertEquals("Answer", opened.content)
+            assertNull(openVerifiedThreadReply(other, event, root))
+        }
+    }
+
     @Test fun independentQuartzReaderOpensTaglessSealAndSameUnsignedKindOneRumor() = runBlocking {
         fun received(wrap: Event) = wrap as GiftWrapEvent
         val ids = mutableListOf<String>()

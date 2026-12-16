@@ -93,6 +93,9 @@ import coil3.compose.AsyncImage
 import com.unsilence.app.data.drafts.Draft
 import com.unsilence.app.data.drafts.DraftContext
 import com.unsilence.app.data.model.ContentParser
+import com.unsilence.app.data.relay.PRIVATE_REPLY_LIMIT
+import com.unsilence.app.ui.thread.PrivateReplyScreen
+import com.unsilence.app.ui.thread.privateReplyModel
 import com.unsilence.app.ui.feed.EmojiPickerSheet
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.LocalAppSessionKey
@@ -145,6 +148,13 @@ internal fun ComposeScreen(
     sharedMedia: SharedMedia? = null,
     highlightId: String? = null,
 ) {
+    // Only the mode can survive process death. Private text never enters the public editor.
+    var locked by rememberSaveable(replyToEventId) { mutableStateOf(false) }
+    if (locked) {
+        PrivateReplyScreen(replyToEventId, onDismiss, onUnlock = { locked = false })
+        return
+    }
+
     val pubkeyHex      = viewModel.pubkeyHex
     val userEntity    by viewModel.userEntity.collectAsStateWithLifecycle()
     val blocks        by viewModel.blocks.collectAsStateWithLifecycle()
@@ -222,6 +232,11 @@ internal fun ComposeScreen(
 
     val savedKey by viewModel.savedDraftKey.collectAsStateWithLifecycle()
     val draftKey = savedKey ?: initialDraft?.key
+    val privacy = if (initialized && replyToEventId != null && replyToRow?.id == replyToEventId &&
+        replyToRow.kind == 1 && pubkeyHex != null && replyToRow.pubkey != pubkeyHex &&
+        draftKey == null && effectiveArticleTarget == null && !isQuote && highlightId == null &&
+        sharedText == null && sharedMedia == null && sendState is SendState.Composing && !saving
+    ) privateReplyModel() else null
     val clearedSavedDraft = initialized && draftKey != null && !pollDraft.enabled && !viewModel.hasAnyContent(blocks)
     val highlight = viewModel.highlight?.takeIf { it.eventId == highlightId }
     val highlighting = highlightId != null || highlight != null
@@ -366,12 +381,35 @@ internal fun ComposeScreen(
                     isFailed -> "Publish status"
                     isConfirming -> "Confirm"
                     highlighting -> "Highlight"
+                    privacy != null -> "Public reply"
                     isReply -> "Replying"
                     isQuote -> "Quoting"
                     pollDraft.enabled -> "New poll"
                     else    -> "New note"
                 },
                 onClose = if (isPublishing) null else ::requestDismiss,
+                onTogglePrivacy = privacy?.let { editor ->
+                    {
+                        val plain = viewModel.blocks.value.singleOrNull() as? ComposeBlock.Text
+                        when {
+                            plain == null ->
+                                showSnackbar("Attachments can’t become private. Choose the lock before adding media.")
+                            pollDraft.enabled || isSensitive ->
+                                showSnackbar("Use plain text without a poll or content warning to reply privately.")
+                            plain.content.length > PRIVATE_REPLY_LIMIT ->
+                                showSnackbar("Shorten the reply before switching to private.")
+                            editor.delivery.audience(requireNotNull(replyToEventId)) == null ->
+                                showSnackbar("Private reply unavailable.")
+                            else -> {
+                                releaseEditorFocus()
+                                editor.text = plain.content
+                                viewModel.finishComposeSession(composeSessionKey)
+                                viewModel.reset()
+                                locked = true
+                            }
+                        }
+                    }
+                },
                 onDelete = if (initialized && draftKey != null && sendState is SendState.Composing) {
                     { deletion = DraftDeletion.CONFIRM }
                 } else null,
