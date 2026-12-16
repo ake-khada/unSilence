@@ -38,6 +38,15 @@ internal class ReplyTimeline<T>(
         return if (slot < 0) index + slot + 1 else index - slot - if (end) 1 else 0
     }
 
+    /** Use the anonymous list slot only. Never save a private event id or its contents. */
+    fun scrollKeys(publicKey: (T) -> String): List<String> = object : AbstractList<String>() {
+        override val size get() = publicRows.size + locked.size
+        override fun get(index: Int): String {
+            val slot = positions.binarySearch(index)
+            return if (slot >= 0) "slot:${locked[slot].slot}" else publicKey(publicRows[index + slot + 1])
+        }
+    }
+
     fun publicAt(index: Int): T? {
         val slot = positions.binarySearch(index)
         return if (slot >= 0) null else publicRows.getOrNull(index + slot + 1)
@@ -49,7 +58,7 @@ internal fun <T> LazyListScope.withPrivateReplies(
     sensitiveMode: SensitiveContentMode,
     scoreMode: FeedWotDisplayMode,
     onNoteClick: (String) -> Unit,
-    showActions: Boolean = true,
+    notification: Boolean = false,
     publicItems: LazyListScope.(List<T>) -> Unit,
 ) {
     if (timeline.locked.isEmpty()) return publicItems(timeline.publicRows)
@@ -58,7 +67,7 @@ internal fun <T> LazyListScope.withPrivateReplies(
         val end = timeline.positions[index] - index
         if (end > start) publicItems(timeline.publicRows.subList(start, end))
         item(key = reply.slot, contentType = "private-reply") {
-            PrivateTimelineCard(reply, sensitiveMode, scoreMode, onNoteClick, showActions)
+            PrivateTimelineCard(reply, sensitiveMode, scoreMode, onNoteClick, notification)
         }
         start = end
     }
@@ -71,7 +80,7 @@ private fun PrivateTimelineCard(
     sensitiveMode: SensitiveContentMode,
     scoreMode: FeedWotDisplayMode,
     onNoteClick: (String) -> Unit,
-    showActions: Boolean,
+    notification: Boolean,
 ) {
     val inbox = LocalPrivateInbox.current ?: return
     val page = inbox.page ?: return
@@ -85,7 +94,7 @@ private fun PrivateTimelineCard(
             SensitiveContentVisibility.REVEALABLE -> TextButton(onClick = { viewed = true }) {
                 Text("Sensitive content · Show text", color = BrandDeep)
             }
-            SensitiveContentVisibility.VISIBLE -> PrivateNoteCard(row, page.scores[row.pubkey], scoreMode, inbox::profile, showActions) {
+            SensitiveContentVisibility.VISIBLE -> PrivateNoteCard(row, page.scores[row.pubkey], scoreMode, inbox::profile, notification) {
                 val root = inbox.knownRoot(row)
                 if (root == null) notice("The public thread isn’t available on this device yet.")
                 else onNoteClick(root)

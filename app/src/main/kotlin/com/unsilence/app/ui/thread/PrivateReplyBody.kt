@@ -1,7 +1,9 @@
 package com.unsilence.app.ui.thread
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -10,6 +12,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
@@ -18,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import coil3.compose.rememberAsyncImagePainter
 import com.unsilence.app.data.memory.FeedRow
 import com.unsilence.app.data.memory.WotLookup
 import com.unsilence.app.data.memory.SensitiveContentMode
@@ -25,7 +30,10 @@ import com.unsilence.app.data.memory.UserEntity
 import com.unsilence.app.data.network.transport.RoomMedia
 import com.unsilence.app.data.relay.FeedWotDisplayMode
 import com.unsilence.app.data.relay.WotScoreFilter
+import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.common.avatarVisibility
+import com.unsilence.app.ui.common.rememberAvatarAnimationTransform
+import com.unsilence.app.ui.common.rememberAvatarImageRequest
 import com.unsilence.app.ui.common.LocalNip05VerificationController
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.NoOpNip05VerificationController
@@ -146,12 +154,18 @@ internal fun PrivateNoteCard(
     score: WotLookup?,
     scoreMode: FeedWotDisplayMode,
     profile: (String) -> CardDataFlow<UserEntity?>?,
-    showActions: Boolean = true,
+    notification: Boolean = false,
     onOpen: (() -> Unit)? = null,
 ) {
     val inbox = LocalPrivateInbox.current
     val sender = remember(row.pubkey) { profile(row.pubkey) }?.collectCardDataAsState()?.value
     val link = if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = "Open public thread", onClick = onOpen)
+    if (notification) {
+        Column(link.fillMaxWidth()) {
+            PrivateReplyNotification(row, sender, score, scoreMode) { inbox?.requestVisibleProfile(it) }
+        }
+        return
+    }
     Column(link.fillMaxWidth()) {
         CompositionLocalProvider(LocalNip05VerificationController provides NoOpNip05VerificationController) {
             DraftAuthorHeader(
@@ -163,8 +177,7 @@ internal fun PrivateNoteCard(
                 nameFirst = true,
             ) {
                 WotFeedMetaTimestamp(score, scoreMode, row.createdAt, timestampFontSize = AppType.footnote) {
-                    Icon(Icons.Outlined.Lock, "Private reply", tint = TextSecondary, modifier = Modifier.size(14.dp))
-                    Text(" · ", color = Text3, style = AppTextStyles.metadata, maxLines = 1)
+                    PrivateReplyLock()
                 }
             }
         }
@@ -172,7 +185,62 @@ internal fun PrivateNoteCard(
             modifier = Modifier.fillMaxWidth().padding(horizontal = AppType.card.side)
                 .padding(bottom = AppType.card.gap))
     }
-    if (showActions) DisabledReplyActions()
+    DisabledReplyActions()
+}
+
+@Composable
+private fun PrivateReplyLock() {
+    Icon(Icons.Outlined.Lock, "Private reply", tint = TextSecondary, modifier = Modifier.size(14.dp))
+    Text(" · ", color = Text3, style = AppTextStyles.metadata, maxLines = 1)
+}
+
+/** Both copies share one gated profile request, image load and animation for this row. */
+@Composable
+internal fun PrivateReplyNotification(
+    row: FeedRow,
+    sender: UserEntity?,
+    score: WotLookup?,
+    scoreMode: FeedWotDisplayMode,
+    requestMissing: suspend (String) -> Unit,
+) {
+    val name = notificationActorLabel(sender?.displayName, sender?.name, row.pubkey)
+    var headerVisible by remember { mutableStateOf(false) }
+    var cardVisible by remember { mutableStateOf(false) }
+    val active = (headerVisible || cardVisible) &&
+        LocalLifecycleOwner.current.lifecycle.currentStateAsState().value == Lifecycle.State.RESUMED
+    val url = if (active) visibleAvatarUrl(row.pubkey, sender?.picture, requestMissing) else null
+    val photo = if (url == null) null else rememberAsyncImagePainter(
+        model = rememberAvatarImageRequest(url, NotificationAvatarSize, row.pubkey),
+        contentScale = ContentScale.Crop,
+        transform = rememberAvatarAnimationTransform(active),
+    )
+    val avatar: @Composable (Modifier) -> Unit = { modifier ->
+        Box(modifier) {
+            if (active) {
+                IdentIcon(row.pubkey, Modifier.fillMaxSize())
+                if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
+    }
+    NotificationActivityHeader(
+        meta = notifMeta("reply").copy(actionText = "replied privately"),
+        name = name,
+        actors = {
+            avatar(Modifier.notificationAvatar().avatarVisibility({ headerVisible = it }, waitForBounds = true))
+        },
+        timestamp = { WotFeedMetaTimestamp(score, scoreMode, row.createdAt) { PrivateReplyLock() } },
+    )
+    EmbeddedCardFrame(
+        modifier = Modifier.padding(bottom = Spacing.medium),
+        name = name,
+        avatar = {
+            avatar(it.clip(CircleShape).avatarVisibility({ visible -> cardVisible = visible }, waitForBounds = true))
+        },
+    ) {
+        Spacer(Modifier.height(4.dp))
+        Text(row.content, color = TextPrimary, style = AppTextStyles.bodyLarge,
+            modifier = Modifier.padding(bottom = AppType.card.gap))
+    }
 }
 
 /** Lazy precomposition and a long branch can place many unseen senders in the composition. */
@@ -187,14 +255,18 @@ internal fun PrivateReplyAvatar(
     val onChanged = remember { { value: Boolean -> visible = value } }
     Box(modifier.avatarVisibility(onChanged, waitForBounds = true)) {
         if (!visible || LocalLifecycleOwner.current.lifecycle.currentStateAsState().value != Lifecycle.State.RESUMED) return@Box
-        if (picture.isNullOrBlank() && requestMissing != null) {
-            LaunchedEffect(pubkey) { requestMissing(pubkey) }
-        }
-        // Keep the existing HTTPS address checks before passing a profile URL to the normal loader.
-        val url = remember(picture) {
-            picture?.let { RoomMedia.parse(it, "image/*") }?.takeUnless { it.video }?.url?.toString()
-        }
-        AvatarImage(pubkey, url, Modifier.fillMaxSize())
+        AvatarImage(pubkey, visibleAvatarUrl(pubkey, picture, requestMissing), Modifier.fillMaxSize())
+    }
+}
+
+/** Only for visible, resumed private senders. Use the same HTTPS checks before any image request. */
+@Composable
+private fun visibleAvatarUrl(pubkey: String, picture: String?, requestMissing: (suspend (String) -> Unit)?): String? {
+    if (picture.isNullOrBlank() && requestMissing != null) {
+        LaunchedEffect(pubkey) { requestMissing(pubkey) }
+    }
+    return remember(picture) {
+        picture?.let { RoomMedia.parse(it, "image/*") }?.takeUnless { it.video }?.url?.toString()
     }
 }
 

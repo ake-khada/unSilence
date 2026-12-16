@@ -247,6 +247,44 @@ internal fun ThreadParentCard(
     EmbeddedEventCard(event, model, author, host, videoOwnerId, modifier)
 }
 
+/** Presentation only. Private previews supply plain text and never enter the public event pipeline. */
+@Composable
+internal fun EmbeddedCardFrame(
+    modifier: Modifier,
+    name: String,
+    avatar: @Composable (Modifier) -> Unit,
+    link: Modifier = Modifier,
+    authorLink: Modifier = Modifier,
+    metadata: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .border(1.dp, TextPrimary.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .then(link)
+            .padding(12.dp),
+    ) {
+        Row(modifier = authorLink, verticalAlignment = Alignment.CenterVertically) {
+            avatar(Modifier.size(24.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = name,
+                color = TextPrimary.copy(alpha = 0.7f),
+                fontWeight = FontWeight.SemiBold,
+                style = AppTextStyles.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            metadata()
+        }
+        content()
+    }
+}
+
 /**
  * Shared action-bar-free preview for embedded parents and notification targets.
  * The caller supplies the resolved model; late arrivals are not remembered as null.
@@ -272,43 +310,23 @@ internal fun EmbeddedEventCard(
         surface.onWotSubjectsVisible(listOf(displayPubkey))
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .border(
-                width = 1.dp,
-                color = TextPrimary.copy(alpha = 0.08f),
-                shape = RoundedCornerShape(12.dp),
-            )
-            .clip(RoundedCornerShape(12.dp))
-            .clickable { actions.onNoteClick(model?.navigateId ?: event.id) }
-            .padding(12.dp),
-    ) {
-        // Compact header: avatar + name + timestamp
-        Row(
-            modifier = Modifier.clickable { actions.onAuthorClick(displayPubkey) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    EmbeddedCardFrame(
+        modifier = modifier,
+        link = Modifier.clickable { actions.onNoteClick(model?.navigateId ?: event.id) },
+        authorLink = Modifier.clickable { actions.onAuthorClick(displayPubkey) },
+        name = effectiveAuthor?.displayName?.takeIf { it.isNotBlank() }
+            ?: effectiveAuthor?.name?.takeIf { it.isNotBlank() && !looksLikeHexPubkey(it) }
+            ?: "${displayPubkey.take(6)}…${displayPubkey.takeLast(4)}",
+        avatar = { avatarModifier ->
             AvatarImage(
                 pubkey = displayPubkey,
                 picture = effectiveAuthor?.picture,
-                modifier = Modifier.size(24.dp),
+                modifier = avatarModifier,
                 sizeDp = 24.dp,
                 lookupProfile = lookupProfile,
             )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = effectiveAuthor?.displayName?.takeIf { it.isNotBlank() }
-                    ?: effectiveAuthor?.name?.takeIf { it.isNotBlank() && !looksLikeHexPubkey(it) }
-                    ?: "${displayPubkey.take(6)}…${displayPubkey.takeLast(4)}",
-                color = TextPrimary.copy(alpha = 0.7f),
-                fontWeight = FontWeight.SemiBold,
-                style = AppTextStyles.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+        },
+        metadata = {
             val lookup = rememberCardWot(displayPubkey, surface.wotLookup)
             Spacer(Modifier.width(6.dp))
             WotFeedMetaTimestamp(
@@ -317,8 +335,8 @@ internal fun EmbeddedEventCard(
                 createdAt = displayCreatedAt.takeIf { surface.showTimestamps },
                 timestampColor = AppColors.mutedLabel,
             )
-        }
-
+        },
+    ) {
         if (model != null) {
             Spacer(Modifier.height(4.dp))
             // NIP-36: gate on the parent's own content-warning.

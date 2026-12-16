@@ -91,6 +91,7 @@ class PrivateInboxDeviceTest {
             ui.onNodeWithText("Private inbox").performClick()
             ui.onNodeWithText("Your signed list is public", substring = true).assertIsDisplayed()
             ui.onNodeWithText("Refresh").assertHasClickAction()
+            ui.waitUntil(5_000) { inbox.problem == "Waiting for your relays." }
             ui.onNodeWithText("Waiting for your relays.").assertIsDisplayed()
             val address = "wss://inbox.invalid"
             ui.runOnIdle {
@@ -111,6 +112,7 @@ class PrivateInboxDeviceTest {
             ui.onNodeWithText("Amber decrypts", substring = true).assertExists()
             ui.onNodeWithText("Enable").performClick()
             ui.waitUntil(5_000) { inbox.enabled }
+            ui.waitUntil(5_000) { inbox.problem == "Waiting for your relays." }
             ui.onNodeWithText("Waiting for your relays.").assertIsDisplayed()
             ui.onNodeWithText("Close").performClick()
             toggle.assert(hasStateDescription("Live replies on")).assertHasClickAction()
@@ -161,6 +163,13 @@ class PrivateInboxDeviceTest {
             ui.runOnIdle { screen = "notifications" }
             ui.waitUntil(5_000) { !inbox.unread }
             ui.onNodeWithText(incoming.content).assertIsDisplayed()
+            val action = ui.onNodeWithText("replied privately", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val names = ui.onAllNodesWithText("${author.take(6)}…${author.takeLast(4)}", useUnmergedTree = true)
+                .assertCountEquals(2).fetchSemanticsNodes().map { it.boundsInRoot }
+            assertTrue(names.first().bottom < action.top && action.bottom < names.last().top)
+            assertTrue(names.last().bottom < ui.onNodeWithText(incoming.content, useUnmergedTree = true)
+                .fetchSemanticsNode().boundsInRoot.top)
             ui.onNodeWithText(own.content).assertDoesNotExist()
             ui.onNodeWithContentDescription("Private reply").assertIsDisplayed()
             ui.onNodeWithContentDescription("Actions unavailable for private replies").assertDoesNotExist()
@@ -169,9 +178,12 @@ class PrivateInboxDeviceTest {
                 assertNull(store.getNostrEvent(incoming.id))
                 assertNull(store.getNostrEvent(own.id))
             }
+            ui.onNodeWithText("replied privately").performClick()
+            ui.runOnIdle { assertEquals(parent, opened); opened = null; screen = "notifications" }
             ui.onNodeWithText(incoming.content).performClick()
             ui.runOnIdle { assertEquals(parent, opened) }
             ui.onNodeWithText("Public fixture").assertExists()
+            ui.onNodeWithText("replied privately").assertDoesNotExist()
             ui.onNodeWithText(incoming.content).assertExists().assertHasNoClickAction()
             ui.onAllNodesWithContentDescription("Actions unavailable for private replies")
                 .assertCountEquals(2).onFirst().assertIsNotEnabled().assertHasNoClickAction()
@@ -179,6 +191,7 @@ class PrivateInboxDeviceTest {
             ui.runOnIdle { screen = "sender" }
             ui.onNodeWithText("Replies").performClick()
             ui.onNodeWithText(incoming.content).performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("replied privately").assertDoesNotExist()
             ui.onNodeWithContentDescription("Actions unavailable for private replies").assertIsNotEnabled().assertHasNoClickAction()
             ui.onNodeWithText(own.content).assertDoesNotExist()
             ui.runOnIdle { screen = "profile" }
@@ -192,8 +205,32 @@ class PrivateInboxDeviceTest {
                 assertNull(inbox.page)
                 assertFalse(protected())
                 assertFalse(inbox.unread)
+            }
+
+            // A covered card must not reveal a sender. An unknown root must not open the rumor.
+            val covered = ThreadRumor(id(), author, now, 1, listOf(listOf("e", id()), listOf("p", owner),
+                listOf("content-warning", "sensitive")), "Covered fixture")
+            ui.runOnIdle {
+                screen = "notifications"
+                opened = null
+                inbox.resume()
+                inbox.receive(InboxUpdate.Reply(covered))
+            }
+            ui.waitUntil(5_000) { inbox.page?.notifications?.size == 1 }
+            ui.onNodeWithText("replied privately").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Private reply").assertDoesNotExist()
+            ui.onNodeWithText(covered.content).assertDoesNotExist()
+            ui.onNodeWithText("Sensitive content · Show text").performClick()
+            ui.onNodeWithText("replied privately").performClick()
+            ui.onNodeWithText(covered.content).assertIsDisplayed().performClick()
+            ui.runOnIdle {
+                assertTrue(protected())
+                assertNull(opened)
+                assertNull(store.getNostrEvent(covered.id))
+                inbox.pause()
                 inbox.setListening(false)
             }
+            ui.onNodeWithText("replied privately").assertDoesNotExist()
             ui.waitUntil(5_000) { inbox.ready && !inbox.enabled }
         } finally {
             ui.activityRule.scenario.close()

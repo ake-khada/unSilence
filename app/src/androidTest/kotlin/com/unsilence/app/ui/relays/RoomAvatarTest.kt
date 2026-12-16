@@ -20,6 +20,9 @@ import coil3.annotation.ExperimentalCoilApi
 import coil3.network.NetworkFetcher
 import coil3.network.okhttp.asNetworkClient
 import com.unsilence.app.data.media.DirectBufferAnimatedImageDecoderFactory
+import com.unsilence.app.data.memory.UserEntity
+import com.unsilence.app.data.relay.FeedWotDisplayMode
+import com.unsilence.app.data.relay.ThreadRumor
 import com.unsilence.app.data.network.transport.RoomMedia
 import com.unsilence.app.data.network.transport.TransportClients
 import com.unsilence.app.data.network.transport.roomMediaCalls
@@ -28,6 +31,8 @@ import com.unsilence.app.ui.common.LocalShowSnackbar
 import com.unsilence.app.ui.common.IdentIcon
 import com.unsilence.app.ui.theme.UnsilenceTheme
 import com.unsilence.app.ui.thread.PrivateReplyAvatar
+import com.unsilence.app.ui.thread.PrivateReplyNotification
+import com.unsilence.app.ui.thread.forModeration
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -73,6 +78,8 @@ class RoomAvatarTest {
             add(NetworkFetcher.Factory(networkClient = { public.asNetworkClient() }))
             add(DirectBufferAnimatedImageDecoderFactory())
         }.build()
+        // Each cold-load test must start without the preceding test's synthetic profile photo.
+        loader.diskCache?.remove(profilePhoto)
         SingletonImageLoader.setUnsafe(loader)
         try {
             test(loader)
@@ -156,6 +163,51 @@ class RoomAvatarTest {
         }
         ui.waitUntil(5_000) { requests.isNotEmpty() && center("sender").blue > 0.95f }
         ui.onNodeWithTag("other").assertIsNotDisplayed()
+        assertEquals(listOf(profilePhoto), requests.toList())
+        assertEquals(listOf(author), profiles.toList())
+    }
+
+    @Test fun privateNotificationSharesOneVisiblePhotoAcrossBothAvatars() = withLoader {
+        val list = LazyListState()
+        val profiles = CopyOnWriteArrayList<String>()
+        val note = ThreadRumor("private", author, 50L, 1, listOf(listOf("e", "root")), "A reply").forModeration()
+        var sender by mutableStateOf<UserEntity?>(null)
+        ui.setContent {
+            UnsilenceTheme {
+                AvatarLazyColumn(state = list, modifier = Modifier.size(320.dp, 180.dp)) {
+                    item {
+                        Column {
+                            Spacer(Modifier.height(220.dp))
+                            Column(Modifier.testTag("pair")) {
+                                PrivateReplyNotification(note, sender, null, FeedWotDisplayMode.OFF) { profiles.add(it) }
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(180.dp)) }
+                }
+            }
+        }
+        val pair = ui.onNodeWithTag("pair").assertIsNotDisplayed()
+        ui.runOnIdle {
+            assertTrue(profiles.isEmpty() && requests.isEmpty())
+            runBlocking { list.scrollToItem(0, with(ui.density) { 220.dp.roundToPx() }) }
+        }
+        ui.waitUntil(5_000) { profiles.isNotEmpty() }
+        ui.runOnIdle {
+            assertEquals(listOf(author), profiles.toList())
+            assertTrue(requests.isEmpty())
+            sender = UserEntity(author, displayName = "Mira", picture = profilePhoto)
+        }
+        val names = ui.onAllNodesWithText("Mira").assertCountEquals(2).fetchSemanticsNodes()
+        val origin = pair.fetchSemanticsNode().boundsInRoot.topLeft
+        ui.waitUntil(5_000) {
+            val pixels = pair.captureToImage().toPixelMap()
+            names.all {
+                val point = it.boundsInRoot.centerLeft - origin
+                val sample = pixels[point.x.toInt() - with(ui.density) { 20.dp.roundToPx() }, point.y.toInt()]
+                sample.blue > 0.95f && sample.red < 0.05f && sample.green < 0.05f
+            }
+        }
         assertEquals(listOf(profilePhoto), requests.toList())
         assertEquals(listOf(author), profiles.toList())
     }

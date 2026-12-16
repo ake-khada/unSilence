@@ -16,7 +16,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import com.unsilence.app.ui.common.AvatarLazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.unsilence.app.data.memory.NotificationRow
+import com.unsilence.app.ui.shared.FeedScrollAnchor
+import com.unsilence.app.ui.shared.feedAnchorNeighbors
+import com.unsilence.app.ui.shared.pendingFeedRestoreIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,6 +66,49 @@ import com.unsilence.app.ui.theme.Spacing
 import com.unsilence.app.ui.theme.TextSecondary
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+internal class NotificationPosition(val list: LazyListState = LazyListState(), val restoredSpan: Int = 0)
+
+/** Back keeps the feed-style anchor. An explicit bell tap starts a fresh position once. */
+@Composable
+internal fun rememberNotificationPosition(
+    timeline: ReplyTimeline<NotificationRow>,
+    filter: NotifFilter,
+    scrollToTopTrigger: Int,
+    loading: Boolean,
+): NotificationPosition? {
+    // The inbox can be ready before public rows. Measuring only the private slots
+    // would clamp the saved index and make one of those slots the new anchor.
+    if (loading) return null
+    val current by rememberUpdatedState(timeline)
+    val saver = remember(filter, scrollToTopTrigger) {
+        listSaver<NotificationPosition, Any>(
+            save = { position ->
+                val list = position.list
+                val index = list.firstVisibleItemIndex
+                val keys = current.scrollKeys { it.key }
+                val anchor = FeedScrollAnchor(
+                    index, list.firstVisibleItemScrollOffset, keys.getOrNull(index).orEmpty(),
+                    feedAnchorNeighbors(keys.size, index, keys::get),
+                )
+                val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                val span = if (last == null) position.restoredSpan else last - index + 1
+                listOf(filter.name, scrollToTopTrigger, span) + anchor.save()
+            },
+            restore = { saved ->
+                // Inputs reset a live tab. A saved tab must also check them on restore.
+                if (saved[0] != filter.name || saved[1] != scrollToTopTrigger) return@listSaver null
+                val anchor = FeedScrollAnchor.restore(saved.drop(3))
+                val index = pendingFeedRestoreIndex(
+                    current.scrollKeys { it.key }, anchor.eventId, anchor.index,
+                    restorationReady = true, neighbors = anchor.neighbors,
+                ) ?: 0
+                NotificationPosition(LazyListState(index, anchor.offset), saved[2] as Int)
+            },
+        )
+    }
+    return rememberSaveable(filter, scrollToTopTrigger, saver = saver) { NotificationPosition() }
+}
+
 /**
  * Activity headers plus the shared action-bar-free embedded content card.
  * Only the viewport's targets are resolved; no engagement hydration or autoplay.
@@ -72,6 +122,7 @@ fun NotificationsScreen(
     actionsViewModel: NoteActionsViewModel,
     staticTopPadding: Dp = 0.dp,
     staticBottomPadding: Dp = 0.dp,
+    scrollToTopTrigger: Int = 0,
     viewModel: NotificationsViewModel = hiltViewModel(
         key = "notif-${LocalAppSessionKey.current}",
     ),
@@ -82,6 +133,13 @@ fun NotificationsScreen(
     val filter by viewModel.filter.collectAsStateWithLifecycle()
     val timeline = remember(state.items, page, filter) {
         ReplyTimeline(state.items, page?.incoming(filter == NotifFilter.Following).orEmpty()) { it.mostRecentAt }
+    }
+    val position = rememberNotificationPosition(timeline, filter, scrollToTopTrigger, state.loading)
+    if (position == null) {
+        Box(Modifier.fillMaxSize().background(Background), contentAlignment = Alignment.Center) {
+            if (timeline.empty) CircularProgressIndicator(color = Brand)
+        }
+        return
     }
     if (timeline.locked.isNotEmpty()) SecureWindow()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -102,12 +160,22 @@ fun NotificationsScreen(
     val feedWotDisplayMode by viewModel.feedWotDisplayMode.collectAsStateWithLifecycle()
     val sensitiveMode by viewModel.sensitiveMode.collectAsStateWithLifecycle()
     val previews by viewModel.previews.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
-    var targets by remember { mutableStateOf<List<String>>(emptyList()) }
-    var loadingTargets by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val listState = position.list
+    // A tall card's offset may exceed its placeholder height. Project the saved viewport
+    // from local data before the first measure. Only measured targets can start lookups.
+    val initialTargets = remember(position) {
+        val first = listState.firstVisibleItemIndex
+        if (position.restoredSpan == 0) emptyList() else notificationPreviewTargets(
+            state.items, timeline.publicIndex(first),
+            timeline.publicIndex(first + position.restoredSpan - 1, end = true),
+        )
+    }
+    var targets by remember(position) { mutableStateOf<List<String>?>(null) }
+    val projecting = targets == null && initialTargets.any { it !in previews }
+    var loadingTargets by remember(position) { mutableStateOf<Set<String>>(emptySet()) }
     val cardWidthPx = LocalWindowInfo.current.containerSize.width
-    val warmIds = remember(previews, sensitiveMode) {
-        previews.mapNotNull { (id, preview) ->
+    val warmIds = remember(previews, sensitiveMode, targets != null) {
+        if (targets == null) emptyList() else previews.mapNotNull { (id, preview) ->
             id.takeIf {
                 preview is NotificationPreview.Ready &&
                     (sensitiveMode != SensitiveContentMode.HIDE || !preview.event.hasContentWarning)
@@ -131,21 +199,25 @@ fun NotificationsScreen(
     }
 
     LaunchedEffect(timeline, listState) {
+        if (targets == null && initialTargets.isNotEmpty()) viewModel.setPreviewTargets(initialTargets)
         snapshotFlow {
             val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty() && !timeline.empty) return@snapshotFlow null
             notificationPreviewTargets(
                 state.items,
                 timeline.publicIndex(visible.firstOrNull()?.index ?: -1),
                 timeline.publicIndex(visible.lastOrNull()?.index ?: -1, end = true),
             )
         }.distinctUntilChanged().collect { ids ->
+            if (ids == null) return@collect
             targets = ids
             viewModel.setPreviewTargets(ids)
         }
     }
     LaunchedEffect(targets) {
-        loadingTargets = targets.toSet()
-        viewModel.loadPreviewTargets(targets, actionsViewModel::lookupEvent) { id ->
+        val ids = targets ?: return@LaunchedEffect
+        loadingTargets = ids.toSet()
+        viewModel.loadPreviewTargets(ids, actionsViewModel::lookupEvent) { id ->
             loadingTargets = loadingTargets - id
         }
     }
@@ -189,13 +261,7 @@ fun NotificationsScreen(
             .background(Background),
     ) {
         when {
-            state.loading && timeline.empty -> {
-                CircularProgressIndicator(
-                    color    = Brand,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            }
-
+            projecting -> Unit
             timeline.empty -> {
                 EmptyState(
                     icon    = Icons.Outlined.Notifications,
@@ -210,7 +276,7 @@ fun NotificationsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(top = staticTopPadding, bottom = staticBottomPadding),
                 ) {
-                    withPrivateReplies(timeline, sensitiveMode, feedWotDisplayMode, onNoteClick, showActions = false) { rows ->
+                    withPrivateReplies(timeline, sensitiveMode, feedWotDisplayMode, onNoteClick, notification = true) { rows ->
                         items(rows, key = { it.key }) { row ->
                             Column {
                                 NotificationEventRow(

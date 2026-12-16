@@ -203,14 +203,15 @@ private val TABS = listOf(
     NavTab(Icons.Outlined.Person,        "Profile"),
 )
 
-internal enum class TabReselectAction { NONE, FEED_TOP, PROFILE_TOP }
+internal enum class TabTapAction { NONE, FEED_TOP, NOTIFICATIONS_TOP, PROFILE_TOP }
 
-internal fun tabReselectAction(tappedTab: Int, selectedTab: Int): TabReselectAction {
-    if (tappedTab != selectedTab) return TabReselectAction.NONE
+internal fun tabTapAction(tappedTab: Int, selectedTab: Int): TabTapAction {
+    if (tappedTab == 2) return TabTapAction.NOTIFICATIONS_TOP
+    if (tappedTab != selectedTab) return TabTapAction.NONE
     return when (tappedTab) {
-        0 -> TabReselectAction.FEED_TOP
-        3 -> TabReselectAction.PROFILE_TOP
-        else -> TabReselectAction.NONE
+        0 -> TabTapAction.FEED_TOP
+        3 -> TabTapAction.PROFILE_TOP
+        else -> TabTapAction.NONE
     }
 }
 
@@ -311,6 +312,7 @@ internal fun AppNavigation(
     var showFilter           by rememberSaveable { mutableStateOf(false) }
     val navigator = rememberAppNavigator(sessionKey)
     var scrollToTopTrigger   by rememberSaveable { mutableIntStateOf(0) }
+    var notificationsScrollToTopTrigger by rememberSaveable { mutableIntStateOf(0) }
     var profileScrollToTopTrigger by rememberSaveable { mutableIntStateOf(0) }
     val pullRefreshFraction = remember { mutableFloatStateOf(0f) }
     val updatePullRefreshFraction: (Float) -> Unit = remember(pullRefreshFraction) {
@@ -526,6 +528,7 @@ internal fun AppNavigation(
                                     actionsViewModel = noteActionsVm,
                                     staticTopPadding = staticTopPadding,
                                     staticBottomPadding = staticBottomPadding,
+                                    scrollToTopTrigger = notificationsScrollToTopTrigger,
                                     viewModel        = requireNotNull(notifViewModel),
                                 )
                                 3    -> ProfileScreen(
@@ -650,13 +653,14 @@ internal fun AppNavigation(
                                             selected = isSelected,
                                             role = Role.Tab,
                                             onClick = {
-                                                when (tabReselectAction(index, selectedTab)) {
-                                                    TabReselectAction.FEED_TOP -> {
+                                                when (tabTapAction(index, selectedTab)) {
+                                                    TabTapAction.FEED_TOP -> {
                                                         scrollToTopTrigger++
                                                         feedViewModel.showNewest()
                                                     }
-                                                    TabReselectAction.PROFILE_TOP -> profileScrollToTopTrigger++
-                                                    TabReselectAction.NONE -> Unit
+                                                    TabTapAction.NOTIFICATIONS_TOP -> notificationsScrollToTopTrigger++
+                                                    TabTapAction.PROFILE_TOP -> profileScrollToTopTrigger++
+                                                    TabTapAction.NONE -> Unit
                                                 }
                                                 selectedTab = index
                                             },

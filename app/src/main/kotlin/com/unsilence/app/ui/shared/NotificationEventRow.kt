@@ -1,7 +1,6 @@
 package com.unsilence.app.ui.shared
 
 import com.unsilence.app.ui.theme.TextPrimary
-import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.AppTextStyles
 import androidx.compose.foundation.background
@@ -15,13 +14,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.ElectricBolt
 import androidx.compose.material.icons.filled.Favorite
@@ -65,8 +65,8 @@ import com.unsilence.app.ui.theme.Zap
  * mentions, likes, boosts, zaps — so the grouped and single layouts read as one
  * system (see notifications_grouped_hybrid_layout.html).
  *
- *   • Single  → 32dp avatar + corner type badge · "Name action · time"
- *   • Grouped → type icon → overlapping actor strip → time · "N verb · sats"
+ *   • Single  → type icon → avatar + name → time, then the action
+ *   • Grouped → type icon → overlapping actor strip → time, then counts and action
  * The screen supplies the shared content card below this activity header. Raw
  * notification snippets are never used as a second, unmoderated content renderer.
  */
@@ -150,61 +150,61 @@ private fun SingleNotificationRow(
     onNoteClick: (String) -> Unit,
     onProfileClick: (String) -> Unit,
 ) {
-    // Actor and action remain distinct from the content card's own author.
-    val (badgeIcon, badgeTint, action) = when (row.notifType) {
-        "reply" -> Triple(Icons.AutoMirrored.Filled.Chat, Brand, "replied")
-        "poll_vote" -> Triple(Icons.Filled.HowToVote, Brand, "voted on your poll")
-        else -> Triple(Icons.Filled.AlternateEmail, TextSecondary, "mentioned you")
-    }
-    val actorLabel = row.actorDisplayName?.takeIf { it.isNotBlank() }
-        ?: row.actorName?.takeIf { it.isNotBlank() }
-        ?: "${row.actorPubkey.take(6)}…${row.actorPubkey.takeLast(4)}"
+    NotificationActivityHeader(
+        meta = notifMeta(row.notifType),
+        modifier = Modifier.clickable(enabled = row.targetNoteId != null) {
+            row.targetNoteId?.let { onNoteClick(it) }
+        },
+        name = notificationActorLabel(row.actorDisplayName, row.actorName, row.actorPubkey),
+        actors = {
+            NotificationAvatar(row.actorPubkey, row.actorPicture, Modifier.clickable { onProfileClick(row.actorPubkey) })
+        },
+        timestamp = {
+            NotificationTimestamp(row.createdAt, lookup = wotLookups[row.actorPubkey], mode = feedWotDisplayMode)
+        },
+    )
+}
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = row.targetNoteId != null) {
-                row.targetNoteId?.let { onNoteClick(it) }
-            }
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        // Avatar with a corner type badge — taps it open the actor's profile
-        // (the rest of the row opens the note).
-        Box(modifier = Modifier.size(Sizing.avatar).clickable { onProfileClick(row.actorPubkey) }) {
-            Box(modifier = Modifier.fillMaxSize().clip(CircleShape)) {
-                IdentIcon(pubkey = row.actorPubkey, modifier = Modifier.fillMaxSize())
-                if (!row.actorPicture.isNullOrBlank()) {
-                    AvatarAsyncImage(
-                        model = rememberAvatarImageRequest(row.actorPicture, Sizing.avatar, row.actorPubkey),
-                        contentDescription = null,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(badgeTint)
-                    .border(2.dp, Background, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(badgeIcon, contentDescription = null, tint = OnAccent, modifier = Modifier.size(9.dp))
+internal fun notificationActorLabel(displayName: String?, name: String?, pubkey: String) =
+    displayName?.takeIf { it.isNotBlank() } ?: name?.takeIf { it.isNotBlank() }
+        ?: "${pubkey.take(6)}…${pubkey.takeLast(4)}"
+
+/** Visual slots only. A private notification supplies its own protected avatar and navigation. */
+@Composable
+internal fun NotificationActivityHeader(
+    meta: NotifMeta,
+    modifier: Modifier = Modifier,
+    name: String? = null,
+    actors: @Composable () -> Unit,
+    timestamp: @Composable () -> Unit,
+    summary: @Composable () -> Unit = {
+        NotificationPrimaryText(meta.actionText, color = TextSecondary, maxLines = 2)
+    },
+) {
+    Column(modifier.fillMaxWidth().padding(horizontal = Spacing.medium, vertical = Spacing.small)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = Sizing.avatar),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(meta.icon, contentDescription = null, tint = meta.tint, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(Spacing.small))
+            actors()
+            if (name == null) {
+                Spacer(Modifier.weight(1f))
+                timestamp()
+            } else {
+                Spacer(Modifier.width(Spacing.small))
+                NameAndDetails(
+                    modifier = Modifier.weight(1f),
+                    gap = Spacing.small,
+                    detailsAtEnd = true,
+                    name = { NotificationPrimaryText(name, fontWeight = FontWeight.SemiBold) },
+                    details = timestamp,
+                )
             }
         }
-
-        Spacer(Modifier.width(Spacing.small))
-
-        NameAndDetails(
-            modifier = Modifier.weight(1f),
-            gap = 4.dp,
-            name = { NotificationPrimaryText(text = actorLabel, fontWeight = FontWeight.SemiBold) },
-            details = { NotificationPrimaryText(text = action, color = TextSecondary, maxLines = 2) },
-        )
-        Spacer(Modifier.width(Spacing.small))
-        NotificationTimestamp(row.createdAt, lookup = wotLookups[row.actorPubkey], mode = feedWotDisplayMode)
+        Spacer(Modifier.height(6.dp))
+        summary()
     }
 }
 
@@ -222,66 +222,38 @@ private fun GroupedNotificationRow(
     onNoteClick: (String) -> Unit,
     onProfileClick: (String) -> Unit,
 ) {
-    val (icon, iconTint, verb) = notifMeta(row.notifType)
+    val meta = notifMeta(row.notifType)
     val groupedSignalLookup = row.actors
         .asSequence()
         .mapNotNull { actor -> actor.pubkey?.let { wotLookups[it] } }
         .firstOrNull { hasWotFeedSignal(it, feedWotDisplayMode) }
     var showActors by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = row.targetNoteId != null) { row.targetNoteId?.let { onNoteClick(it) } }
-            .padding(horizontal = Spacing.medium, vertical = Spacing.small),
+    NotificationActivityHeader(
+        meta = meta,
+        modifier = Modifier.clickable(enabled = row.targetNoteId != null) {
+            row.targetNoteId?.let { onNoteClick(it) }
+        },
+        actors = { ActorStrip(row.actors, row.people) { showActors = true } },
+        timestamp = {
+            NotificationTimestamp(row.mostRecentAt, lookup = groupedSignalLookup, mode = feedWotDisplayMode)
+        },
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            // Strip line: type icon → overlapping avatars.
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = Sizing.avatar),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(Spacing.small))
-                // Tapping the actor strip opens the actor sheet; the rest of the
-                // row opens the note.
-                ActorStrip(
-                    actors = row.actors,
-                    people = row.people,
-                    onClick = { showActors = true },
-                )
-                Spacer(Modifier.weight(1f))
-                NotificationTimestamp(row.mostRecentAt, lookup = groupedSignalLookup, mode = feedWotDisplayMode)
-            }
-
-            // Verb line: "N verb (· sats)".
-            FlowRow(
-                modifier = Modifier.padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                NotificationPrimaryText(text = row.people.toString(), fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            NotificationPrimaryText(text = row.people.toString(), fontWeight = FontWeight.SemiBold)
+            NotificationPrimaryText(
+                text = if (row.notifType == "zap" && row.targetNoteId == null) "zapped you" else meta.actionText,
+                color = TextSecondary,
+            )
+            if (row.notifType == "zap" && row.sumSats > 0) {
                 NotificationPrimaryText(
-                    text = if (row.notifType == "zap" && row.targetNoteId == null) "zapped you" else verb,
-                    color = TextSecondary,
-                )
-                if (row.notifType == "zap" && row.sumSats > 0) {
-                    NotificationPrimaryText(
-                        text = "· ${formatSats(row.sumSats)} sats",
-                        color = Zap,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
-            if (row.unverifiedCount > 0) {
-                NotificationPrimaryText(
-                    text = "${row.unverifiedCount} unverified",
-                    color = TextSecondary,
+                    text = "· ${formatSats(row.sumSats)} sats",
+                    color = Zap,
+                    fontWeight = FontWeight.Medium,
                 )
             }
+        }
+        if (row.unverifiedCount > 0) {
+            NotificationPrimaryText("${row.unverifiedCount} unverified", color = TextSecondary)
         }
     }
 
@@ -291,6 +263,30 @@ private fun GroupedNotificationRow(
             onProfileClick = onProfileClick,
             onDismiss = { showActors = false },
         )
+    }
+}
+
+internal val NotificationAvatarSize = 27.dp
+
+@Composable
+internal fun Modifier.notificationAvatar(): Modifier =
+    size(NotificationAvatarSize).clip(CircleShape).border(2.dp, Background, CircleShape)
+
+@Composable
+private fun NotificationAvatar(pubkey: String?, picture: String?, modifier: Modifier = Modifier) {
+    Box(modifier.notificationAvatar()) {
+        if (pubkey != null) {
+            IdentIcon(pubkey = pubkey, modifier = Modifier.fillMaxSize())
+            if (!picture.isNullOrBlank()) {
+                AvatarAsyncImage(
+                    model = rememberAvatarImageRequest(picture, NotificationAvatarSize, pubkey),
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize().background(Surface2))
+        }
     }
 }
 
@@ -312,35 +308,14 @@ private fun ActorStrip(
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         shown.forEach { actor ->
-            Box(
-                modifier = Modifier
-                    .size(27.dp)
-                    .clip(CircleShape)
-                    .border(2.dp, Background, CircleShape),
-            ) {
-                val pk = actor.pubkey
-                if (pk != null) {
-                    IdentIcon(pubkey = pk, modifier = Modifier.fillMaxSize())
-                    if (!actor.picture.isNullOrBlank()) {
-                        AvatarAsyncImage(
-                            model = rememberAvatarImageRequest(actor.picture, 27.dp, pk),
-                            contentDescription = null,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                } else {
-                    Box(modifier = Modifier.fillMaxSize().background(Surface2))
-                }
-            }
+            NotificationAvatar(actor.pubkey, actor.picture)
         }
         val extra = people - shown.size
         if (extra > 0) {
             Box(
                 modifier = Modifier
-                    .size(27.dp)
-                    .clip(CircleShape)
-                    .background(Surface2)
-                    .border(2.dp, Background, CircleShape),
+                    .notificationAvatar()
+                    .background(Surface2),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -371,7 +346,8 @@ internal data class NotifMeta(
 @Composable
 internal fun notifMeta(notifType: String): NotifMeta = when (notifType) {
     "reaction" -> NotifMeta(Icons.Filled.Favorite, Like, "liked your note")
-    "reply" -> NotifMeta(Icons.AutoMirrored.Filled.Chat, Brand, "replied to your note")
+    "reply" -> NotifMeta(Icons.Outlined.ChatBubbleOutline, Brand, "replied to your note")
+    "poll_vote" -> NotifMeta(Icons.Filled.HowToVote, Brand, "voted on your poll")
     "repost" -> NotifMeta(Icons.Filled.Repeat, Brand, "boosted your note")
     "zap" -> NotifMeta(Icons.Filled.ElectricBolt, Zap, "zapped your note")
     else -> NotifMeta(Icons.Filled.AlternateEmail, TextSecondary, "mentioned you")
