@@ -49,9 +49,10 @@ class ThreadReplyDelivery @Inject internal constructor(
     private val session = init.currentSession
     internal val owner = keys.getPublicKeyHex()
 
-    internal val amber = keys.isAmberMode
+    private val amberSigner = keys.amberSigner
+    internal val amber = amberSigner != null
     internal fun active(account: String) = owner == account && init.isCurrent(session, account) &&
-        keys.getPublicKeyHex() == account && keys.isAmberMode == amber
+        keys.getPublicKeyHex() == account && keys.amberSigner == amberSigner
 
     internal fun audience(parentId: String): ReplyAudience? =
         store.getNostrEvent(parentId)?.let(::privateReplyAudience)?.takeIf { it.recipient != owner }
@@ -85,7 +86,7 @@ class ThreadReplyDelivery @Inject internal constructor(
             if (plan.problem != null || !active(account) || !matches(plan.audience)) {
                 return@withContext null
             }
-            val signer = signing.replySigner(account, amber) { active(account) } ?: return@withContext null
+            val signer = signing.replySigner(account, amberSigner) { active(account) } ?: return@withContext null
             val packets = sealThreadReply(signer, plan.audience, body, System.currentTimeMillis() / 1000)
             PendingCopies(account, packets, plan.recipientInbox, plan.senderInbox).takeIf { active(account) }
         }
@@ -93,7 +94,7 @@ class ThreadReplyDelivery @Inject internal constructor(
     internal suspend fun send(copies: PendingCopies, selected: Set<String>): Boolean = withContext(Dispatchers.IO) {
         val sending = currentCoroutineContext().job
         sendConfirmedReply(copies, { sending.isActive && active(copies.owner) }) { pending, active ->
-            val auth = if (selected.isEmpty()) null else InboxWriteAuth(pending, selected, signing.replySigner(copies.owner, amber, active))
+            val auth = if (selected.isEmpty()) null else InboxWriteAuth(pending, selected, signing.replySigner(copies.owner, amberSigner, active))
             inbox.deliver(pending, active, auth)
         }
     }
@@ -103,7 +104,7 @@ class ThreadReplyDelivery @Inject internal constructor(
     }
 
     internal fun listen(account: String, listed: List<String>, skipped: SkippedWraps): Flow<InboxUpdate>? {
-        val signer = signing.replySigner(account, amber) { active(account) } ?: return null
+        val signer = signing.replySigner(account, amberSigner) { active(account) } ?: return null
         return inbox.listen(signer, listed, skipped) { active(account) }
     }
 }

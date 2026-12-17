@@ -13,7 +13,6 @@ import com.unsilence.app.ui.theme.OnAccent
 import com.unsilence.app.ui.theme.Background
 import com.unsilence.app.ui.theme.appSp
 
-import android.content.ActivityNotFoundException
 import com.unsilence.app.ui.theme.AppTextStyles
 import com.unsilence.app.ui.common.LocalShowSnackbar
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -39,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -51,12 +51,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -107,15 +109,45 @@ internal fun OnboardingScreen(keyManager: KeyManager, routes: NetworkRouteOwner,
         }
     }
 
-    // Amber login launcher
+    val context = LocalContext.current
+    var amberChoices by remember { mutableStateOf(emptyList<AmberSigner>()) }
+    var requestedAmber by rememberSaveable { mutableStateOf<AmberSigner?>(null) }
     val amberLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val pubkey = AmberSigner.parseLoginResult(result)
-        if (pubkey != null) {
-            save({ keyManager.signInWithAmber(pubkey, unreadable) },
+        val signer = requestedAmber
+        requestedAmber = null
+        val pubkey = signer?.parseLoginResult(result)
+        if (signer != null && pubkey != null) {
+            save({ keyManager.signInWithAmber(pubkey, signer, unreadable) },
                 { showNotice("Couldn’t save Amber sign-in. Try again.") })
         } else showNotice("Amber sign-in failed or was cancelled")
+    }
+
+    fun signIn(signer: AmberSigner) {
+        amberChoices = emptyList()
+        requestedAmber = signer
+        if (!signer.launch(amberLauncher)) {
+            requestedAmber = null
+            showNotice("Couldn’t open ${signer.label}.")
+        }
+    }
+
+    if (amberChoices.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { amberChoices = emptyList() },
+            title = { Text("Choose your signer") },
+            text = {
+                Column {
+                    amberChoices.forEach { signer ->
+                        TextButton(onClick = { signIn(signer) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(signer.label)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { amberChoices = emptyList() }) { Text("Cancel") } },
+        )
     }
 
     val compact = LocalWindowInfo.current.containerSize.height < with(LocalDensity.current) { 740.dp.roundToPx() }
@@ -293,11 +325,13 @@ internal fun OnboardingScreen(keyManager: KeyManager, routes: NetworkRouteOwner,
 
         // 13. TERTIARY — Sign in with Amber
         TextButton(
+            enabled = !saving && requestedAmber == null,
             onClick = {
-                try {
-                    amberLauncher.launch(AmberSigner.createLoginIntent())
-                } catch (_: ActivityNotFoundException) {
-                    showNotice("Amber app not installed")
+                val installed = AmberSigner.entries.filter { it.isInstalled(context) }
+                when (installed.size) {
+                    0 -> showNotice("Amber app not installed")
+                    1 -> signIn(installed.single())
+                    else -> amberChoices = installed
                 }
             },
             colors   = ButtonDefaults.textButtonColors(contentColor = TextSecondary),

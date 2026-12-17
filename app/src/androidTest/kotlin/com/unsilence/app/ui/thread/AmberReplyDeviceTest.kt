@@ -8,7 +8,11 @@ import android.database.MatrixCursor
 import android.net.Uri
 import android.os.Looper
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import com.unsilence.app.data.auth.AmberSigner
+import com.unsilence.app.data.auth.KeyManager
+import com.unsilence.app.data.auth.SigningManager
+import com.unsilence.app.data.storage.DeviceSecretRecordStore
 import com.unsilence.app.data.auth.amberReplyQuery
 import com.unsilence.app.data.relay.*
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -23,7 +27,7 @@ import org.junit.Test
 /** Only an in-process disposable provider. No installed signer, intent or real account. */
 @SdkSuppress(minSdkVersion = 29)
 class AmberReplyDeviceTest {
-    private class Provider : ContentProvider() {
+    private class Provider(var app: AmberSigner = AmberSigner.Standard) : ContentProvider() {
         val key = NostrSignerSync(KeyPair())
         val operations = mutableListOf<String>()
         var deny = false
@@ -36,7 +40,7 @@ class AmberReplyDeviceTest {
             uri: Uri, projection: Array<out String>?, selection: String?, args: Array<out String>?, order: String?,
         ): Cursor {
             assertNotSame(Looper.getMainLooper(), Looper.myLooper())
-            val method = requireNotNull(uri.authority).removePrefix(AmberSigner.AMBER_PACKAGE + ".")
+            val method = requireNotNull(uri.authority).removePrefix(app.packageName + ".")
             operations.add(method)
             val (payload, peer, account) = requireNotNull(projection)
             assertEquals(key.pubKey, account)
@@ -56,10 +60,10 @@ class AmberReplyDeviceTest {
         }
     }
 
-    private fun Provider.signer(packageName: String = AmberSigner.AMBER_PACKAGE): AmberReplySigner {
+    private fun Provider.signer(packageName: String = app.packageName): AmberReplySigner {
         val resolver = ContentResolver.wrap(this)
         return AmberReplySigner(key.pubKey, { true }) { type, payload, peer ->
-            amberReplyQuery(resolver, key.pubKey, type, payload, peer, { true }) { packageName }
+            amberReplyQuery(resolver, app, key.pubKey, type, payload, peer, { true }) { packageName }
         }
     }
 
@@ -80,6 +84,36 @@ class AmberReplyDeviceTest {
         val auth = sender.signer().authenticate("wss://inbox.invalid", "sample")
         assertEquals(22242, auth.kind)
         assertTrue(Json.decodeFromString<EventDto>(toEventJson(auth)).hasValidCanonicalSignature())
+    }
+
+    @Test fun quartzRebindsWhenTheSameKeySignsInWithAnotherEdition() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val keys = KeyManager(DeviceSecretRecordStore(context, "amber_test_" + java.util.UUID.randomUUID()))
+        val provider = Provider()
+        val manager = SigningManager(keys, ContentResolver.wrap(provider))
+        val account = provider.key.pubKey
+        for (edition in AmberSigner.entries) {
+            provider.app = edition
+            assertTrue(keys.signInWithAmber(account, edition))
+            assertTrue(manager.encryptRoundTrip())
+            assertEquals(listOf("NIP44_ENCRYPT", "NIP44_DECRYPT"), provider.operations.takeLast(2))
+            assertTrue(keys.clear())
+        }
+    }
+
+    @Test fun offlineRequiresItsOwnProviderEvenWhenTheRegularEditionExists() = runBlocking {
+        val offline = Provider(AmberSigner.Offline)
+        val audience = ReplyAudience("ab".repeat(32), "ab".repeat(32), Provider().key.pubKey)
+        val wrong = offline.signer(AmberSigner.Standard.packageName)
+        assertTrue(runCatching { sealThreadReply(wrong, audience, "fixture only", 200_000) }
+            .exceptionOrNull() is AmberReplyUnavailable)
+        assertTrue(offline.operations.isEmpty())
+        val copies = sealThreadReply(offline.signer(), audience, "fixture only", 200_000)
+        assertEquals(listOf("NIP44_ENCRYPT", "SIGN_EVENT", "NIP44_ENCRYPT", "SIGN_EVENT"), offline.operations)
+        val event = Json.decodeFromString<EventDto>(toEventJson(copies.sender))
+        assertEquals("fixture only", openVerifiedThreadReply(offline.signer(), event.toNostrEvent(""), audience.root)?.content)
+        assertEquals(listOf("NIP44_DECRYPT", "NIP44_DECRYPT"), offline.operations.takeLast(2))
+        assertEquals(22242, offline.signer().authenticate("wss://inbox.invalid", "sample").kind)
     }
 
     @Test fun wrongProviderNeverReceivesThePayloadAndRejectionEndsTheBatch() = runBlocking {

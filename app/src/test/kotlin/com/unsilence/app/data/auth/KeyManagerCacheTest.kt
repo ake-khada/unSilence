@@ -154,7 +154,7 @@ class KeyManagerCacheTest {
     @Test
     fun `failed Amber commit leaves onboarding signed out`() {
         val km = createKeyManager(commitSucceeds = false)
-        assertFalse(km.signInWithAmber("12".repeat(32)))
+        assertFalse(km.signInWithAmber("12".repeat(32), AmberSigner.Standard))
         assertFalse(km.hasKey())
         assertFalse(km.isAmberMode)
     }
@@ -165,7 +165,7 @@ class KeyManagerCacheTest {
         assertTrue(km.importKey("34".repeat(32)))
         km.completeGraphOnboarding(hasFollows = false)
         val before = stores.getValue(km).values
-        assertFalse(km.signInWithAmber("12".repeat(32)))
+        assertFalse(km.signInWithAmber("12".repeat(32), AmberSigner.Standard))
         assertEquals(before, stores.getValue(km).values)
     }
 
@@ -173,8 +173,53 @@ class KeyManagerCacheTest {
     fun `signed out onboarding accepts a saved Amber identity`() {
         val km = createKeyManager()
         val hex = "12".repeat(32)
-        assertTrue(km.signInWithAmber(hex))
+        assertTrue(km.signInWithAmber(hex, AmberSigner.Standard))
         assertEquals(hex, km.getPublicKeyHex())
+    }
+
+    @Test
+    fun `selected Amber survives reopening and clears with the account`() {
+        val km = createKeyManager()
+        val key = "a5".repeat(32)
+        val store = stores.getValue(km)
+        assertTrue(km.signInWithAmber(key, AmberSigner.Offline))
+        assertEquals(1L, store.generation)
+        val reopened = KeyManager(store)
+        assertEquals(key, reopened.getPublicKeyHex())
+        assertEquals(AmberSigner.Offline, reopened.amberSigner)
+        assertTrue(reopened.isAmberMode)
+        assertNull(reopened.getPrivateKeyHex())
+        assertFalse(reopened.signInWithAmber(key, AmberSigner.Standard))
+        assertEquals(AmberSigner.Offline, reopened.amberSigner)
+        assertTrue(reopened.clear())
+        assertNull(km.amberSigner)
+        assertTrue(km.signInWithAmber(key, AmberSigner.Standard))
+        assertEquals(AmberSigner.Standard, reopened.amberSigner)
+        assertTrue(km.savePrivateKey("23".repeat(32)))
+        assertNull(reopened.amberSigner)
+    }
+
+    @Test
+    fun `legacy Amber keeps its original package and unknown packages fail closed`() {
+        val legacy = mapOf("signer_type" to "AMBER", "pub_hex" to "ab".repeat(32))
+        val store = FakeSecretRecordStore(legacy)
+        val km = KeyManager(store)
+        assertEquals(AmberSigner.Standard, km.amberSigner)
+        assertEquals(0L, store.generation)
+        store.write(legacy + ("amber_package" to "other.app"))
+        assertTrue(km.isStorageUnreadable())
+        assertFalse(km.hasKey())
+        assertNull(km.amberSigner)
+        assertFalse(km.signInWithAmber("ab".repeat(32), AmberSigner.Offline))
+    }
+
+    @Test
+    fun `failed offline sign in never retains a package or key`() {
+        val km = createKeyManager(commitSucceeds = false)
+        assertFalse(km.signInWithAmber("ab".repeat(32), AmberSigner.Offline))
+        assertNull(km.amberSigner)
+        assertFalse(km.hasKey())
+        assertTrue(stores.getValue(km).values.isEmpty())
     }
 
     @Test

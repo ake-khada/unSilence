@@ -44,7 +44,8 @@ class SigningManager @Inject constructor(
     private val registeredLaunchers = CopyOnWriteArraySet<(Intent) -> Unit>()
 
     private fun cachedSigner(pubkey: String): NostrSigner? = signer?.takeIf {
-        it.pubKey == pubkey && (it is NostrSignerExternal) == keyManager.isAmberMode
+        it.pubKey == pubkey &&
+            (it as? NostrSignerExternal)?.foregroundQuery?.packageName == keyManager.amberSigner?.packageName
     }
 
     private suspend fun getOrCreateSigner(): NostrSigner? {
@@ -56,8 +57,9 @@ class SigningManager @Inject constructor(
     private fun createSigner(pubkey: String): NostrSigner? {
         if (keyManager.getPublicKeyHex() != pubkey) return null
         cachedSigner(pubkey)?.let { return it }
-        val newSigner = if (keyManager.isAmberMode) {
-            NostrSignerExternal(pubkey, AmberSigner.AMBER_PACKAGE, contentResolver)
+        val amber = keyManager.amberSigner
+        val newSigner = if (amber != null) {
+            NostrSignerExternal(pubkey, amber.packageName, contentResolver)
         } else {
             val privKeyHex = keyManager.getPrivateKeyHex(pubkey) ?: return null
             NostrSignerInternal(KeyPair(privKey = privKeyHex.hexToByteArray()))
@@ -79,6 +81,7 @@ class SigningManager @Inject constructor(
      * mode; returns null in Amber mode (no private key access).
      */
     fun getSignerSync(): NostrSignerSync? {
+        if (keyManager.isAmberMode) return null
         val pubkey = keyManager.getPublicKeyHex() ?: return null
         signerSync?.let { if (it.pubKey == pubkey) return it }
         val privKeyHex = keyManager.getPrivateKeyHex(pubkey) ?: return null
@@ -87,12 +90,12 @@ class SigningManager @Inject constructor(
     }
 
     // Inbox traffic must never trigger a foreground intent or fall back to NIP-04.
-    internal fun replySigner(account: String, amber: Boolean, active: () -> Boolean): ReplySigner? {
-        if (!active() || keyManager.getPublicKeyHex() != account || keyManager.isAmberMode != amber) return null
-        if (!amber) return getSignerSync()?.takeIf { it.pubKey == account }?.let(::LocalReplySigner)
+    internal fun replySigner(account: String, amber: AmberSigner?, active: () -> Boolean): ReplySigner? {
+        if (!active() || keyManager.getPublicKeyHex() != account || keyManager.amberSigner != amber) return null
+        if (amber == null) return getSignerSync()?.takeIf { it.pubKey == account }?.let(::LocalReplySigner)
         val packages = context?.packageManager ?: return null
         return AmberReplySigner(account, active) { method, payload, peer ->
-            amberReplyQuery(contentResolver, account, method, payload, peer, active) { authority ->
+            amberReplyQuery(contentResolver, amber, account, method, payload, peer, active) { authority ->
                 packages.resolveContentProvider(authority, 0)?.packageName
             }
         }

@@ -6,6 +6,7 @@ import android.os.Process
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import androidx.test.platform.app.InstrumentationRegistry
+import com.unsilence.app.data.auth.AmberSigner
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.memory.PendingMuteJournalCodec
 import com.unsilence.app.data.memory.PendingMuteJournalStore
@@ -80,8 +81,20 @@ class SecretRecordMigrationTest {
         val external = KeyManager(store(amber))
         assertFalse(external.isStorageUnreadable())
         assertTrue(external.isAmberMode)
+        assertEquals(AmberSigner.Standard, external.amberSigner)
         assertEquals(owner, external.getPublicKeyHex())
         assertNull(external.getPrivateKeyHex())
+    }
+
+    @Test fun offlineSignerAndKeySurviveEncryptedRecordReopenTogether() {
+        val name = fixture()
+        assertTrue(KeyManager(store(name)).signInWithAmber(owner, AmberSigner.Offline))
+        val reopened = KeyManager(store(name))
+        assertEquals(AmberSigner.Offline, reopened.amberSigner)
+        assertEquals(owner, reopened.getPublicKeyHex())
+        assertNull(reopened.getPrivateKeyHex())
+        assertTrue(reopened.clear())
+        assertNull(KeyManager(store(name)).amberSigner)
     }
 
     @Test fun newerLegacyCopySurvivesAReadAfterDowngrade() {
@@ -184,7 +197,7 @@ class SecretRecordMigrationTest {
     @Test fun missingKeystoreKeyPreservesCiphertextUntilExplicitRecovery() {
         val name = fixture()
         val original = KeyManager(store(name))
-        assertTrue(original.signInWithAmber(owner))
+        assertTrue(original.signInWithAmber(owner, AmberSigner.Standard))
         val before = record(name).readBytes()
         val aliases = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         aliases.deleteEntry("com.unsilence.$name.v1.0")
@@ -192,7 +205,7 @@ class SecretRecordMigrationTest {
         assertTrue(keys.isStorageUnreadable())
         assertFalse(keys.hasKey())
         assertNull(keys.generateNewKey())
-        assertFalse(keys.signInWithAmber(other))
+        assertFalse(keys.signInWithAmber(other, AmberSigner.Standard))
         assertFalse(keys.clear())
         assertTrue(before.contentEquals(record(name).readBytes()))
         assertFalse(aliases.containsAlias("com.unsilence.$name.v1.0"))

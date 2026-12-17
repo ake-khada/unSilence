@@ -10,12 +10,7 @@
 
     <queries>
         <package android:name="com.greenart7c3.nostrsigner" />
-
-        <!-- NIP-55 Amber signer -->
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="nostrsigner" />
-        </intent>
+        <package android:name="com.greenart7c3.nostrsigner.offline" />
     </queries>
 
     <application

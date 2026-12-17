@@ -24,7 +24,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.unsilence.app.data.AppBootstrapper
-import com.unsilence.app.data.auth.AmberSigner
 import com.unsilence.app.data.auth.KeyManager
 import com.unsilence.app.data.auth.SigningManager
 import com.unsilence.app.data.memory.SensitiveContentMode
@@ -62,7 +61,7 @@ class MainActivity : FragmentActivity() {
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val account = keyManager.getPublicKeyHex() ?: return@registerForActivityResult
-        if (AmberSigner.parseLoginResult(result) == account) {
+        if (keyManager.amberSigner?.parseLoginResult(result) == account) {
             lifecycleScope.launch {
                 val recovered = appBootstrapper.recoverMuteListAfterAmberAuthorization()
                 val notice = if (recovered) {
@@ -119,9 +118,10 @@ class MainActivity : FragmentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 appBootstrapper.amberReauthorizeRequiredFlow.collect {
                     val pubkey = keyManager.getPublicKeyHex() ?: return@collect
-                    amberReauthorizeLauncher.launch(
-                        AmberSigner.createReauthorizeIntent(pubkey),
-                    )
+                    val amber = keyManager.amberSigner ?: return@collect
+                    if (!amber.launch(amberReauthorizeLauncher, pubkey)) {
+                        notices.trySend(ActivityNotice(pubkey, "Couldn’t open ${amber.label}."))
+                    }
                 }
             }
         }

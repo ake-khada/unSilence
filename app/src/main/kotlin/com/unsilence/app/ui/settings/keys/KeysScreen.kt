@@ -13,8 +13,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.PersistableBundle
 import android.os.SystemClock
@@ -115,6 +116,7 @@ fun KeysScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val amber = uiState.amberSigner
     val scope = rememberCoroutineScope()
     var revealRead by remember { mutableStateOf<Job?>(null) }
     val revealMachine = remember { KeyRevealStateMachine() }
@@ -127,7 +129,7 @@ fun KeysScreen(
     val reauthorizeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        val pubkey = AmberSigner.parseLoginResult(result)
+        val pubkey = amber?.parseLoginResult(result)
         showNotice(if (pubkey != null && pubkey == uiState.publicKeyHex) {
             "Amber authorization refreshed."
         } else {
@@ -270,12 +272,18 @@ fun KeysScreen(
                     )
                 }
                 item {
-                    if (uiState.isAmberMode) {
+                    if (amber != null) {
                         AmberModeCard(
                             state = uiState,
-                            onOpenAmber = { openAmber(context) },
+                            onOpenAmber = {
+                                if (!openAmber(context, amber, uiState.amberInstalled)) {
+                                    showNotice("Couldn’t open ${amber.label}.")
+                                }
+                            },
                             onReauthorize = { pubkey ->
-                                reauthorizeLauncher.launch(AmberSigner.createReauthorizeIntent(pubkey))
+                                if (!amber.launch(reauthorizeLauncher, pubkey)) {
+                                    showNotice("Couldn’t open ${amber.label}.")
+                                }
                             },
                             setStatus = showNotice,
                         )
@@ -296,7 +304,7 @@ fun KeysScreen(
                     }
                 }
                 item {
-                    if (uiState.isAmberMode) {
+                    if (amber != null) {
                         AmberStorageCard()
                     } else {
                         LocalStorageCard()
@@ -464,18 +472,19 @@ private fun AmberModeCard(
     onReauthorize: (String) -> Unit,
     setStatus: (String) -> Unit,
 ) {
+    val label = state.amberSigner?.label ?: return
     KeyCard(title = "Signer", icon = Icons.Filled.Lock) {
         Text(
-            text = if (state.amberInstalled) "Amber identity connected" else "Amber not installed",
+            text = if (state.amberInstalled) "$label connected" else "$label not installed",
             color = TextPrimary,
             style = AppTextStyles.body,
             fontWeight = FontWeight.SemiBold,
         )
         Text(
             text = if (state.amberInstalled) {
-                "Your secret key lives inside Amber — unSilence never sees it; every signature is approved there."
+                "Your secret key stays in $label. Manage signing permissions there."
             } else {
-                "Install Amber to manage this account's secret key and approve signatures outside unSilence."
+                "Install $label to manage this account's secret key and approve signatures outside unSilence."
             },
             color = TextSecondary,
             fontSize = 12.5.appSp,
@@ -531,7 +540,7 @@ private fun LocalStorageCard() {
 private fun AmberStorageCard() {
     KeyCard(title = "Storage", icon = Icons.Filled.Lock, background = Mint.copy(alpha = 0.08f), border = Mint.copy(alpha = 0.22f)) {
         Text(
-            text = "Nothing stored here — this app keeps only your public key. Back up your secret key from inside Amber.",
+            text = "unSilence stores your public key and selected signer. Back up your secret key inside Amber.",
             color = TextSecondary,
             fontSize = 12.5.appSp,
             lineHeight = 18.appSp,
@@ -643,17 +652,21 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun openAmber(context: Context) {
-    val packageManager = context.packageManager
-    val launchIntent = packageManager.getLaunchIntentForPackage(AmberSigner.AMBER_PACKAGE)
-    if (launchIntent != null) {
-        context.startActivity(launchIntent)
-        return
+private fun openAmber(context: Context, amber: AmberSigner, installed: Boolean): Boolean {
+    val packages = context.packageManager
+    val intent = when {
+        installed -> packages.getLaunchIntentForPackage(amber.packageName) ?: return false
+        amber == AmberSigner.Offline -> Intent(Intent.ACTION_VIEW, "https://zapstore.dev/apps/${amber.packageName}".toUri())
+        else -> Intent(Intent.ACTION_VIEW, "market://details?id=${amber.packageName}".toUri())
+            .takeIf { it.resolveActivity(packages) != null }
+            ?: Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=${amber.packageName}".toUri())
     }
-    val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${AmberSigner.AMBER_PACKAGE}"))
-    val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=${AmberSigner.AMBER_PACKAGE}"))
-    val intent = if (marketIntent.resolveActivity(packageManager) != null) marketIntent else webIntent
-    if (intent.resolveActivity(packageManager) != null) {
+    return try {
         context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }

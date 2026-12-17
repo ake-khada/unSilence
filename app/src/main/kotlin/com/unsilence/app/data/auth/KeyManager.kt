@@ -18,6 +18,7 @@ private const val PREFS_FILE      = "unsilence_keys"
 private const val KEY_PRIV_HEX    = "priv_hex"
 private const val KEY_PUB_HEX     = "pub_hex"
 private const val KEY_SIGNER_TYPE = "signer_type"
+private const val KEY_AMBER_PACKAGE = "amber_package"
 private const val KEY_GRAPH_ONBOARDING_PENDING = "graph_onboarding_pending"
 private const val KEY_GRAPH_ONBOARDING_COMPLETED = "graph_onboarding_completed"
 private const val KEY_GRAPH_KNOWN_EMPTY = "graph_known_empty"
@@ -58,7 +59,7 @@ class KeyManager internal constructor(private val storage: SecretRecordStore) : 
     @Inject constructor(@ApplicationContext context: Context) :
         this(DeviceSecretRecordStore.open(context, PREFS_FILE))
 
-    private data class PublicState(val pubkey: String?, val amber: Boolean, val pending: Boolean,
+    private data class PublicState(val pubkey: String?, val amber: AmberSigner?, val pending: Boolean,
         val completed: Boolean, val knownEmpty: Boolean)
 
     private var publicState: PublicState? = null
@@ -67,8 +68,12 @@ class KeyManager internal constructor(private val storage: SecretRecordStore) : 
 
     private fun state(values: Map<String, String>): PublicState {
         val secret = values[KEY_PRIV_HEX]
-        val amber = values[KEY_SIGNER_TYPE] == SIGNER_AMBER
-        val publicKey = if (amber) {
+        val amber = if (values[KEY_SIGNER_TYPE] == SIGNER_AMBER) {
+            // Records written before edition support always targeted the original package.
+            val packageName = values[KEY_AMBER_PACKAGE] ?: AmberSigner.Standard.packageName
+            AmberSigner.entries.first { it.packageName == packageName }
+        } else null
+        val publicKey = if (amber != null) {
             requireNotNull(normalizeAmberPubkey(values.getValue(KEY_PUB_HEX)))
         } else {
             secret?.let {
@@ -96,7 +101,8 @@ class KeyManager internal constructor(private val storage: SecretRecordStore) : 
 
     fun retryRead() = synchronized(storage) { generation = -1L; readState() != null }
     fun isStorageUnreadable() = readState() == null
-    override val isAmberMode: Boolean get() = readState()?.amber == true
+    val amberSigner: AmberSigner? get() = readState()?.amber
+    override val isAmberMode: Boolean get() = amberSigner != null
     fun hasKey(): Boolean = getPublicKeyHex() != null
     fun isGraphOnboardingPending() = readState()?.pending == true
     fun isGraphKnownEmpty() = readState()?.knownEmpty == true
@@ -104,7 +110,7 @@ class KeyManager internal constructor(private val storage: SecretRecordStore) : 
     fun getPublicKeyHex(): String? = readState()?.pubkey
     override fun getPrivateKeyHex(): String? = getPrivateKeyHex(getPublicKeyHex())
     internal fun getPrivateKeyHex(expectedPubkey: String?): String? = synchronized(storage) {
-        if (expectedPubkey == null || readState()?.let { it.pubkey == expectedPubkey && !it.amber } != true) return null
+        if (expectedPubkey == null || readState()?.let { it.pubkey == expectedPubkey && it.amber == null } != true) return null
         try { storage.read()[KEY_PRIV_HEX] } catch (_: Exception) { null }
     }
 
@@ -156,15 +162,26 @@ class KeyManager internal constructor(private val storage: SecretRecordStore) : 
         persist(mapOf(KEY_PRIV_HEX to hex), replaceUnreadable)
     }
 
-    fun signInWithAmber(pubkey: String, replaceUnreadable: Boolean = false): Boolean = synchronized(storage) {
-        if (hasKey()) return false
-        val hex = normalizeAmberPubkey(pubkey) ?: return false
-        persist(mapOf(KEY_PUB_HEX to hex, KEY_SIGNER_TYPE to SIGNER_AMBER), replaceUnreadable)
+    fun signInWithAmber(
+        pubkey: String,
+        signer: AmberSigner,
+        replaceUnreadable: Boolean = false,
+    ): Boolean = synchronized(storage) {
+        !hasKey() && persistAmber(pubkey, signer, replaceUnreadable)
     }
 
-    internal fun saveAmberLogin(pubkey: String): Boolean = synchronized(storage) {
+    private fun persistAmber(pubkey: String, signer: AmberSigner, replaceUnreadable: Boolean): Boolean {
         val hex = normalizeAmberPubkey(pubkey) ?: return false
-        persist(mapOf(KEY_PUB_HEX to hex, KEY_SIGNER_TYPE to SIGNER_AMBER))
+        return persist(
+            mapOf(KEY_PUB_HEX to hex, KEY_SIGNER_TYPE to SIGNER_AMBER, KEY_AMBER_PACKAGE to signer.packageName),
+            replaceUnreadable,
+        )
+    }
+
+    // Existing fixtures replace identities directly. Onboarding must use signInWithAmber.
+    @androidx.annotation.VisibleForTesting(otherwise = androidx.annotation.VisibleForTesting.NONE)
+    internal fun saveAmberLogin(pubkey: String): Boolean = synchronized(storage) {
+        persistAmber(pubkey, AmberSigner.Standard, replaceUnreadable = false)
     }
 
     fun clear(): Boolean = synchronized(storage) { persist(emptyMap()) }

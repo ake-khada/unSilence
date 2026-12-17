@@ -14,34 +14,52 @@ import org.junit.runner.RunWith
 class AmberLoginTest {
     private val publicKey = "a5".repeat(32)
 
-    private fun reply() = Intent().putExtra("result", publicKey)
-        .putExtra("package", AmberSigner.AMBER_PACKAGE)
+    private fun reply(signer: AmberSigner = AmberSigner.Standard) = Intent().putExtra("result", publicKey)
+        .putExtra("package", signer.packageName)
 
     @Test fun loginOpensAmberWithTheSamePermissionsAsReauthorization() {
-        val login = AmberSigner.createLoginIntent()
-        val reauthorize = AmberSigner.createReauthorizeIntent(publicKey)
-        assertEquals(AmberSigner.AMBER_PACKAGE, login.`package`)
-        assertTrue(!login.getStringExtra("permissions").isNullOrBlank())
-        assertEquals(reauthorize.getStringExtra("permissions"), login.getStringExtra("permissions"))
-        assertNull(login.getStringExtra("current_user"))
-        assertEquals(publicKey, reauthorize.getStringExtra("current_user"))
+        assertEquals("com.greenart7c3.nostrsigner", AmberSigner.Standard.packageName)
+        assertEquals("com.greenart7c3.nostrsigner.offline", AmberSigner.Offline.packageName)
+        for (signer in AmberSigner.entries) {
+            val login = signer.createLoginIntent()
+            val reauthorize = signer.createLoginIntent(publicKey)
+            assertEquals(signer.packageName, login.`package`)
+            assertEquals(signer.packageName, reauthorize.`package`)
+            assertTrue(!login.getStringExtra("permissions").isNullOrBlank())
+            assertEquals(reauthorize.getStringExtra("permissions"), login.getStringExtra("permissions"))
+            assertNull(login.getStringExtra("current_user"))
+            assertEquals(publicKey, reauthorize.getStringExtra("current_user"))
+        }
     }
 
     @Test fun successfulAmberReplyReturnsThePublicKey() {
-        assertEquals(publicKey, AmberSigner.parseLoginResult(ActivityResult(Activity.RESULT_OK, reply())))
+        for (signer in AmberSigner.entries) {
+            val result = ActivityResult(Activity.RESULT_OK, reply(signer))
+            assertEquals(publicKey, signer.parseLoginResult(result))
+        }
+    }
+
+    @Test fun responseCannotSelectAnotherPackage() {
+        for (signer in AmberSigner.entries) {
+            val other = AmberSigner.entries.single { it != signer }
+            for (intent in listOf(reply(other), reply().putExtra("package", "other.signer"),
+                reply().apply { removeExtra("package") })) {
+                assertNull(signer.parseLoginResult(ActivityResult(Activity.RESULT_OK, intent)))
+            }
+        }
     }
 
     @Test fun cancelledResultWithDataCannotCompleteLogin() {
-        assertNull(AmberSigner.parseLoginResult(ActivityResult(Activity.RESULT_CANCELED, reply())))
+        assertNull(AmberSigner.Standard.parseLoginResult(ActivityResult(Activity.RESULT_CANCELED, reply())))
     }
 
     @Test fun explicitlyRejectedReplyCannotCompleteLogin() {
         val data = reply().putExtra("rejected", true)
-        assertNull(AmberSigner.parseLoginResult(ActivityResult(Activity.RESULT_OK, data)))
+        assertNull(AmberSigner.Standard.parseLoginResult(ActivityResult(Activity.RESULT_OK, data)))
     }
 
     @Test fun malformedReplyCannotCompleteAuthorization() {
         val data = reply().putExtra("result", "invalid")
-        assertNull(AmberSigner.parseLoginResult(ActivityResult(Activity.RESULT_OK, data)))
+        assertNull(AmberSigner.Standard.parseLoginResult(ActivityResult(Activity.RESULT_OK, data)))
     }
 }

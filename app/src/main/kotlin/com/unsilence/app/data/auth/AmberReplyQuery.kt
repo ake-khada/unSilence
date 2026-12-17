@@ -14,6 +14,7 @@ private val inboxIpc = Dispatchers.IO.limitedParallelism(1)
 /** NIP-55 remembered permissions only. Keep payloads out of intents, exceptions and logs. */
 internal suspend fun amberReplyQuery(
     resolver: ContentResolver,
+    signer: AmberSigner,
     account: String,
     method: CommandType,
     payload: String,
@@ -25,9 +26,9 @@ internal suspend fun amberReplyQuery(
     continuation.invokeOnCancellation { cancellation.cancel() }
     inboxIpc.dispatch(continuation.context) {
         if (!continuation.isActive) return@dispatch
-        val authority = "${AmberSigner.AMBER_PACKAGE}.${method.name}"
+        val authority = "${signer.packageName}.${method.name}"
         val value = try {
-            if (providerOwner(authority) != AmberSigner.AMBER_PACKAGE ||
+            if (providerOwner(authority) != signer.packageName ||
                 !active() || cancellation.isCanceled
             ) null else resolver.query(
                 "content://$authority".toUri(), arrayOf(payload, peer, account), null, null, null, cancellation,

@@ -21,8 +21,10 @@ class AmberOnboardingTest {
 
     @Test fun missingAmberLeavesSignInAvailableAndShowsTheNotice() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assumeTrue(context.packageManager.getLaunchIntentForPackage(AmberSigner.AMBER_PACKAGE) == null)
-        assertFalse(AmberSigner.isInstalled(context))
+        for (signer in AmberSigner.entries) {
+            assumeTrue(context.packageManager.getLaunchIntentForPackage(signer.packageName) == null)
+            assertFalse(signer.isInstalled(context))
+        }
         val keys = KeyManager(context)
         var notice: String? = null
         var completed = false

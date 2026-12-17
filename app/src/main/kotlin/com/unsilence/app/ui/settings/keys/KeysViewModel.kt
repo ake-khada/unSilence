@@ -17,7 +17,7 @@ import kotlinx.coroutines.flow.update
 import javax.inject.Inject
 
 data class KeysUiState(
-    val isAmberMode: Boolean = false,
+    val amberSigner: AmberSigner? = null,
     val amberInstalled: Boolean = false,
     val publicKeyHex: String? = null,
     val publicNpub: String? = null,
@@ -32,7 +32,7 @@ class KeysViewModel @Inject constructor(
     val uiState: StateFlow<KeysUiState> = _uiState.asStateFlow()
 
     fun refreshAmberInstallState() {
-        _uiState.update { it.copy(amberInstalled = AmberSigner.isInstalled(context)) }
+        _uiState.update { it.copy(amberInstalled = it.amberSigner?.isInstalled(context) == true) }
     }
 
     suspend fun privateKeyHexForReveal(): String? = withContext(Dispatchers.IO) {
@@ -41,9 +41,10 @@ class KeysViewModel @Inject constructor(
 
     private fun buildState(): KeysUiState {
         val pubHex = keyManager.getPublicKeyHex()
+        val amber = keyManager.amberSigner
         return KeysUiState(
-            isAmberMode = keyManager.isAmberMode,
-            amberInstalled = AmberSigner.isInstalled(context),
+            amberSigner = amber,
+            amberInstalled = amber?.isInstalled(context) == true,
             publicKeyHex = pubHex,
             publicNpub = pubHex?.hexToByteArray()?.toNpub(),
         )
